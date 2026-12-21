@@ -1,0 +1,51 @@
+// Saves a typed page as a .md file, or as a .zip when it has pictures or pages inside it.
+import { strToU8, zipSync, type Zippable } from 'fflate';
+import { database, saved } from '../data/db';
+import { endingFor } from '../data/docs';
+import { childrenOf, allItems, getItem } from '../data/library';
+import type { Item } from '../data/types';
+import { writeMarkdown } from './markdown';
+import { schema } from './schema';
+
+const n = schema.nodes;
+export const fileName = (title: string) => (title || 'Untitled').replace(/[\\/:*?"<>|\n]/g, '-').replace(/^\.+|\.+$/g, '').trim().slice(0, 100) || 'Untitled';
+
+export async function exportPage(item: Item): Promise<{ file: Blob; name: string; pages: number }> {
+  await saved();
+  const db = await database(), pages: { item: Item; path: string }[] = [], taken = new Set<string>();
+  const free = (path: string, ending: string) => { let name = `${path}${ending}`; for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${path} ${i}${ending}`; taken.add(name.toLowerCase()); return name; };
+  const walk = (i: Item, folder: string) => {
+    const path = free(folder + fileName(i.title), '.md');
+    pages.push({ item: i, path });
+    for (const c of childrenOf(allItems(), i.id)) if (c.kind === 'page') walk(c, `${path.slice(0, -3)}/`);
+  };
+  walk(item, '');
+  const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map(pages.map(p => [p.item.id, p.path]));
+  for (const { item: page, path } of pages) {
+    const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
+    for (const id of rec?.files ?? []) if (!pictures.has(id)) {
+      const f = await db.get('files', id);
+      if (!f) continue;
+      const at = free(`images/${fileName(f.name.replace(/\.\w+$/, ''))}`, `.${endingFor(f.type)}`);
+      pictures.set(id, at);
+      out[at] = [new Uint8Array(f.data), { level: 0 }];
+    }
+    const link = (id: string) => { const to = paths.get(id); return to ? encodeURI(up + to) : null; };
+    const doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());
+    const text = writeMarkdown(withTitle(doc, page.title), {
+      page: id => { const to = getItem(id); return to ? { title: to.title || 'Untitled', href: link(id) ?? `#/page/${id}` } : null; },
+      image: id => pictures.has(id) ? encodeURI(up + pictures.get(id)!) : `file:${id}`,
+    }).replace(/\]\(#\/page\/([\w-]+)\)/g, (all, id: string) => { const to = link(id); return to ? `](${to.replace(/[()]/g, '\\$&')})` : all; });
+    out[path] = strToU8(text);
+  }
+  const single = pages.length === 1 && !pictures.size, name = fileName(item.title);
+  return single ? { file: new Blob([out[pages[0].path] as Uint8Array<ArrayBuffer>], { type: 'text/markdown' }), name: `${name}.md`, pages: 1 }
+    : { file: new Blob([zipSync(out, { level: 6 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), name: `${name}.zip`, pages: pages.length };
+}
+/** The page's name goes on top as a heading, below the settings block if there is one. */
+export function withTitle(doc: ReturnType<typeof n.doc.create>, title: string) {
+  if (!title.trim()) return doc;
+  const list = [...doc.content.content], at = list[0].type === n.raw && list[0].textContent.startsWith('---') ? 1 : 0;
+  list.splice(at, 0, n.heading.create({ level: 1 }, schema.text(title.trim())));
+  return n.doc.create(null, list);
+}

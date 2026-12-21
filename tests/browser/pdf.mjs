@@ -10,7 +10,7 @@ const count = store => c.js(`new Promise(r => { const q = indexedDB.open('interl
 const at = (page, x, y) => c.js(`(() => { const v = surface.views[${page}], { tx, ty } = surface.view; return [tx + v.x + ${x} * surface.S + surface.left, ty + v.y + ${y} * surface.S + surface.topEdge]; })()`);
 
 const file = await deck('Work and energy.pdf', 3, { odd: true });
-await c.pick('Add a PDF', [file]);
+await c.pick('Import', [file]);
 await c.until('window.doc', 'the new notebook', 15000); await ready();
 t.ok('a PDF becomes a notebook with its name', await c.js(`document.querySelector('.name').value`) === 'Work and energy');
 t.ok('it has every page', await c.js('doc.pages.length') === 6);
@@ -20,7 +20,8 @@ t.ok('the slide is shown', await color(0, 830, 420) === '33,117,201', await colo
 // Ink on top of the slide, and the slide unharmed after erasing it
 const [x0, y0] = await at(0, 780, 400), [x1, y1] = await at(0, 880, 400);
 await c.click('Ballpoint'); await c.draw(c.line(x0, y0, x1, y1), 160); await c.until('doc.ink(doc.pages[0].id).length === 1 && surface.views[0].drawn === surface.views[0].version', 'the stroke'); await sleep(120);
-t.ok('ink goes on top of the slide', await color(0, 830, 400) !== '33,117,201', await color(0, 830, 400));
+// Read in the middle of the line: at its edge, the colour depends on how fast it was written.
+t.ok('ink goes on top of the slide', await color(0, 830, 399.5) !== '33,117,201', await color(0, 830, 399.5));
 await c.click('Eraser'); await c.draw(c.line(x0 + 30, y0 - 20, x0 + 30, y0 + 20), 120); await sleep(120);
 t.ok('erasing brings the slide back', await color(0, 830, 400) === '33,117,201' && await c.js('doc.ink(doc.pages[0].id).length') === 0, await color(0, 830, 400));
 await c.click('Undo'); await sleep(80); t.ok('undo brings the ink back', await c.js('doc.ink(doc.pages[0].id).length') === 1);
@@ -53,15 +54,15 @@ await c.js('doc.duplicatePage(doc.pages[0].id)'); await sleep(300);
 t.ok('a slide can be duplicated with its ink', await c.js('doc.pages[1].slide.page === 1 && doc.ink(doc.pages[1].id).length === 3'));
 
 // The same file again, a locked one, and something that is no PDF
-await c.pick('Add a PDF', [file]); await c.until('doc.pages.length === 6', 'the second copy', 9000);
+await c.pick('Import', [file]); await c.until('doc.pages.length === 6', 'the second copy', 9000);
 t.ok('the same PDF is stored only once', await count('files') === 1 && await count('items') === 2);
-await c.pick('Add a PDF', [await deck('Locked.pdf', 2, { password: 'open sesame' })]);
+await c.pick('Import', [await deck('Locked.pdf', 2, { password: 'open sesame' })]);
 await c.until(`document.querySelector('dialog input[type=password]')`, 'the password question', 9000);
 await c.type('wrong'); await c.click('Open'); await c.until(`document.body.innerText.includes('That password did not work')`, 'a second try', 9000);
 await c.type('open sesame'); await c.click('Open'); await c.until(`document.querySelector('.name')?.value === 'Locked'`, 'the locked PDF', 9000); await ready();
 t.ok('a PDF with a password opens', await color(0, 830, 420) === '33,117,201');
-await c.pick('Add a PDF', [new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')]); await sleep(300);
-t.ok('other files are refused with a reason', await seen('Only PDF files can be added'));
+await c.pick('Import', [new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')]); await sleep(300);
+t.ok('other files are refused with a reason', await seen('You can add PDFs, .md files'));
 
 // Deleting for good
 const keep = await count('files');

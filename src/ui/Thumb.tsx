@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pagesOf, strokesOf } from '../data/db';
+import { startOf } from '../data/docs';
 import type { Notebook } from '../data/notebook';
-import type { PageRec } from '../data/types';
+import type { Item, PageRec } from '../data/types';
 import { drawThumb, PAPER } from '../ink/draw';
 import { Ink } from '../ink/ink';
 import { thumbOf } from '../pdf/pdf';
@@ -32,6 +33,13 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
     return () => { gone = true; stop(); };
   }, [notebook, changed]);
   return <canvas ref={ref} aria-hidden="true" />;
+}
+
+/** The start of a typed page, small. */
+export function PageCover({ item }: { item: Item }) {
+  const [text, setText] = useState('');
+  useEffect(() => { let gone = false; void startOf(item.id).then(t => { if (!gone) setText(t); }); return () => { gone = true; }; }, [item.id, item.updated]);
+  return <div className="text-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{text}</div>;
 }
 
 /** A page of the open notebook. Redraws a moment after its ink changes. */

@@ -1,6 +1,6 @@
 // Turns a PDF file into a notebook.
 import { addPdfNotebook, lastPaper } from '../data/library';
-import type { Item, PageRec } from '../data/types';
+import { idFor, type Item, type PageRec } from '../data/types';
 import { engine, makeThumb } from './pdf';
 
 // Every slide gets about the same width, whatever size the file says. Then pens feel the same on all of them.
@@ -20,7 +20,7 @@ export async function importPdf(file: File, parent: string | null, askPassword: 
     }
   }
   try {
-    const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+    const id = await idFor(data);
     const last = lastPaper(), paper = last.color === 'dark' ? { ...last, color: 'white' as const } : last;
     const pages: Omit<PageRec, 'id' | 'notebook' | 'order'>[] = [];
     for (let i = 1; i <= doc.numPages; i++) {

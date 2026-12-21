@@ -2,15 +2,18 @@
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { database, pagesOf, save, saved, strokesOf } from './db';
+import { recordFor, textFor } from './docs';
 import { allItems, loadLibrary } from './library';
-import { newId, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
+import { newId, type DocJson, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
-const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 2;   // 2 added PDFs
+const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 3;   // 2 added PDFs, 3 added typed pages and pictures
 type PlainStroke = Omit<StrokeRec, 'pts' | 'page'> & { pts: number[] };
 interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[] }
 
 const plain = ({ page: _, pts, ...rest }: StrokeRec): PlainStroke => ({ ...rest, pts: Array.from(pts, v => Math.round(v * 1000) / 1000) });
+
+const placeOf = (id: string, picture: boolean) => picture ? `pictures/${id}` : `pdf/${id}.pdf`;
 
 export async function makeBackup(): Promise<Blob> {
   await saved();
@@ -24,12 +27,19 @@ export async function makeBackup(): Promise<Blob> {
     const entry = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
     zip.add(entry); entry.push(data, true);
   };
-  for (const id of new Set(pages.flatMap(p => p.slide?.file ?? []))) {
+  const pictures = new Set<string>();
+  for (const i of items) if (i.kind === 'page') {
+    const rec = await db.get('docs', i.id);
+    if (!rec) continue;
+    add(`text/${i.id}.json`, strToU8(JSON.stringify(rec.doc)));
+    for (const f of rec.files) pictures.add(f);
+  }
+  for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
     const rec = await db.get('files', id);
     if (!rec) continue;
     const { data, ...about } = rec;
     files.push(about);
-    add(`pdf/${id}.pdf`, new Uint8Array(data), false);
+    add(placeOf(id, pictures.has(id)), new Uint8Array(data), false);
     seal();
   }
   const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files };
@@ -68,7 +78,7 @@ export interface Restored { added: number; copies: number; same: number }
 
 /**
  * Brings a backup in without ever replacing or removing what is already here. A notebook that
- * exists on this device but differs from the backup is added as a separate copy.
+ * exists on this device but differs from the backup is added as a separate copy, right after it.
  */
 export async function restoreBackup(file: Blob): Promise<Restored> {
   const files = await readZip(file).catch(() => { throw new Error('This file is not an Inkove backup.'); });
@@ -81,12 +91,21 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   await saved();
   const db = await database(), here = new Map((await db.getAll('items')).map(i => [i.id, i]));
   const result: Restored = { added: 0, copies: 0, same: 0 };
-  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [];
+  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], docs: { id: string; doc: DocJson }[] = [];
   const known = new Set([...here.keys(), ...head.items.map(i => i.id)]);
   for (const item of head.items) {
     const existing = here.get(item.id), parent = item.parent && known.has(item.parent) ? item.parent : null;
     if (item.kind === 'folder') {
       if (!existing) { items.push({ ...item, parent }); result.added++; }
+      continue;
+    }
+    if (item.kind === 'page') {
+      const f = files.get(`text/${item.id}.json`), text = f ? strFromU8(await f()) : null, mine = existing && await db.get('docs', item.id);
+      if (existing && (text === null || (mine && JSON.stringify(mine.doc) === text))) { result.same++; continue; }
+      const id = existing ? newId() : item.id;
+      items.push(existing ? { ...item, id, parent, trashed: null, order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` } : { ...item, parent });
+      if (text !== null) docs.push({ id, doc: JSON.parse(text) as DocJson });
+      if (existing) result.copies++; else result.added++;
       continue;
     }
     const itsPages = head.pages.filter(p => p.notebook === item.id);
@@ -103,7 +122,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.added++;
     } else {
       const id = newId();
-      items.push({ ...item, id, parent, trashed: null, title: `${item.title || 'Untitled'} (from backup)` });
+      items.push({ ...item, id, parent, trashed: null, order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` });
       for (const p of itsPages) {
         const page = { ...p, id: newId(), notebook: id };
         pages.push(page);
@@ -112,15 +131,17 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.copies++;
     }
   }
-  // PDFs first, one by one. If something fails later, they are only extra files that no page shows.
+  const records = docs.map(d => recordFor(d.id, d.doc)), pictures = new Set(records.flatMap(d => d.files));
+  // PDFs and pictures first, one by one. If something fails later, they are only extra files that no page shows.
   const about = new Map(head.files?.map(f => [f.id, f]));
-  for (const id of new Set(pages.flatMap(p => p.slide?.file ?? []))) {
-    const f = files.get(`pdf/${id}.pdf`);
+  for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
+    const f = files.get(placeOf(id, pictures.has(id)));
     if (!f || await db.getKey('files', id)) continue;
     const rec: FileRec = { name: 'PDF', ...about.get(id), id, data: (await f()).slice().buffer as ArrayBuffer };
     if (!await save(['files'], tx => { void tx.objectStore('files').put(rec); })) throw new Error('The backup could not be saved on this device. Nothing was changed.');
   }
-  const ok = await save(['items', 'pages', 'strokes'], tx => {
+  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts'], tx => {
+    for (const d of records) { void tx.objectStore('docs').put(d); void tx.objectStore('texts').put(textFor(d.id, d.doc)); }
     for (const i of items) void tx.objectStore('items').put(i);
     for (const p of pages) void tx.objectStore('pages').put(p);
     for (const s of strokes) void tx.objectStore('strokes').put(s);

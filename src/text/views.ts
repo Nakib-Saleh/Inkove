@@ -1,0 +1,155 @@
+// How the special blocks look while you edit: formulas, checkboxes, toggles, code, pictures and pages.
+import katex from 'katex';
+import type { Node } from 'prosemirror-model';
+import { NodeSelection, TextSelection } from 'prosemirror-state';
+import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
+import { pictureUrl } from '../data/docs';
+import { getItem, inTrash, onLibrary } from '../data/library';
+import { schema } from './schema';
+
+const drawn = new Map<string, string>();
+/** A formula as HTML. Mistakes are shown in red, with the formula as it was typed. */
+export function mathHtml(tex: string, display: boolean) {
+  const key = `${display ? 1 : 0}${tex}`;
+  let html = drawn.get(key);
+  if (html === undefined) {
+    try { html = katex.renderToString(tex, { displayMode: display, output: 'html', throwOnError: false, errorColor: 'var(--red)', strict: false, maxSize: 60, maxExpand: 500 }); } catch { html = ''; }
+    if (drawn.size > 5000) drawn.clear();
+    drawn.set(key, html);
+  }
+  return html;
+}
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => { const e = document.createElement(tag); if (className) e.className = className; if (text) e.textContent = text; return e; };
+/** lucide's icons, for the parts that React does not draw. */
+const icon = (paths: string, size = 16) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const fixed = (button: HTMLButtonElement, label: string) => { button.type = 'button'; button.contentEditable = 'false'; button.setAttribute('aria-label', label); button.title = label; button.tabIndex = -1; };
+type Where = () => number | undefined;
+
+export interface Actions { editMath: (pos: number) => void; openPage: (id: string) => void; goToNote: (label: string, from: number) => void }
+
+export function nodeViews(act: Actions): Record<string, NodeViewConstructor> {
+  const math = (block: boolean): NodeViewConstructor => (node, view, getPos) => {
+    const dom = el(block ? 'div' : 'span', block ? 'math-block' : 'math');
+    const draw = (n: Node) => {
+      const tex = n.attrs.tex as string, big = block || n.attrs.display as boolean;
+      dom.classList.toggle('big', big && !block); dom.classList.toggle('blank', !tex.trim());
+      dom.setAttribute('role', 'math'); dom.setAttribute('aria-label', tex || 'Empty formula');
+      if (tex.trim()) dom.innerHTML = mathHtml(tex, big); else dom.textContent = block ? 'Empty formula. Tap to write it.' : 'formula';
+    };
+    draw(node);
+    dom.addEventListener('click', e => { const at = getPos(); if (at === undefined || !view.editable) return; e.preventDefault(); act.editMath(at); });
+    return { dom, update(n) { if (n.type !== node.type) return false; if (n.attrs.tex !== node.attrs.tex || n.attrs.display !== node.attrs.display) draw(n); node = n; return true; }, ignoreMutation: () => true };
+  };
+  return {
+    math: math(false), math_block: math(true),
+    list_item: (node, view, getPos) => new Item(node, view, getPos as Where),
+    toggle: (node, view, getPos) => new Toggle(node, view, getPos as Where),
+    code_block: (node, view, getPos) => new Code(node, view, getPos as Where),
+    image: node => new Picture(node),
+    page: node => new PageLink(node, act),
+    footnote: (node, _, getPos) => {
+      const dom = el('sup', 'note', node.attrs.label as string);
+      dom.addEventListener('click', () => { const at = getPos(); if (at !== undefined) act.goToNote(node.attrs.label as string, at); });
+      return { dom };
+    },
+    footnote_def: node => { const dom = el('aside', 'note-text'), label = el('span', '', `${node.attrs.label as string}.`), contentDOM = el('div'); label.contentEditable = 'false'; dom.append(label, contentDOM); return { dom, contentDOM, update: n => n.type === node.type && n.attrs.label === node.attrs.label, ignoreMutation: m => m.type !== 'selection' && !contentDOM.contains(m.target) }; },
+    raw: () => { const dom = el('div', 'raw'), label = el('span', '', 'Kept as it was in the file'), pre = el('pre'), contentDOM = el('code'); label.contentEditable = 'false'; pre.append(contentDOM); dom.append(label, pre); return { dom, contentDOM, ignoreMutation: m => m.type !== 'selection' && !contentDOM.contains(m.target) }; },
+  };
+}
+
+class Item implements NodeView {
+  dom = el('li'); contentDOM = el('div');
+  private box: HTMLButtonElement | null = null;
+  constructor(private node: Node, private view: EditorView, private at: Where) { this.dom.append(this.contentDOM); this.show(); }
+  private show() {
+    const checked = this.node.attrs.checked as boolean | null;
+    this.dom.classList.toggle('task', checked !== null);
+    if (checked === null) { this.box?.remove(); this.box = null; return; }
+    if (!this.box) {
+      this.box = el('button', 'check'); fixed(this.box, 'Done'); this.box.setAttribute('role', 'checkbox');
+      this.box.innerHTML = icon('<path d="M20 6 9 17l-5-5"/>', 13).replace('1.75', '3');
+      this.box.addEventListener('pointerdown', e => e.preventDefault());   // keeps the keyboard as it is
+      this.box.addEventListener('click', () => { const pos = this.at(); if (pos !== undefined) this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { checked: !this.node.attrs.checked })); });
+      this.dom.prepend(this.box);
+    }
+    this.box.setAttribute('aria-checked', String(checked));
+  }
+  update(n: Node) { if (n.type !== this.node.type) return false; const changed = n.attrs.checked !== this.node.attrs.checked; this.node = n; if (changed) this.show(); return true; }
+  ignoreMutation(m: { type: string; target: globalThis.Node }) { return m.type !== 'selection' && !this.contentDOM.contains(m.target); }
+}
+
+class Toggle implements NodeView {
+  dom = el('div', 'toggle'); contentDOM = el('div', 'inside');
+  private arrow = el('button', 'arrow');
+  constructor(private node: Node, private view: EditorView, private at: Where) {
+    fixed(this.arrow, 'Open or close');
+    this.arrow.innerHTML = icon('<path d="m9 18 6-6-6-6"/>', 18);
+    this.arrow.addEventListener('pointerdown', e => e.preventDefault());
+    this.arrow.addEventListener('click', () => {
+      const pos = this.at();
+      if (pos === undefined) return;
+      const { state } = this.view, open = !this.node.attrs.open, end = pos + this.node.nodeSize, title = pos + 1 + this.node.firstChild!.nodeSize;
+      const tr = state.tr.setNodeMarkup(pos, null, { open }).setMeta('addToHistory', false), { from } = state.selection;
+      if (open && this.node.childCount === 1) tr.insert(title, schema.nodes.paragraph.create());
+      if (!open && from > title && from < end) tr.setSelection(TextSelection.create(tr.doc, title - 1));   // the cursor can't stay in hidden text
+      this.view.dispatch(tr);
+    });
+    this.dom.append(this.arrow, this.contentDOM); this.show();
+  }
+  private show() { const open = this.node.attrs.open as boolean; this.dom.classList.toggle('open', open); this.arrow.setAttribute('aria-expanded', String(open)); }
+  update(n: Node) { if (n.type !== this.node.type) return false; this.node = n; this.show(); return true; }
+  ignoreMutation(m: { type: string; target: globalThis.Node }) { return m.type !== 'selection' && !this.contentDOM.contains(m.target); }
+}
+
+class Code implements NodeView {
+  dom = el('div', 'code'); contentDOM = el('code');
+  private lang = el('input');
+  constructor(private node: Node, view: EditorView, at: Where) {
+    const pre = el('pre'), bar = el('div', 'code-bar'), copy = el('button');
+    bar.contentEditable = 'false'; pre.append(this.contentDOM); pre.spellcheck = false;
+    Object.assign(this.lang, { value: node.attrs.lang as string, placeholder: 'Plain text', spellcheck: false, autocapitalize: 'off', autocomplete: 'off' });
+    this.lang.setAttribute('aria-label', 'Language');
+    this.lang.addEventListener('change', () => { const pos = at(); if (pos !== undefined) view.dispatch(view.state.tr.setNodeMarkup(pos, null, { lang: this.lang.value.trim() })); });
+    this.lang.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); view.focus(); } });
+    fixed(copy, 'Copy the code'); copy.innerHTML = icon('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', 15);
+    copy.addEventListener('click', () => { void navigator.clipboard.writeText(this.node.textContent).then(() => { copy.classList.add('done'); setTimeout(() => copy.classList.remove('done'), 900); }, () => {}); });
+    bar.append(this.lang, copy); this.dom.append(bar, pre);
+  }
+  update(n: Node) { if (n.type !== this.node.type) return false; this.node = n; if (document.activeElement !== this.lang) this.lang.value = n.attrs.lang as string; return true; }
+  stopEvent(e: Event) { return e.target === this.lang; }
+  ignoreMutation(m: { type: string; target: globalThis.Node }) { return m.type !== 'selection' && !this.contentDOM.contains(m.target); }
+}
+
+class Picture implements NodeView {
+  dom = el('span', 'picture');
+  private img = el('img');
+  constructor(private node: Node) { this.img.addEventListener('error', () => this.missing()); this.img.draggable = false; this.show(); }
+  private missing() { this.dom.replaceChildren(el('span', 'gone', `Picture not found: ${(this.node.attrs.alt as string) || (this.node.attrs.src as string)}`)); }
+  private show() {
+    const src = this.node.attrs.src as string;
+    this.img.alt = this.node.attrs.alt as string;
+    this.dom.replaceChildren(this.img);
+    if (src.startsWith('file:')) void pictureUrl(src.slice(5)).then(url => { if (this.node.attrs.src !== src) return; if (url) this.img.src = url; else this.missing(); });
+    else if (/^(https?|data:image)/i.test(src)) this.img.src = src;
+    else this.missing();
+  }
+  update(n: Node) { if (n.type !== this.node.type) return false; const changed = n.attrs.src !== this.node.attrs.src; this.node = n; if (changed) this.show(); return true; }
+  ignoreMutation() { return true; }
+}
+
+const PAPER = icon('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>', 18);
+class PageLink implements NodeView {
+  dom = el('div', 'page-link');
+  private name = el('span');
+  private stop: () => void;
+  constructor(node: Node, act: Actions) {
+    const id = node.attrs.id as string;
+    this.dom.innerHTML = PAPER; this.dom.append(this.name); this.dom.setAttribute('role', 'link');
+    const show = () => { const item = getItem(id), here = item && !inTrash(item), text = here ? item.title || 'Untitled' : item ? `${item.title || 'Untitled'} (in the trash)` : 'This page was deleted'; if (this.name.textContent !== text) this.name.textContent = text; this.dom.classList.toggle('gone', !here); };
+    show(); this.stop = onLibrary(show);
+    this.dom.addEventListener('click', () => { const item = getItem(id); if (item && !inTrash(item)) act.openPage(id); });
+  }
+  destroy() { this.stop(); }
+  ignoreMutation() { return true; }
+}
+export const selectNode = (view: EditorView, pos: number) => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));

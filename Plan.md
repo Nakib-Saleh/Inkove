@@ -2,14 +2,14 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phases 1 and 2 are done and online at https://nakib-saleh.github.io/Inkove/. Phase 3 is next.
+**Now:** Phases 1, 2 and 3 are done and online at https://nakib-saleh.github.io/Inkove/. Next is Phase 4, which starts by trying a few different versions.
 
 | Phase | What you get | Status |
 |---|---|---|
 | 0. Pen test | Proof that writing feels good in the browser | Done |
 | 1. Notebooks | Handwritten notebooks in folders | Done |
 | 2. PDFs and slides | Write on your teacher's slides | Done |
-| 3. Typed pages | Notion-style pages and `.md` import | |
+| 3. Typed pages | Notion-style pages and `.md` import | Done |
 | 4. Typing and handwriting together | One page where you type and write freely, quick sketch | |
 | 5. Sync | The same notes on iPad and laptop | |
 | 6. Extras | Databases, pencil shading and more | |
@@ -81,21 +81,23 @@ PowerPoint files need to be saved as PDF first. Browsers have no reliable free w
 ## Phase 3: Typed pages
 
 **Typing**
-- [ ] Headings, lists, checkboxes, toggles, quotes, dividers, images, tables and code
-- [ ] Formulas, both inside a sentence and on their own line
-- [ ] `/` to insert anything, and drag to reorder
-- [ ] Pages inside pages
-- [ ] Search across all typed text
+- [x] Headings, lists, checkboxes, toggles, toggle headings, quotes, dividers, images, tables and code
+- [x] Formulas, both inside a sentence and on their own line
+- [x] `/` to insert anything, and drag to reorder
+- [x] Pages inside pages
+- [x] Search across all typed text
 
 **Markdown (`.md`)**
-- [ ] Quick import: drop in one file or many, or paste Markdown straight into a page
-- [ ] Formulas survive in every common style: `$...$`, `$$...$$`, `\(...\)` and `\[...\]`, including multi-line ones
-- [ ] Prices like `$5` are not mistaken for formulas
-- [ ] Tables, nested lists, checkboxes, code, links and images keep their format
-- [ ] Anything the app doesn't understand is kept as plain text, never dropped
-- [ ] Export back to `.md`
+- [x] Quick import: drop in one file or many, or paste Markdown straight into a page
+- [x] Formulas survive in every common style: `$...$`, `$$...$$`, `\(...\)` and `\[...\]`, including multi-line ones
+- [x] Prices like `$5` are not mistaken for formulas
+- [x] Tables, nested lists, checkboxes, code, links and images keep their format
+- [x] Anything the app doesn't understand is kept as plain text, never dropped
+- [x] Export back to `.md`
 
-**First task:** test two editors, Milkdown and BlockNote, on your real `.md` files, and keep the one that breaks nothing and lets you write smoothly between paragraphs. Milkdown is the favourite because it is built around Markdown.
+Import takes `.md` files, the pictures picked together with them, and `.zip` files such as a Notion export, which keep their folders. A page with pictures or pages inside it exports as a `.zip`.
+
+**The editor:** we tested Milkdown and BlockNote on a real lecture file with 352 formulas inside sentences. Milkdown read 35 of them and BlockNote none, so we use ProseMirror, the engine inside both, with our own reader for formulas. It reads every one.
 
 **Done when:** your own `.md` files import with every formula correct, and exporting then re-importing gives the same page.
 
@@ -160,6 +162,7 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 | Main tools | TypeScript, React and Vite; notes stored on the device |
 | Ink | Our own, in `src/ink`, with prediction off |
 | PDFs | PDF.js to show them, pdf-lib to export them |
+| Typed pages | ProseMirror, with our own Markdown and formula reader in `src/text`; KaTeX draws the formulas |
 | Quick sketch | Stays as a thumbnail when closed |
 | Handwriting in pages | Try several versions at the start of Phase 4, then choose |
 
@@ -167,5 +170,4 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 
 | Question | When |
 |---|---|
-| Which editor for typed pages? | Start of Phase 3 |
 | Where do synced notes live, for example each person's own Google Drive? | Start of Phase 5 |

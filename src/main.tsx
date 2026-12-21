@@ -13,7 +13,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 // Safari ignores the "no zoom" setting in the page, and can leave the page shifted after typing.
 document.addEventListener('gesturestart', e => e.preventDefault());
-addEventListener('focusout', () => setTimeout(() => { if (!(document.activeElement instanceof HTMLInputElement)) scrollTo(0, 0); }, 50));
+addEventListener('focusout', () => setTimeout(() => { const on = document.activeElement; if (!(on instanceof HTMLInputElement || on instanceof HTMLTextAreaElement || (on instanceof HTMLElement && on.isContentEditable))) scrollTo(0, 0); }, 50));
 
 onSaveProblem(error => {
   console.error(error);

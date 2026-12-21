@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronsLeft, Ellipsis, FileText, FileUp, Folder, FolderPlus, Home, NotebookPen, Notebook as NotebookIcon, Search, Settings, Trash2 } from 'lucide-react';
-import { childrenOf, trail, getItem, useItems } from '../data/library';
+import { ChevronRight, ChevronsLeft, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
+import { childrenOf, folderOf, trail, getItem, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { link, useRoute } from '../route';
 import { anchorOf, IconButton } from './bits';
-import { nameOf, newItem, routeOf, useItemMenu } from './items';
-import { pickPdf } from './pdf';
+import { ItemIcon, nameOf, newItem, routeOf, useItemMenu } from './items';
+import { pickFiles } from './pdf';
 
 function readOpen(): string[] { try { return JSON.parse(localStorage.getItem('open') ?? '[]') as string[]; } catch { return []; } }
 
@@ -13,8 +13,8 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
   const all = useItems(), route = useRoute(), openId = route.at === 'trash' ? null : route.id;
   const [open, setOpen] = useState(() => new Set(readOpen()));
   const menu = useItemMenu(openId);
-  // New things go into the folder on screen, or next to the open notebook.
-  const here = openId ? getItem(openId) : undefined, target = here ? here.kind === 'folder' ? here.id : here.parent : null;
+  // New things go into the folder on screen, or next to the open notebook or page.
+  const here = openId ? getItem(openId) : undefined, target = folderOf(here);
   const inside = new Set(here ? trail(here).map(f => f.id) : []);
   const toggle = (id: string, to: boolean) => {
     const next = new Set(open);
@@ -23,7 +23,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
     localStorage.setItem('open', JSON.stringify([...next]));
   };
   const rows = (parent: string | null, depth: number): React.ReactNode => childrenOf(all, parent).map((item: Item) => {
-    const folder = item.kind === 'folder', expanded = folder && open.has(item.id);
+    const folder = item.kind === 'folder' || (item.kind === 'page' && childrenOf(all, item.id).length > 0), expanded = folder && open.has(item.id);
     return (
       <li key={item.id}>
         <div className={`tree-row ${item.id === openId ? 'on' : ''} ${!expanded && inside.has(item.id) ? 'holds' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}>
@@ -31,7 +31,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
             ? <button className="twist" aria-label={expanded ? `Close ${nameOf(item)}` : `Open ${nameOf(item)}`} aria-expanded={expanded} onClick={() => toggle(item.id, !expanded)}><ChevronRight size={15} /></button>
             : <span className="twist" />}
           <a href={link(routeOf(item))} onClick={onPick} aria-current={item.id === openId ? 'page' : undefined}>
-            {folder ? <Folder size={17} strokeWidth={1.75} /> : item.pdf ? <FileText size={17} strokeWidth={1.75} /> : <NotebookIcon size={17} strokeWidth={1.75} />}<span>{nameOf(item)}</span>
+            <ItemIcon item={item} /><span>{nameOf(item)}</span>
           </a>
           <IconButton icon={Ellipsis} size={17} label={`Actions for ${nameOf(item)}`} className="more" onClick={e => menu.open(item, anchorOf(e.currentTarget))} />
         </div>
@@ -45,11 +45,12 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
       <header><strong>Inkove</strong><IconButton icon={ChevronsLeft} label="Hide sidebar" onClick={onClose} /></header>
       <button className="side" onClick={onSearch}><Search size={17} strokeWidth={1.75} />Search</button>
       <a className={`side ${route.at === 'folder' && !route.id ? 'on' : ''}`} href="#/" onClick={onPick}><Home size={17} strokeWidth={1.75} />All notes</a>
+      <button className="side" onClick={() => { void newItem('page', target); onPick(); }}><SquarePen size={17} strokeWidth={1.75} />New page</button>
       <button className="side" onClick={() => { void newItem('notebook', target); onPick(); }}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
-      <button className="side" onClick={() => { pickPdf(target); onPick(); }}><FileUp size={17} strokeWidth={1.75} />Add a PDF</button>
+      <button className="side" onClick={() => { pickFiles(target); onPick(); }}><FileUp size={17} strokeWidth={1.75} />Import</button>
       <button className="side" onClick={() => void newItem('folder', target)}><FolderPlus size={17} strokeWidth={1.75} />New folder</button>
       <h2>Library</h2>
-      <ul className="tree">{list.length ? list : <li className="hint">Your notebooks and folders appear here.</li>}</ul>
+      <ul className="tree">{list.length ? list : <li className="hint">Your pages, notebooks and folders appear here.</li>}</ul>
       <footer>
         <a className={`side ${route.at === 'trash' ? 'on' : ''}`} href="#/trash" onClick={onPick}><Trash2 size={17} strokeWidth={1.75} />Trash</a>
         <button className="side" onClick={onSettings}><Settings size={17} strokeWidth={1.75} />Settings and backup</button>

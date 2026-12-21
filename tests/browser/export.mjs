@@ -30,7 +30,7 @@ const save = async name => {
   return { path, size: text.length * 0.75 };
 };
 
-await c.pick('Add a PDF', [await deck('Odd.pdf', 1, { odd: true })]);
+await c.pick('Import', [await deck('Odd.pdf', 1, { odd: true })]);
 await c.until('window.doc', 'the slides', 15000); await show(0);
 await c.js(`doc.addPage(3); doc.setPaper([doc.pages[4].id], { pattern: 'grid', color: 'cream' }); doc.addPage(4); doc.setPaper([doc.pages[5].id], { pattern: 'dotted', color: 'dark' }); doc.setSpace([doc.pages[1].id, doc.pages[2].id], 'right'); doc.setSpace([doc.pages[3].id], 'below')`);
 await sleep(300);
@@ -44,7 +44,7 @@ const out = await save('Odd marked.pdf');
 t.ok('the file has the notebook\'s name', await c.js('savedName') === 'Odd.pdf');
 t.ok('and is small', out.size < 90_000, out.size);
 
-await c.pick('Add a PDF', [out.path]); await c.until(`document.querySelector('.name')?.value === 'Odd marked'`, 'the exported file', 15000);
+await c.pick('Import', [out.path]); await c.until(`document.querySelector('.name')?.value === 'Odd marked'`, 'the exported file', 15000);
 t.ok('it has every page', await c.js('doc.pages.length') === 7);
 const names = ['slide', 'slide used twice', 'turned page with room beside it', 'cropped page with room beside it', 'upright page with room below', 'blank page', 'dark page'];
 for (let i = 0; i < 7; i++) {
@@ -55,8 +55,8 @@ await c.click('Find in the slides'); await c.type('kinetic'); await c.until(`doc
 t.ok('its text can still be searched', true); await c.click('Close find');
 
 // A file that opens without a password but forbids changes, and an ordinary notebook
-await c.pick('Add a PDF', [await deck('Read only.pdf', 2, { password: '' })]); await c.until(`document.querySelector('.name')?.value === 'Read only'`, 'the protected file', 15000); await show(0); await write(0, 'Ballpoint', 200, 60);
+await c.pick('Import', [await deck('Read only.pdf', 2, { password: '' })]); await c.until(`document.querySelector('.name')?.value === 'Read only'`, 'the protected file', 15000); await show(0); await write(0, 'Ballpoint', 200, 60);
 const first = await compared(0); await c.click('Pages'); await c.click('Export as PDF');
-const locked = await save('Unlocked.pdf'); await c.pick('Add a PDF', [locked.path]); await c.until(`document.querySelector('.name')?.value === 'Unlocked'`, 'the exported file', 15000); 
+const locked = await save('Unlocked.pdf'); await c.pick('Import', [locked.path]); await c.until(`document.querySelector('.name')?.value === 'Unlocked'`, 'the exported file', 15000); 
 const d = differ(first, await compared(0)); t.ok('protected files export too', d.mean < 0.6 && d.bad < 0.001, JSON.stringify(d));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

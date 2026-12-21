@@ -1,0 +1,90 @@
+// What is on typed pages: saving it, its pictures, and searching the words.
+import { database, save, saved } from './db';
+import { getItem, update } from './library';
+import { idFor, type DocJson, type DocRec, type FileRec, type TextRec } from './types';
+import { plainMath } from '../text/plain';
+
+/** Everything on a page as plain words. Formulas count too, so "sigma" finds \sigma. */
+export function wordsOf(doc: DocJson, math = (tex: string) => tex): string {
+  const out: string[] = [], blocks = new Set(['paragraph', 'heading', 'toggle_title', 'code_block', 'raw', 'math_block', 'divider']);
+  const walk = (n: DocJson) => {
+    if (n.text) out.push(n.text);
+    else if (n.type === 'math' || n.type === 'math_block') out.push(math(String(n.attrs?.tex ?? '')));
+    else if (n.type === 'hard_break') out.push(' ');
+    n.content?.forEach(walk);
+    if (blocks.has(n.type)) out.push('\n');
+  };
+  walk(doc);
+  return out.join('').replace(/\n{2,}/g, '\n').trim();
+}
+export function filesOf(doc: DocJson): string[] {
+  const out = new Set<string>(), walk = (n: DocJson) => { const src = n.attrs?.src; if (n.type === 'image' && typeof src === 'string' && src.startsWith('file:')) out.add(src.slice(5)); n.content?.forEach(walk); };
+  walk(doc);
+  return [...out];
+}
+export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420) });
+export const recordFor = (id: string, doc: DocJson): DocRec => ({ id, doc, files: filesOf(doc) });
+
+export async function readDoc(id: string): Promise<DocJson | null> { await saved(); return (await (await database()).get('docs', id))?.doc ?? null; }
+
+// Another tab may have the same page open. It is told, so that it doesn't write an older version over this one.
+const other = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('inkove-pages');
+export function onOtherTab(f: (id: string) => void) {
+  const hear = (e: MessageEvent<string>) => f(e.data);
+  other?.addEventListener('message', hear);
+  return () => other?.removeEventListener('message', hear);
+}
+export async function saveDoc(id: string, doc: DocJson) {
+  if (!getItem(id)) return false;
+  const ok = await save(['docs', 'texts'], tx => {
+    void tx.objectStore('docs').put(recordFor(id, doc));
+    void tx.objectStore('texts').put(textFor(id, doc));
+  });
+  if (ok) { update(id, { updated: Date.now() }); other?.postMessage(id); }
+  return ok;
+}
+
+export async function textOf(id: string) { return (await (await database()).get('texts', id))?.text ?? ''; }
+export async function startOf(id: string) { return (await (await database()).get('texts', id))?.start ?? ''; }
+export async function allTexts() { return new Map((await (await database()).getAll('texts')).map(t => [t.id, t.text])); }
+
+/* ---------- pictures ---------- */
+const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp' };
+export const pictureType = (name: string) => TYPES[/\.(\w+)$/.exec(name)?.[1].toLowerCase() ?? ''];
+export const endingFor = (type = '') => Object.entries(TYPES).find(([k, t]) => t === type && k !== 'jpeg')?.[0] ?? 'png';
+
+/** Photos from a camera are far bigger than a screen needs, so big ones are made smaller. */
+async function fitted(file: Blob): Promise<Blob> {
+  const MOST = 2400;
+  if (/svg|gif/.test(file.type)) return file;
+  try {
+    const picture = await createImageBitmap(file), { width, height } = picture, scale = MOST / Math.max(width, height);
+    if (scale >= 1 && file.size < 3e6) { picture.close(); return file; }
+    const c = document.createElement('canvas');
+    c.width = Math.round(width * Math.min(1, scale)); c.height = Math.round(height * Math.min(1, scale));
+    c.getContext('2d')!.drawImage(picture, 0, 0, c.width, c.height);
+    picture.close();
+    // PNGs may have see-through parts, which JPEG can't hold.
+    const small = await new Promise<Blob | null>(r => c.toBlob(r, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88));
+    return small && small.size < file.size ? small : file;
+  } catch { return file; }
+}
+/** Gets a picture ready to be stored. Gives null if it isn't a picture. */
+export async function pictureRec(file: Blob, name: string): Promise<FileRec | null> {
+  const type = file.type.startsWith('image/') ? file.type : pictureType(name);
+  if (!type) return null;
+  const small = await fitted(file.type === type ? file : new Blob([file], { type })), data = await small.arrayBuffer();
+  return { id: await idFor(data), name: name || 'Picture', data, type: small.type || type };
+}
+/** Stores a picture and gives the address to use on a page, or null if it isn't a picture. */
+export async function addPicture(file: File): Promise<string | null> {
+  const rec = await pictureRec(file, file.name);
+  return rec && await save(['files'], tx => { void tx.objectStore('files').put(rec); }) ? `file:${rec.id}` : null;
+}
+const shown = new Map<string, Promise<string | null>>();
+/** An address the browser can show for a stored picture. */
+export function pictureUrl(id: string): Promise<string | null> {
+  let url = shown.get(id);
+  if (!url) shown.set(id, url = database().then(db => db.get('files', id)).then(f => f ? URL.createObjectURL(new Blob([f.data], { type: f.type })) : null).then(u => { if (!u) shown.delete(id); return u; }, () => { shown.delete(id); return null; }));
+  return url;
+}

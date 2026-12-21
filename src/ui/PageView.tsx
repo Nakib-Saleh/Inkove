@@ -1,0 +1,149 @@
+// A typed page: its name, the text, and the bars that appear around it when they are needed.
+import 'katex/dist/katex.min.css';
+import 'prosemirror-gapcursor/style/gapcursor.css';
+import 'prosemirror-view/style/prosemirror.css';
+import '../text/text.css';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { Ellipsis, FileText, Plus, Redo2, Undo2 } from 'lucide-react';
+import { waiting } from '../data/db';
+import { childrenOf, create, getItem, inTrash, rename, useItems } from '../data/library';
+import type { Item } from '../data/types';
+import { go, link, takeWords } from '../route';
+import { insertBlock } from '../text/commands';
+import { PageEditor, type EditorNow } from '../text/editor';
+import { schema } from '../text/schema';
+import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { BlockMenu, ButtonMenu, choices, matching } from './BlockMenu';
+import { Missing, Trail } from './Folder';
+import { nameOf, routeOf, useItemMenu } from './items';
+import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
+
+const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, chosen: null, math: null, table: null };
+
+export default function PageView({ id, lead }: { id: string; lead: ReactNode }) {
+  useItems();
+  const item = getItem(id), [version, again] = useReducer((v: number) => v + 1, 0);
+  if (!item || item.kind !== 'page' || inTrash(item)) return <Missing />;
+  return <Open key={`${id}:${version}`} item={item} lead={lead} onStale={again} />;
+}
+
+/** Keeps the whole page above the on-screen keyboard, so the toolbar and the cursor stay in view. */
+function useKeyboard(editor: RefObject<PageEditor | null>) {
+  const [covered, setCovered] = useState(0);
+  useEffect(() => {
+    const seen = visualViewport;
+    if (!seen) return;
+    const look = () => { const now = seen.scale > 1.01 ? 0 : Math.round(innerHeight - seen.height); setCovered(now > 80 ? now : 0); };
+    seen.addEventListener('resize', look);
+    return () => seen.removeEventListener('resize', look);
+  }, []);
+  useEffect(() => {
+    if (!covered) return;
+    scrollTo(0, 0);
+    const v = editor.current?.view;
+    if (v?.hasFocus()) v.dispatch(v.state.tr.scrollIntoView());
+  }, [covered, editor]);
+  return covered;
+}
+
+function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: () => void }) {
+  const all = useItems(), scroller = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), title = useRef<HTMLTextAreaElement>(null), editor = useRef<PageEditor | null>(null);
+  const [now, setNow] = useState(NOTHING), [ready, setReady] = useState<PageEditor | null>(null), [failed, setFailed] = useState(false), [plus, setPlus] = useState<Anchor | null>(null);
+  // While an address is typed the text loses the focus, so what was selected is kept here.
+  const [address, setAddress] = useState<string | null>(null), chosen = useRef<EditorNow['chosen']>(null);
+  if (now.chosen) chosen.current = now.chosen;
+  const menu = useItemMenu(item.id), covered = useKeyboard(editor), id = item.id;
+
+  useEffect(() => {
+    let gone = false;
+    const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
+    void PageEditor.open(host.current!, id, {
+      openPage: to => go({ at: 'page', id: to }), stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
+      // Writing a formula opens the keyboard, and iPadOS only allows that while the tap is still being handled.
+      changed: next => { if (gone) return; if (next.math) flushSync(() => setNow(next)); else setNow(next); },
+    }).then(e => {
+      if (gone) { e.destroy(); return; }
+      editor.current = e;
+      if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e });
+      setReady(e);
+      if (words) e.find(words); else scroll.scrollTop = Number(localStorage.getItem(place)) || 0;
+      const { doc } = e.view.state;
+      if (!item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
+    }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
+    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
+    addEventListener('pagehide', remember);
+    return () => { gone = true; remember(); removeEventListener('pagehide', remember); editor.current?.destroy(); editor.current = null; };
+  }, [id]);
+
+  const addPage = () => {
+    const e = editor.current!, page = create('page', id);
+    insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch);
+    go({ at: 'page', id: page.id });
+  };
+  const addPicture = () => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    input.onchange = () => { const files = [...input.files ?? []]; input.remove(); if (files.length) void editor.current?.addPictures(files); };
+    input.oncancel = () => input.remove();
+    document.body.append(input); input.click();
+  };
+  const list = choices(addPage, addPicture);
+  // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
+  const mentioned = new Set<string>();
+  ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); return !n.isTextblock; });
+  const inside = ready ? childrenOf(all, id).filter(c => !mentioned.has(c.id)) : [];
+  if (failed) return <div className="page"><div className="empty"><p>This page could not be opened. It is still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
+  return (
+    <div className="notebook" style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
+      <header className="topbar">
+        {lead}
+        <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
+        <IconButton icon={Plus} label="Add to the page" pressed={!!plus} disabled={!ready} onClick={e => setPlus(plus ? null : anchorOf(e.currentTarget))} />
+        <span className="bar" />
+        <IconButton icon={Undo2} label="Undo" disabled={!now.canUndo} onClick={() => ready?.undo()} />
+        <IconButton icon={Redo2} label="Redo" disabled={!now.canRedo} onClick={() => ready?.redo()} />
+        <IconButton icon={Ellipsis} label="Page actions" onClick={e => menu.open(item, anchorOf(e.currentTarget))} />
+      </header>
+      <div className="text-scroll" ref={scroller} onClick={e => {
+        const on = e.target as Node, text = host.current;
+        if (ready && text && (on === e.currentTarget || on === body.current) && e.clientY > text.getBoundingClientRect().bottom) ready.end();
+      }}>
+        <div className="text-body" ref={body}>
+          <Title ref={title} item={item} onEnter={rest => editor.current?.start(rest)} />
+          <div ref={host} />
+          {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><FileText size={18} strokeWidth={1.75} />{nameOf(c)}</a></li>)}</ul>}
+          {ready && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
+          {ready && now.table && <TableBar table={now.table} body={body} editor={ready} />}
+          {ready && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
+        </div>
+      </div>
+      {ready && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
+      {ready && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
+      {ready && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
+      {menu.element}
+    </div>
+  );
+}
+
+function Title({ item, onEnter, ref }: { item: Item; onEnter: (rest: string) => void; ref: RefObject<HTMLTextAreaElement | null> }) {
+  const [value, setValue] = useState(item.title), last = useRef(item.title), timer = useRef(0), keep = useRef(() => {});
+  keep.current = () => { clearTimeout(timer.current); const now = getItem(item.id); if (now && last.current.trim() !== now.title) rename(item.id, last.current); };
+  useEffect(() => { if (document.activeElement !== ref.current) { setValue(item.title); last.current = item.title; } }, [item.title, ref]);
+  useEffect(() => { const f = () => keep.current(); waiting.add(f); addEventListener('pagehide', f); return () => { waiting.delete(f); removeEventListener('pagehide', f); f(); }; }, []);
+  useLayoutEffect(() => {
+    const t = ref.current!, fit = () => { t.style.height = '0'; t.style.height = `${t.scrollHeight}px`; };
+    let width = t.clientWidth;
+    fit();
+    const sized = new ResizeObserver(() => { if (t.clientWidth !== width) { width = t.clientWidth; fit(); } });
+    sized.observe(t);
+    return () => sized.disconnect();
+  }, [value, ref]);
+  const set = (text: string) => { const v = text.replace(/\n/g, ' '); last.current = v; setValue(v); clearTimeout(timer.current); timer.current = window.setTimeout(() => keep.current(), 400); };
+  return <textarea ref={ref} className="text-title" rows={1} aria-label="Page name" placeholder="Untitled" value={value} onChange={e => set(e.target.value)} onBlur={() => keep.current()}
+    onKeyDown={e => {
+      const t = e.currentTarget;
+      if (e.nativeEvent.isComposing) return;
+      if (e.key === 'Enter') { e.preventDefault(); const rest = t.value.slice(t.selectionEnd); if (rest) set(t.value.slice(0, t.selectionStart)); keep.current(); onEnter(rest); }
+      else if ((e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) && t.selectionStart === t.value.length) { e.preventDefault(); onEnter(''); }
+    }} />;
+}

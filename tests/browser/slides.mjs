@@ -6,7 +6,7 @@ const spread = list => { const s = [...list].sort((a, b) => a - b), at = q => s[
 const say = (what, s) => console.log(`${what}: ${s.n} frames, typical ${s.mid.toFixed(1)} ms, worst 5% ${s.slow.toFixed(1)} ms, worst ${s.worst.toFixed(1)} ms`);
 await c.js(`window.frames = () => { const list = []; let prev = 0, on = true; requestAnimationFrame(function f(now) { if (prev) list.push(now - prev); prev = now; if (on) requestAnimationFrame(f); }); return () => { on = false; return list; }; }`);
 const began = Date.now();
-await c.pick('Add a PDF', [await heavyDeck('Heavy.pdf', 120)]);
+await c.pick('Import', [await heavyDeck('Heavy.pdf', 120)]);
 await c.until('window.doc && surface.views[0].canvas', 'the deck', 25000);
 console.log(`a deck of 120 slides opens in ${Date.now() - began} ms`);
 t.ok('it has every slide', await c.js('doc.pages.length') === 120);

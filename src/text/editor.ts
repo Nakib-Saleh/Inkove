@@ -1,0 +1,344 @@
+// One open typed page: the editor, saving, pasting, and what the menus around it need to know.
+import { toggleMark } from 'prosemirror-commands';
+import { gapCursor } from 'prosemirror-gapcursor';
+import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
+import { keymap } from 'prosemirror-keymap';
+import { Slice, type Mark, type Node } from 'prosemirror-model';
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command } from 'prosemirror-state';
+import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
+import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
+import { waiting } from '../data/db';
+import { addPicture, onOtherTab, readDoc, saveDoc } from '../data/docs';
+import type { DocJson } from '../data/types';
+import { around, goToEnd, insertBlock, insertMath, keys, tidyTables, typing } from './commands';
+import { parseMarkdown, writeMarkdown } from './markdown';
+import { schema } from './schema';
+import { nodeViews } from './views';
+
+const n = schema.nodes, m = schema.marks;
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface EditorNow {
+  canUndo: boolean; canRedo: boolean;
+  /** The / menu: what was typed after it, and where it is on the screen. */
+  slash: { text: string; rect: Rect } | null;
+  /** The selected text, for the format bar. */
+  chosen: { rect: Rect; marks: string[]; href: string } | null;
+  /** The formula that is being written. */
+  math: { pos: number; tex: string; block: boolean; dom: HTMLElement } | null;
+  table: { dom: HTMLElement; align: string | null } | null;
+}
+export interface Outside { openPage: (id: string) => void; changed: (now: EditorNow) => void; stale: () => void; toTitle: () => void; note: (text: string) => void }
+
+/** Text only counts as Markdown when something in it would look different. */
+const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
+/** Only letters and numbers, so that every program's way of writing links to headings matches. */
+const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+
+const titleHint = (title: Node) => title.attrs.level ? `Toggle heading ${title.attrs.level as number}` : 'Toggle';
+
+export class PageEditor {
+  readonly view: EditorView;
+  private slash: { from: number } | null = null;
+  private dismissed = -1;
+  private mathAt: number | null = null;
+  private timer = 0;
+  private dirty = false;
+  private held = false;
+  private stops: (() => void)[] = [];
+  /** Set by the / menu while it is open. True means the key was used. */
+  slashKey: ((key: string) => boolean) | null = null;
+
+  static async open(host: HTMLElement, id: string, outside: Outside) {
+    const json = await readDoc(id);
+    let doc: Node;
+    try { doc = json ? schema.nodeFromJSON(json) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
+    return new PageEditor(host, id, doc, outside);
+  }
+  private constructor(host: HTMLElement, readonly id: string, doc: Node, private outside: Outside) {
+    const flush = () => this.flush();
+    this.view = new EditorView(host, {
+      state: EditorState.create({ doc, plugins: this.plugins() }),
+      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
+      scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
+      dispatchTransaction: tr => {
+        this.view.updateState(this.view.state.apply(tr));
+        if (this.mathAt !== null && tr.docChanged) { const r = tr.mapping.mapResult(this.mathAt); this.mathAt = r.deleted ? null : r.pos; }
+        if (tr.docChanged) this.later();
+        this.tell();
+      },
+      handleTextInput: (view, from, _, text) => {
+        if (text === '/' && !view.state.selection.$from.parent.type.spec.code) { const before = view.state.doc.textBetween(view.state.selection.$from.start(), from, '', ' '); if (!before || /\s$/.test(before)) { this.slash = { from }; this.dismissed = -1; } }
+        return false;
+      },
+      handleKeyDown: (_, e) => {
+        if (this.slashNow() && this.slashKey && !e.isComposing && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) return this.slashKey(e.key);
+        if (e.key === 'ArrowUp' && !e.shiftKey && this.atTop()) { outside.toTitle(); return true; }
+        if (e.key === 'Backspace' && this.view.state.selection.empty && this.view.state.selection.$from.pos === 1 && doc && !this.view.state.selection.$from.parent.content.size && this.view.state.doc.childCount === 1 && this.view.state.doc.firstChild!.type === n.paragraph) { outside.toTitle(); return true; }
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'm' && e.shiftKey) { this.addMath(); return true; }
+        if (e.key === 'Enter' && this.view.state.selection instanceof NodeSelection && [n.math, n.math_block].includes(this.view.state.selection.node.type)) { this.editMath(this.view.state.selection.from); return true; }
+        return false;
+      },
+      handleClick: (_, pos, e) => this.click(pos, e),
+      handleDOMEvents: {
+        pointerdown: () => { this.held = true; return false; },
+        focus: () => { this.tell(); return false; }, blur: () => { setTimeout(() => this.tell()); return false; },
+      },
+      handlePaste: (view, e) => this.paste(view, e),
+      handleDrop: (view, e) => {
+        const files = [...e.dataTransfer?.files ?? []].filter(f => f.type.startsWith('image/'));
+        if (!files.length || files.length !== e.dataTransfer!.files.length) return false;
+        const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
+        if (at) view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(at.pos))));
+        void this.addPictures(files);
+        return true;
+      },
+      clipboardTextParser: (text, $at, plain) => {
+        if (plain || $at.parent.type.spec.code) return undefined as unknown as Slice;
+        return sliceOf(parseMarkdown(text));
+      },
+      clipboardTextSerializer: slice => {
+        const { content } = slice, one = content.childCount === 1 && content.firstChild!.isTextblock ? content.firstChild! : null;
+        const line = one ? one.content : content;
+        if (one || content.firstChild?.isInline) return line.textBetween(0, line.size, '\n', leaf => leaf.type === n.math ? `$${leaf.attrs.tex as string}$` : leaf.type === n.hard_break ? '\n' : '');
+        try { return writeMarkdown(n.doc.create(null, content)).trimEnd(); } catch { return content.textBetween(0, content.size, '\n'); }
+      },
+    });
+    const up = () => { this.held = false; this.tell(); }, hidden = () => { if (document.visibilityState === 'hidden') flush(); };
+    addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('pagehide', flush); document.addEventListener('visibilitychange', hidden);
+    waiting.add(flush);
+    this.stops.push(() => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); waiting.delete(flush); }, onOtherTab(id => { if (id === this.id) this.reload(); }));
+    this.tell();
+  }
+
+  private plugins() {
+    return [
+      typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
+      keymap(keys), tableEditing(), tidyTables, gapCursor(), history(),
+      new Plugin({ props: { decorations: state => this.hints(state) } }),
+    ];
+  }
+  /** A quiet hint on the empty line with the cursor, like in Notion. */
+  private hints(state: EditorState) {
+    const { $from, empty } = state.selection, block = $from.parent, out: Decoration[] = [];
+    const hint = (at: number, node: Node, text: string) => out.push(Decoration.node(at, at + node.nodeSize, { class: 'hint-text', 'data-hint': text }));
+    if (state.doc.childCount === 1 && state.doc.firstChild!.type === n.paragraph && !state.doc.firstChild!.content.size) hint(0, state.doc.firstChild!, 'Start writing, or type / to add something');
+    else if (empty && block.isTextblock && !block.content.size && $from.depth) {
+      const type = block.type.name, inside = around($from, n.table, n.blockquote);
+      const last = $from.depth > 1 && $from.node(-1).type === n.toggle && $from.index(-1) === $from.node(-1).childCount - 1;
+      const text = type === 'heading' ? `Heading ${block.attrs.level as number}` : type === 'toggle_title' ? titleHint(block) : type === 'code_block' ? 'Write code, or press Enter to leave' : type === 'paragraph' && last ? 'Write inside, or press Enter to leave' : type === 'paragraph' && $from.depth === 1 && !inside ? 'Type / to add something' : '';
+      if (text) hint($from.before(), block, text);
+    }
+    // Empty titles stay visible, or a closed toggle would look like nothing.
+    state.doc.descendants((node, pos) => { if (node.type === n.toggle_title && !node.content.size && !out.some(d => d.from === pos)) hint(pos, node, titleHint(node)); return !node.isTextblock && node.type !== n.table; });
+    if (this.found) out.push(Decoration.inline(this.found.from, Math.min(this.found.to, state.doc.content.size), { class: 'found' }));
+    return DecorationSet.create(state.doc, out);
+  }
+
+  /* ---------- what the menus show ---------- */
+  private slashNow() {
+    if (!this.slash) return null;
+    const { state } = this.view, { $from, empty } = state.selection, { from } = this.slash;
+    if (!empty || from >= state.doc.content.size || $from.pos <= from || $from.start() > from || from === this.dismissed) return null;
+    const text = state.doc.textBetween(from, $from.pos, '', ' ');
+    return text.startsWith('/') && text.length < 24 && !/^\/\s|\s{2}/.test(text) ? { from, to: $from.pos, text: text.slice(1) } : null;
+  }
+  private rectOf(from: number, to: number): Rect {
+    const a = this.view.coordsAtPos(from), b = this.view.coordsAtPos(to, -1), left = Math.min(a.left, b.left), right = a.top === b.top ? Math.max(a.right, b.right) : Math.max(a.left, b.right) ;
+    return { x: left, y: Math.min(a.top, b.top), w: Math.max(0, right - left), h: Math.max(a.bottom, b.bottom) - Math.min(a.top, b.top) };
+  }
+  tell() {
+    const { view } = this;
+    if (!view || view.isDestroyed) return;
+    const { state } = view, { selection } = state, slash = this.slashNow(), focused = view.hasFocus();
+    if (!slash) this.slash = this.slash && state.selection.$from.pos >= this.slash.from && this.dismissed !== this.slash.from ? this.slash : null;
+    const text = selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code && !this.held && focused;
+    const link = text ? m.link.isInSet(state.doc.nodeAt(selection.from)?.marks ?? []) : undefined;
+    const math = this.mathAt === null ? null : state.doc.nodeAt(this.mathAt), dom = math && view.nodeDOM(this.mathAt!);
+    const table = isInTable(state) && focused ? around(selection instanceof CellSelection ? selection.$anchorCell : selection.$from, n.table) : null, tableDom = table && view.nodeDOM(table.pos), cell = table && around(selection.$from, n.table_cell, n.table_header);
+    this.outside.changed({
+      canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0,
+      slash: slash && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
+      chosen: text ? { rect: this.rectOf(selection.from, selection.to), marks: Object.keys(m).filter(name => { let all = true, any = false; state.doc.nodesBetween(selection.from, selection.to, c => { if (c.isText) { any = true; if (!m[name].isInSet(c.marks)) all = false; } }); return any && all; }), href: (link as Mark | undefined)?.attrs.href as string ?? '' } : null,
+      math: math && dom instanceof HTMLElement ? { pos: this.mathAt!, tex: math.attrs.tex as string, block: math.type === n.math_block, dom } : null,
+      table: tableDom instanceof HTMLElement ? { dom: tableDom, align: (cell?.node.attrs.align as string | undefined) ?? null } : null,
+    });
+  }
+  run(command: Command) { command(this.view.state, this.view.dispatch, this.view); this.view.focus(); }
+  mark(name: string) { this.run(toggleMark(m[name], undefined, { removeWhenPresent: false })); }
+  setLink(href: string) {
+    const { from, to } = this.view.state.selection, tr = this.view.state.tr.removeMark(from, to, m.link), at = href.trim();
+    if (at) tr.addMark(from, to, m.link.create({ href: /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
+    this.view.dispatch(tr); this.view.focus();
+  }
+  undo() { this.run(undo); }
+  redo() { this.run(redo); }
+
+  /** Takes away the typed "/word" before running what was picked. */
+  pickSlash(run: () => void) {
+    const now = this.slashNow();
+    this.slash = null;
+    if (now) this.view.dispatch(this.view.state.tr.delete(now.from, now.to));
+    run();
+  }
+  closeSlash() { this.dismissed = this.slash?.from ?? -1; this.slash = null; this.tell(); }
+
+  /* ---------- formulas ---------- */
+  editMath(pos: number) { this.mathAt = pos; this.tell(); }
+  addMath() { this.editMath(insertMath(this.view.state, this.view.dispatch)); }
+  addMathBlock() {
+    const before = new Set<Node>();
+    this.view.state.doc.descendants(c => { if (c.type === n.math_block) before.add(c); });
+    const node = n.math_block.create();
+    insertBlock(node)(this.view.state, this.view.dispatch);
+    let at = -1;
+    this.view.state.doc.descendants((c, pos) => { if (at < 0 && c === node) at = pos; });
+    if (at >= 0) this.editMath(at);
+  }
+  writeMath(tex: string) {
+    if (this.mathAt === null) return;
+    this.view.dispatch(this.view.state.tr.setNodeAttribute(this.mathAt, 'tex', tex));
+  }
+  /** Ends writing a formula, with the cursor right after it. An empty one goes away. */
+  closeMath(focus = true) {
+    const at = this.mathAt;
+    if (at === null) return;
+    this.mathAt = null;
+    const { state } = this.view, node = state.doc.nodeAt(at);
+    if (!node) { this.tell(); return; }
+    const tr = state.tr;
+    if (!(node.attrs.tex as string).trim()) { if (node.isBlock) tr.replaceWith(at, at + 1, n.paragraph.create()); else tr.delete(at, at + 1); if (focus) tr.setSelection(Selection.near(tr.doc.resolve(at), 1)); }
+    else {
+      if ((node.attrs.tex as string).trim() !== node.attrs.tex) tr.setNodeAttribute(at, 'tex', (node.attrs.tex as string).trim());
+      if (focus && node.isBlock && at + 1 === tr.doc.content.size) tr.insert(at + 1, n.paragraph.create());
+      if (focus) tr.setSelection(Selection.near(tr.doc.resolve(at + 1), 1));
+    }
+    this.view.dispatch(tr);
+    if (focus) this.view.focus();
+  }
+
+  /* ---------- taps, links and finding things ---------- */
+  private click(pos: number, e: MouseEvent) {
+    const { state } = this.view, last = state.doc.lastChild!, dom = this.view.dom.lastElementChild;
+    if (dom && e.clientY > dom.getBoundingClientRect().bottom && !(last.type === n.paragraph && !last.content.size)) {   // below the last line: start a new one
+      const tr = state.tr.insert(state.doc.content.size, n.paragraph.create());
+      this.view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)));
+      return true;
+    }
+    if (!(e.target instanceof Element) || !e.target.closest('a')) return false;
+    const $pos = state.doc.resolve(pos), link = m.link.isInSet([...$pos.nodeAfter?.marks ?? [], ...$pos.nodeBefore?.marks ?? []]);
+    if (!link || e.shiftKey) return false;
+    const href = link.attrs.href as string;
+    if (href.startsWith('#/page/')) this.outside.openPage(href.slice(7));
+    else if (href.startsWith('#')) { if (!this.goToHeading(href.slice(1))) this.outside.note('No heading on this page matches that link.'); }
+    else if (/^(https?|mailto|tel):/i.test(href)) window.open(href, '_blank', 'noopener');
+    else this.outside.note(`This link points to a file outside Inkove: ${href}`);
+    return true;
+  }
+  private show(pos: number) {
+    const dom = this.view.nodeDOM(pos);
+    // Toggles around it are opened first, so that it can be seen.
+    const tr = this.view.state.tr, $pos = this.view.state.doc.resolve(pos);
+    for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === n.toggle && !$pos.node(d).attrs.open) tr.setNodeMarkup($pos.before(d), null, { open: true }).setMeta('addToHistory', false);
+    if (tr.docChanged) this.view.dispatch(tr);
+    (dom instanceof HTMLElement ? dom : dom?.parentElement)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  goToHeading(link: string) {
+    let name = link;
+    try { name = decodeURIComponent(link); } catch { /* used as it is */ }
+    const want = bare(name); let at = -1;
+    this.view.state.doc.descendants((node, pos) => { if (at < 0 && (node.type === n.heading || (node.type === n.toggle_title && node.attrs.level)) && bare(node.textBetween(0, node.content.size, '', leaf => leaf.type === n.math ? leaf.attrs.tex as string : '')) === want) at = pos; return !node.isTextblock; });
+    if (at < 0) return false;
+    this.show(at);
+    return true;
+  }
+  /** Tapping a footnote goes to its text. */
+  private goToNote(label: string, from: number) {
+    let at = -1;
+    this.view.state.doc.descendants((node, pos) => { if (node.type === n.footnote_def && node.attrs.label === label && pos !== from) at = pos; });
+    if (at >= 0) this.show(at); else this.outside.note('This note has no text on this page.');
+  }
+  private found: { from: number; to: number } | null = null;
+  /** Goes to the first place with these words, after a search. */
+  find(words: string) {
+    const want = words.trim().toLowerCase(); let hit: { from: number; to: number } | null = null;
+    for (const w of [want, ...want.split(/\s+/)]) {
+      this.view.state.doc.descendants((node, pos) => {
+        if (hit) return false;
+        if ((node.type === n.math || node.type === n.math_block) && (node.attrs.tex as string).toLowerCase().includes(w)) hit = { from: pos, to: pos + node.nodeSize };
+        if (!node.isTextblock) return true;
+        const i = node.textBetween(0, node.content.size, '', '\ufffc').toLowerCase().indexOf(w);
+        if (i >= 0) hit = { from: pos + 1 + i, to: pos + 1 + i + w.length };
+        return !hit;
+      });
+      if (hit) break;
+    }
+    if (!hit) return;
+    this.found = hit;
+    const { from } = hit as { from: number }, $from = this.view.state.doc.resolve(from);
+    this.show($from.depth ? $from.before() : from);
+    this.view.dispatch(this.view.state.tr);
+    setTimeout(() => { this.found = null; if (!this.view.isDestroyed) this.view.dispatch(this.view.state.tr); }, 2500);
+  }
+
+  /* ---------- pasting and pictures ---------- */
+  private paste(view: EditorView, e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return false;
+    const html = data.getData('text/html'), text = data.getData('text/plain'), files = [...data.files].filter(f => f.type.startsWith('image/'));
+    if (view.state.selection.$from.parent.type.spec.code) return false;
+    if (files.length && !text) { void this.addPictures(files); return true; }
+    // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
+    if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) return view.pasteText(text);
+    return false;
+  }
+  async addPictures(files: File[]) {
+    const made: Node[] = [];
+    for (const f of files) { const src = await addPicture(f); if (src) made.push(n.paragraph.create(null, n.image.create({ src, alt: f.name.replace(/\.\w+$/, '').replace(/^image$/i, '') }))); }
+    if (made.length < files.length) this.outside.note('Some pictures could not be added.');
+    if (this.view.isDestroyed) return;
+    for (const p of made) insertBlock(p)(this.view.state, this.view.dispatch);
+  }
+
+  private atTop() {
+    const { $from, empty } = this.view.state.selection;
+    if (!empty) return false;
+    const first = this.view.state.doc.firstChild!;
+    return $from.pos <= first.nodeSize && $from.depth > 0 && $from.index(0) === 0 && $from.parent === this.firstLine() && this.view.endOfTextblock('up');
+  }
+  private firstLine() { let b: Node | null = this.view.state.doc.firstChild; while (b && !b.isTextblock) b = b.firstChild; return b; }
+  /** Puts the cursor at the start. `text` is what was after the cursor in the title. */
+  start(text = '') {
+    const tr = this.view.state.tr;
+    if (text) tr.insert(0, n.paragraph.create(null, schema.text(text)));
+    this.view.dispatch(tr.setSelection(Selection.atStart(tr.doc)).scrollIntoView());
+    this.view.focus();
+  }
+  /** For a tap on the empty space below the text. */
+  end() { goToEnd(this.view.state, this.view.dispatch); this.view.focus(); }
+  /** Puts the cursor into the block at this place. */
+  placeIn(pos: number) { const { state } = this.view; this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(pos + 1)))); }
+
+  /* ---------- saving ---------- */
+  private later() { this.dirty = true; clearTimeout(this.timer); this.timer = window.setTimeout(() => this.flush(), 400); }
+  flush() {
+    if (!this.dirty) return;
+    clearTimeout(this.timer);
+    this.dirty = false;
+    void saveDoc(this.id, this.view.state.doc.toJSON() as DocJson).then(ok => { if (!ok && !this.view.isDestroyed) this.dirty = true; });
+  }
+  /** The page was changed in another tab. Shows that version, unless something here is still being written. */
+  private reload() { if (!this.dirty) this.outside.stale(); }
+  destroy() {
+    if (this.mathAt !== null) this.closeMath(false);
+    this.flush();
+    this.stops.forEach(f => f());
+    this.view.destroy();
+  }
+}
+
+/** What to paste for a whole page: its first and last lines join the text around them. */
+function sliceOf(doc: Node) {
+  const { content } = doc;
+  return new Slice(content, content.firstChild?.type === n.paragraph ? 1 : 0, content.lastChild?.type === n.paragraph ? 1 : 0);
+}

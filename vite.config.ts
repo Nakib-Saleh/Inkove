@@ -30,10 +30,16 @@ function offline(): Plugin {
   };
 }
 
+/** KaTeX lists every font in three formats. All browsers this app works in read the smallest one. */
+const smallFonts = (): Plugin => ({
+  name: 'small-fonts', enforce: 'pre',
+  transform(code, id) { return /katex(\.min)?\.css/.test(id) ? { code: code.replace(/,url\([^)]*\.(?:woff|ttf)\) format\("[^"]*"\)/g, ''), map: null } : undefined; },
+});
+
 export default defineConfig({
   base: './',   // relative addresses, so the app works from any folder on any host
   define: { __PDFJS__: JSON.stringify(version) },
-  plugins: [react(), offline()],
+  plugins: [react(), smallFonts(), offline()],
   build: {
     target: 'safari17', chunkSizeWarningLimit: 700,
     // Some hosts do not know that .mjs files are scripts.

@@ -1,17 +1,21 @@
-// Actions on folders and notebooks, used by the sidebar and the folder view.
+// Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { useState } from 'react';
-import { ArrowRightLeft, Copy, FileDown, FileUp, Folder, FolderPlus, Home, NotebookPen, Pencil, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, Notebook, NotebookPen, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import { canMove, childrenOf, create, duplicate, move, rename, restore, trash, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
 import { Dialog, Menu, notify, prompt, type Anchor } from './bits';
-import { ExportDialog, pickPdf } from './pdf';
+import { ExportDialog, pickFiles } from './pdf';
 
 export const nameOf = (item: Item) => item.title || 'Untitled';
 export const routeOf = (item: Item): Route => ({ at: item.kind, id: item.id });
+export function ItemIcon({ item, size = 17 }: { item: Item; size?: number }) {
+  const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : item.pdf ? FileType : Notebook;
+  return <Icon size={size} strokeWidth={1.75} />;
+}
 
 export async function newItem(kind: Item['kind'], parent: string | null) {
-  if (kind === 'notebook') { go(routeOf(create('notebook', parent))); return; }
+  if (kind !== 'folder') { go(routeOf(create(kind, parent))); return; }
   const title = await prompt('New folder', '', 'Create');
   if (title === null) return;
   const folder = create('folder', parent);
@@ -33,13 +37,14 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport }: { 
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
       ...(item.kind === 'folder' ? [
+        { label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) },
         { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) },
-        { label: 'Add a PDF inside', icon: FileUp, run: () => pickPdf(item.id) },
+        { label: 'Import files here', icon: FileUp, run: () => pickFiles(item.id) },
         { label: 'New folder inside', icon: FolderPlus, run: () => void newItem('folder', item.id) }, null,
-      ] : []),
+      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, null] : []),
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
       { label: 'Move to…', icon: ArrowRightLeft, run: onMove },
-      ...(item.kind === 'notebook' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, { label: 'Export as PDF', icon: FileDown, run: onExport }] : []),
+      ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, { label: item.kind === 'page' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       null,
       { label: 'Move to trash', icon: Trash2, danger: true, run: () => toTrash(item, openId) },
     ]} />
@@ -60,9 +65,9 @@ export function useItemMenu(openId?: string | null) {
 }
 
 function MoveDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const all = useItems(), rows: { id: string | null; title: string; depth: number }[] = [{ id: null, title: 'All notes', depth: 0 }];
+  const all = useItems(), rows: { id: string | null; title: string; depth: number; item?: Item }[] = [{ id: null, title: 'All notes', depth: 0 }];
   const walk = (parent: string | null, depth: number) => {
-    for (const f of childrenOf(all, parent)) if (f.kind === 'folder' && f.id !== item.id) { rows.push({ id: f.id, title: nameOf(f), depth }); walk(f.id, depth + 1); }
+    for (const f of childrenOf(all, parent)) if ((f.kind === 'folder' || (f.kind === 'page' && item.kind === 'page')) && f.id !== item.id) { rows.push({ id: f.id, title: nameOf(f), depth, item: f }); walk(f.id, depth + 1); }
   };
   walk(null, 1);
   return (
@@ -71,7 +76,7 @@ function MoveDialog({ item, onClose }: { item: Item; onClose: () => void }) {
         {rows.map(r => (
           <button key={r.id ?? 'top'} disabled={r.id === item.parent || !canMove(item.id, r.id)} style={{ paddingLeft: 12 + r.depth * 18 }}
             onClick={() => { move(item.id, r.id); onClose(); notify(`Moved to ${r.title}`); }}>
-            {r.id ? <Folder size={17} strokeWidth={1.75} /> : <Home size={17} strokeWidth={1.75} />}<span>{r.title}</span>{r.id === item.parent && <em>it's here now</em>}
+            {r.item ? <ItemIcon item={r.item} /> : <Home size={17} strokeWidth={1.75} />}<span>{r.title}</span>{r.id === item.parent && <em>it's here now</em>}
           </button>
         ))}
       </div>

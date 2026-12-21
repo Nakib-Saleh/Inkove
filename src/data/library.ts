@@ -1,7 +1,7 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { database, pagesOf, save } from './db';
-import { A4, newId, type FileRec, type Item, type PageRec, type Paper, type ThumbRec } from './types';
+import { database, pagesOf, save, saved } from './db';
+import { A4, newId, type DocRec, type FileRec, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
 let items = new Map<string, Item>();
 let list: Item[] = [];
@@ -17,15 +17,17 @@ export async function loadLibrary() {
   items = new Map((await (await database()).getAll('items')).map(i => [i.id, i]));
   changed();
 }
+/** Runs `f` whenever a name or place in the library changes. */
+export const onLibrary = subscribe;
 export const allItems = () => list;
 export const getItem = (id: string | null) => id ? items.get(id) : undefined;
 
-/** Folders first, then notebooks, each in the order they were added. */
+/** Folders first, then notebooks and pages, each in the order they were added. */
 export const childrenOf = (all: Item[], parent: string | null) => all
   .filter(i => i.parent === parent && !i.trashed)
-  .sort((a, b) => a.kind === b.kind ? a.order - b.order : a.kind === 'folder' ? -1 : 1);
+  .sort((a, b) => (a.kind === 'folder') === (b.kind === 'folder') ? a.order - b.order : a.kind === 'folder' ? -1 : 1);
 
-/** The folders an item is inside, outermost first. */
+/** The folders and pages an item is inside, outermost first. */
 export function trail(item: Item): Item[] {
   const out: Item[] = [];
   for (let p = getItem(item.parent); p && !out.includes(p); p = getItem(p.parent)) out.unshift(p);
@@ -72,6 +74,19 @@ export async function addPdfNotebook(title: string, parent: string | null, file:
   return item;
 }
 
+/** Adds imported pages with their pictures. Either all of them are saved, or nothing. */
+export async function addPages(made: { item: Item; doc: DocRec; text: TextRec }[], files: FileRec[], folders: Item[] = []) {
+  const ok = await save(['items', 'docs', 'texts', 'files'], tx => {
+    for (const f of files) void tx.objectStore('files').put(f);
+    for (const f of folders) void tx.objectStore('items').put(f);
+    for (const { item, doc, text } of made) { void tx.objectStore('items').put(item); void tx.objectStore('docs').put(doc); void tx.objectStore('texts').put(text); }
+  });
+  if (!ok) return false;
+  for (const item of [...folders, ...made.map(m => m.item)]) items.set(item.id, item);
+  changed();
+  return true;
+}
+
 export function update(id: string, changes: Partial<Item>) {
   const old = items.get(id);
   if (!old) return;
@@ -87,10 +102,15 @@ export function restore(id: string) {
   // If its folder is gone or also in the trash, bring it back at the top level.
   update(id, { trashed: null, parent: parent && !inTrash(parent) ? parent.id : null });
 }
-/** Whether `id` may be moved into `folder` (not into itself or something inside it). */
+/** Whether `id` may be moved into `folder` (not into itself or something inside it). Pages may also go into pages. */
 export function canMove(id: string, folder: string | null) {
-  const target = getItem(folder);
-  return !target || (target.kind === 'folder' && target.id !== id && !trail(target).some(f => f.id === id));
+  const target = getItem(folder), fits = target?.kind === 'folder' || (target?.kind === 'page' && getItem(id)?.kind === 'page');
+  return !target || (fits && target.id !== id && !trail(target).some(f => f.id === id));
+}
+/** The folder something new goes into when `item` is on screen. */
+export function folderOf(item: Item | undefined): string | null {
+  while (item && item.kind !== 'folder') item = getItem(item.parent);
+  return item?.id ?? null;
 }
 export const move = (id: string, parent: string | null) => { if (canMove(id, parent)) update(id, { parent, order: Date.now() }); };
 
@@ -107,13 +127,14 @@ export async function destroy(ids: string[]) {
   const db = await database();
   const pages = (await Promise.all(gone.map(pagesOf))).flat();
   const strokes = (await Promise.all(pages.map(p => db.getAllKeysFromIndex('strokes', 'page', p.id)))).flat();
-  const ok = await save(['items', 'pages', 'strokes', 'files', 'thumbs'], tx => {
-    for (const id of gone) void tx.objectStore('items').delete(id);
+  const ok = await save(['items', 'pages', 'strokes', 'files', 'thumbs', 'docs', 'texts'], tx => {
+    for (const id of gone) { void tx.objectStore('items').delete(id); void tx.objectStore('docs').delete(id); void tx.objectStore('texts').delete(id); }
     for (const p of pages) void tx.objectStore('pages').delete(p.id);
     for (const s of strokes) void tx.objectStore('strokes').delete(s);
-    // PDFs go too, once no page of any notebook shows them.
+    // PDFs and pictures go too, once nothing shows them.
     void tx.objectStore('pages').getAll().then(async left => {
       const used = new Set(left.map(p => p.slide?.file));
+      for (const d of await tx.objectStore('docs').getAll()) for (const f of d.files) used.add(f);
       for (const id of await tx.objectStore('files').getAllKeys()) if (!used.has(id)) {
         void tx.objectStore('files').delete(id);
         void tx.objectStore('thumbs').delete(IDBKeyRange.bound(`${id}:`, `${id};`));
@@ -125,16 +146,20 @@ export async function destroy(ids: string[]) {
   changed();
 }
 
-/** Copies a notebook with all its pages. */
+/** Copies a notebook with all its pages, or a typed page. */
 export async function duplicate(id: string) {
   const source = getItem(id);
   if (!source) return;
+  await saved();
   const db = await database(), now = Date.now(), pages = await pagesOf(id);
   const copy: Item = { ...source, id: newId(), title: `${source.title || 'Untitled'} (copy)`, order: now, created: now, updated: now };
   const ids = new Map(pages.map(p => [p.id, newId()]));
   const strokes = (await Promise.all(pages.map(p => db.getAllFromIndex('strokes', 'page', p.id)))).flat();
-  const ok = await save(['items', 'pages', 'strokes'], tx => {
+  const [doc, text] = await Promise.all([db.get('docs', id), db.get('texts', id)]);
+  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts'], tx => {
     void tx.objectStore('items').put(copy);
+    if (doc) void tx.objectStore('docs').put({ ...doc, id: copy.id });
+    if (text) void tx.objectStore('texts').put({ ...text, id: copy.id });
     for (const p of pages) void tx.objectStore('pages').put({ ...p, id: ids.get(p.id)!, notebook: copy.id });
     for (const s of strokes) void tx.objectStore('strokes').put({ ...s, id: newId(), page: ids.get(s.page)! });
   });

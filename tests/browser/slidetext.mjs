@@ -4,7 +4,7 @@ import { deck } from './deck.mjs';
 const c = await open(process.argv[2]), t = checks('slidetext');
 const at = (page, x, y) => c.js(`(() => { const v = surface.views[${page}], { tx, ty } = surface.view; return [tx + v.x + ${x} * surface.S + surface.left, ty + v.y + ${y} * surface.S + surface.topEdge]; })()`);
 const status = () => c.js(`document.querySelector('.findbar [role=status]').textContent`);
-await c.pick('Add a PDF', [await deck('Lecture.pdf', 30, { odd: true })]);
+await c.pick('Import', [await deck('Lecture.pdf', 30, { odd: true })]);
 await c.until('window.doc && surface.views[0].canvas', 'the slides', 15000);
 
 await c.click('Find in the slides'); await c.type('KINETIC  energy'); await sleep(200);

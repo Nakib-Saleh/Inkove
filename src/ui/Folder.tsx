@@ -1,22 +1,22 @@
-import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, Trash2 } from 'lucide-react';
+import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, SquarePen, Trash2 } from 'lucide-react';
 import { childrenOf, destroy, getItem, inTrash, restore, trail, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { link } from '../route';
 import { anchorOf, confirm, count, IconButton, notify, when } from './bits';
 import { HomeScreenNote } from './HomeScreenNote';
-import { nameOf, newItem, routeOf, useItemMenu } from './items';
-import { pickPdf } from './pdf';
-import { Cover } from './Thumb';
+import { ItemIcon, nameOf, newItem, routeOf, useItemMenu } from './items';
+import { pickFiles } from './pdf';
+import { Cover, PageCover } from './Thumb';
 
 export function Trail({ item }: { item: Item }) {
-  return <>{[{ id: null, title: 'All notes' }, ...trail(item).map(f => ({ id: f.id, title: nameOf(f) }))].map(f =>
-    <span key={f.id ?? 'top'}><a href={link({ at: 'folder', id: f.id })}>{f.title}</a><i>/</i></span>)}</>;
+  return <>{[{ id: 'top', title: 'All notes', href: '#/' }, ...trail(item).map(f => ({ id: f.id, title: nameOf(f), href: link(routeOf(f)) }))].map(f =>
+    <span key={f.id}><a href={f.href}>{f.title}</a><i>/</i></span>)}</>;
 }
 
 export function Folder({ id }: { id: string | null }) {
   const all = useItems(), folder = id ? getItem(id) : undefined, menu = useItemMenu(id);
   if (id && (!folder || inTrash(folder))) return <Missing />;
-  const children = childrenOf(all, id), folders = children.filter(i => i.kind === 'folder'), notebooks = children.filter(i => i.kind === 'notebook');
+  const children = childrenOf(all, id), folders = children.filter(i => i.kind === 'folder'), notes = children.filter(i => i.kind !== 'folder');
   return (
     <div className="page">
       {folder && <p className="crumbs"><Trail item={folder} /></p>}
@@ -25,8 +25,9 @@ export function Folder({ id }: { id: string | null }) {
         {folder && <IconButton icon={Ellipsis} label="Folder actions" onClick={e => menu.open(folder, anchorOf(e.currentTarget))} />}
         <span className="grow" />
         <button className="plain" onClick={() => void newItem('folder', id)}><FolderPlus size={17} strokeWidth={1.75} />New folder</button>
-        <button className="plain" onClick={() => pickPdf(id)}><FileUp size={17} strokeWidth={1.75} />Add a PDF</button>
-        <button className="solid" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
+        <button className="plain" onClick={() => pickFiles(id)}><FileUp size={17} strokeWidth={1.75} />Import</button>
+        <button className="plain" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
+        <button className="solid" onClick={() => void newItem('page', id)}><SquarePen size={17} strokeWidth={1.75} />New page</button>
       </div>
       {!folder && <HomeScreenNote hasNotes={all.length > 0} />}
       {folders.length > 0 && <ul className="folders">{folders.map(f => (
@@ -34,15 +35,18 @@ export function Folder({ id }: { id: string | null }) {
           <a href={link(routeOf(f))}><FolderIcon size={19} strokeWidth={1.75} /><span>{nameOf(f)}</span><small>{childrenOf(all, f.id).length || ''}</small></a>
           <IconButton icon={Ellipsis} size={18} label={`Actions for ${nameOf(f)}`} onClick={e => menu.open(f, anchorOf(e.currentTarget))} />
         </li>))}</ul>}
-      {notebooks.length > 0 && <ul className="books">{notebooks.map(n => (
+      {notes.length > 0 && <ul className="books">{notes.map(n => (
         <li key={n.id}>
-          <a href={link(routeOf(n))} aria-label={nameOf(n)}><Cover notebook={n.id} changed={n.updated} /></a>
+          <a href={link(routeOf(n))} aria-label={nameOf(n)}>{n.kind === 'page' ? <PageCover item={n} /> : <Cover notebook={n.id} changed={n.updated} />}</a>
           <div><p><strong>{nameOf(n)}</strong><small>{when(n.updated)}</small></p>
             <IconButton icon={Ellipsis} size={18} label={`Actions for ${nameOf(n)}`} onClick={e => menu.open(n, anchorOf(e.currentTarget))} /></div>
         </li>))}</ul>}
       {!children.length && <div className="empty">
         <p>{folder ? 'This folder is empty.' : 'Nothing here yet. Your notes stay on this device, and you don\'t need an account.'}</p>
-        <button className="solid" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />Start a notebook</button>
+        <div className="row">
+          <button className="solid" onClick={() => void newItem('page', id)}><SquarePen size={17} strokeWidth={1.75} />Start a page</button>
+          <button className="plain" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />Start a notebook</button>
+        </div>
       </div>}
       {menu.element}
     </div>
@@ -56,9 +60,9 @@ export function Missing() {
 export function Trash() {
   const gone = useItems().filter(i => i.trashed).sort((a, b) => b.trashed! - a.trashed!);
   const remove = async (items: Item[]) => {
-    const books = new Set(items.flatMap(i => withContents(i.id)).filter(i => i.kind === 'notebook').map(i => i.id)).size;
+    const inside = [...new Set(items.flatMap(i => withContents(i.id)))], books = inside.filter(i => i.kind === 'notebook').length, pages = inside.filter(i => i.kind === 'page').length;
     const what = items.length === 1 ? `"${nameOf(items[0])}"` : `all ${items.length} items`;
-    const body = `${books ? `This permanently deletes ${count(books, 'notebook')} and everything written inside. ` : ''}You can't undo this.`;
+    const body = `${books + pages ? `This permanently deletes ${[books && count(books, 'notebook'), pages && count(pages, 'page')].filter(Boolean).join(' and ')} and everything written inside. ` : ''}You can't undo this.`;
     if (!await confirm(`Delete ${what} forever?`, body, 'Delete forever')) return;
     await destroy(items.map(i => i.id));
     notify('Deleted');
@@ -70,7 +74,7 @@ export function Trash() {
       </div>
       {gone.length ? <ul className="rows">{gone.map(i => (
         <li key={i.id}>
-          {i.kind === 'folder' ? <FolderIcon size={19} strokeWidth={1.75} /> : <NotebookPen size={19} strokeWidth={1.75} />}
+          <ItemIcon item={i} size={19} />
           <span>{nameOf(i)}<small>Deleted {when(i.trashed!).toLowerCase()}</small></span>
           <button className="plain" onClick={() => { restore(i.id); notify(`"${nameOf(i)}" restored`); }}><RotateCcw size={16} strokeWidth={1.75} />Restore</button>
           <IconButton icon={Trash2} size={18} label={`Delete ${nameOf(i)} forever`} onClick={() => void remove([i])} />

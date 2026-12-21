@@ -1,7 +1,7 @@
 // Everything is stored on the device, one record per folder, page and stroke. Saving a stroke
 // writes only that stroke, so a full notebook saves as fast as an empty one.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
-import type { FileRec, Item, PageRec, StrokeRec, ThumbRec } from './types';
+import type { DocRec, FileRec, Item, PageRec, StrokeRec, TextRec, ThumbRec } from './types';
 
 interface Schema extends DBSchema {
   items: { key: string; value: Item };
@@ -9,8 +9,10 @@ interface Schema extends DBSchema {
   strokes: { key: string; value: StrokeRec; indexes: { page: string } };
   files: { key: string; value: FileRec };
   thumbs: { key: string; value: ThumbRec };
+  docs: { key: string; value: DocRec };
+  texts: { key: string; value: TextRec };
 }
-type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs';
+type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts';
 export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
 
 // The app's first name. Never change it: notes that are already saved would seem to disappear.
@@ -18,7 +20,7 @@ const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
 /** What to do when another tab has a different version of the app open. */
 export const otherTab = { mustClose: () => {}, isNewer: () => {} };
-export const database = () => opened ??= openDB<Schema>(NAME, 2, {
+export const database = () => opened ??= openDB<Schema>(NAME, 3, {
   upgrade(db, old) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
@@ -28,6 +30,10 @@ export const database = () => opened ??= openDB<Schema>(NAME, 2, {
     if (old < 2) {
       db.createObjectStore('files', { keyPath: 'id' });
       db.createObjectStore('thumbs', { keyPath: 'id' });
+    }
+    if (old < 3) {
+      db.createObjectStore('docs', { keyPath: 'id' });
+      db.createObjectStore('texts', { keyPath: 'id' });
     }
   },
   blocked() { otherTab.mustClose(); },
@@ -68,8 +74,10 @@ export async function save(stores: Store[], work: (tx: Tx) => void): Promise<boo
     if (!--unsaved) idle.splice(0).forEach(f => f());
   }
 }
+/** Typed pages save a moment after the last key. These write down what is still waiting. */
+export const waiting = new Set<() => void>();
 /** Resolves once everything that was waiting to be saved is saved. */
-export const saved = () => unsaved ? new Promise<void>(r => idle.push(r)) : Promise.resolve();
+export const saved = () => { waiting.forEach(f => f()); return unsaved ? new Promise<void>(r => idle.push(r)) : Promise.resolve(); };
 
 export const pagesOf = async (notebook: string) =>
   (await (await database()).getAllFromIndex('pages', 'notebook', notebook)).sort((a, b) => a.order - b.order);

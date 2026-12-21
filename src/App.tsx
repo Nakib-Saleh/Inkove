@@ -1,18 +1,22 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { FileUp, PanelLeft } from 'lucide-react';
-import { getItem } from './data/library';
+import { folderOf, getItem } from './data/library';
 import { useRoute, type Route } from './route';
 import { IconButton, Overlays } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { NotebookView } from './ui/NotebookView';
-import { addPdfs } from './ui/pdf';
+import { addFiles } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Settings } from './ui/Settings';
 import { Sidebar } from './ui/Sidebar';
 
 const narrow = () => innerWidth < 1000;
+// The text editor is loaded on its own, a moment after the start, so that notebooks open as fast as before.
+const loadPage = () => import('./ui/PageView'), PageView = lazy(() => loadPage().catch((error: unknown) => { console.error(error); return { default: Updated }; }));
+/** Shown when a part of the app is gone because a newer version has replaced it. */
+const Updated = () => <div className="page"><div className="empty"><p>Inkove was updated. Reload it to open your pages.</p><button className="solid" onClick={() => location.reload()}>Reload</button></div></div>;
 
-/** Lets PDFs be dropped anywhere in the window. */
+/** Lets PDFs and Markdown files be dropped anywhere in the window. */
 function DropZone({ route }: { route: Route }) {
   const [over, setOver] = useState(false);
   useEffect(() => {
@@ -21,14 +25,15 @@ function DropZone({ route }: { route: Route }) {
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
     const drop = (e: DragEvent) => {
       if (!files(e)) return;
-      e.preventDefault(); setOver(false);
-      const here = route.at === 'trash' ? undefined : getItem(route.id);
-      void addPdfs([...e.dataTransfer!.files], here ? here.kind === 'folder' ? here.id : here.parent : null);
+      setOver(false);
+      if (e.defaultPrevented) return;   // a picture that was dropped into a page
+      e.preventDefault();
+      void addFiles([...e.dataTransfer!.files], route.at === 'trash' ? null : folderOf(getItem(route.id)));
     };
     addEventListener('dragover', drag); addEventListener('dragleave', leave); addEventListener('drop', drop);
     return () => { removeEventListener('dragover', drag); removeEventListener('dragleave', leave); removeEventListener('drop', drop); };
   }, [route]);
-  return over ? <div className="drop"><p><FileUp size={22} strokeWidth={1.75} />Drop to add as a notebook</p></div> : null;
+  return over ? <div className="drop"><p><FileUp size={22} strokeWidth={1.75} />Drop PDFs or Markdown files to add them</p></div> : null;
 }
 
 export function App() {
@@ -50,12 +55,14 @@ export function App() {
     query.addEventListener('change', turned);
     return () => query.removeEventListener('change', turned);
   }, []);
+  useEffect(() => { const t = setTimeout(() => void loadPage().catch(() => {}), 2500); return () => clearTimeout(t); }, []);
   const lead = !side && <IconButton icon={PanelLeft} label="Show sidebar" onClick={() => show(true)} />;
   return (
     <div className={`app ${side ? 'with-side' : ''}`}>
       {side && <><Sidebar onClose={() => show(false)} onSearch={() => setSearch(true)} onSettings={() => setSettings(true)} onPick={picked} /><div className="shade" onClick={() => setSide(false)} /></>}
       <main>
         {route.at === 'notebook' ? <NotebookView id={route.id} lead={lead} />
+          : route.at === 'page' ? <Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense>
           : <div className="scroll">{lead && <div className="corner">{lead}</div>}{route.at === 'trash' ? <Trash /> : <Folder key={route.id} id={route.id} />}</div>}
       </main>
       {search && <SearchBox onClose={() => setSearch(false)} />}
