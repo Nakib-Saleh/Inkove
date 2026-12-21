@@ -2,6 +2,7 @@
 import { checks, open, sleep } from './chrome.mjs';
 const c = await open(process.argv[2]), t = checks('library');
 const seen = text => c.js(`document.querySelector('#root').innerText.includes(${JSON.stringify(text)})`);
+t.ok('no Home Screen note outside Safari', !await seen('Add Inkove to your Home Screen'));
 await c.shot('7-empty.png');
 await c.click('New folder'); await c.type('Physics'); await c.key('Enter'); await sleep(150);
 t.ok('a folder can be made', await seen('Physics'));

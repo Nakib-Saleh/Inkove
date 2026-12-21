@@ -32,6 +32,7 @@ All handwriting is the same thing at different sizes. A quick sketch, a diagram 
 - **Pen and fingers:** the pen always writes. Fingers scroll, zoom and tap to type. There is no button to switch between typing and writing.
 - **Smooth first:** if a feature makes writing slower, we fix or drop the feature.
 - **Never lose notes:** everything saves automatically, works offline and can be exported as a backup file.
+- **Everyone has their own space:** each person's notes stay on their own device, separate from everyone else's, with no account. When sync comes, each person connects storage they own. There is never one shared place holding everybody's notes.
 - **Free:** no paid services, no Apple developer fee and only open-source parts.
 - **English and Bangla** both work for typing.
 
@@ -127,7 +128,8 @@ PowerPoint files need to be saved as PDF first. Browsers have no reliable free w
 
 - [ ] The same notes on iPad and laptop
 - [ ] Changes made offline on both devices are combined, not overwritten
-- [ ] Notes stay in storage you own
+- [ ] Each person signs in to storage they own, so notes and `.md` files stay separate and private
+- [ ] Signing in is optional. Without it, Inkove keeps working on one device
 
 Until then, each device keeps its own notes, and you can move them with a backup file.
 
@@ -165,4 +167,4 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 | Question | When |
 |---|---|
 | Which editor for typed pages? | Start of Phase 3 |
-| Where do synced notes live, for example your own Google Drive? | Start of Phase 5 |
+| Where do synced notes live, for example each person's own Google Drive? | Start of Phase 5 |

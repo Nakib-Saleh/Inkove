@@ -3,6 +3,7 @@ import { childrenOf, destroy, getItem, inTrash, restore, trail, useItems, withCo
 import type { Item } from '../data/types';
 import { link } from '../route';
 import { anchorOf, confirm, count, IconButton, notify, when } from './bits';
+import { HomeScreenNote } from './HomeScreenNote';
 import { nameOf, newItem, routeOf, useItemMenu } from './items';
 import { Cover } from './Thumb';
 
@@ -25,6 +26,7 @@ export function Folder({ id }: { id: string | null }) {
         <button className="plain" onClick={() => void newItem('folder', id)}><FolderPlus size={17} strokeWidth={1.75} />New folder</button>
         <button className="solid" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
       </div>
+      {!folder && <HomeScreenNote hasNotes={all.length > 0} />}
       {folders.length > 0 && <ul className="folders">{folders.map(f => (
         <li key={f.id}>
           <a href={link(routeOf(f))}><FolderIcon size={19} strokeWidth={1.75} /><span>{nameOf(f)}</span><small>{childrenOf(all, f.id).length || ''}</small></a>
@@ -37,7 +39,7 @@ export function Folder({ id }: { id: string | null }) {
             <IconButton icon={Ellipsis} size={18} label={`Actions for ${nameOf(n)}`} onClick={e => menu.open(n, anchorOf(e.currentTarget))} /></div>
         </li>))}</ul>}
       {!children.length && <div className="empty">
-        <p>{folder ? 'This folder is empty.' : 'Nothing here yet.'}</p>
+        <p>{folder ? 'This folder is empty.' : 'Nothing here yet. Your notes stay on this device, and you don\'t need an account.'}</p>
         <button className="solid" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />Start a notebook</button>
       </div>}
       {menu.element}
