@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Badion pen test</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #fbfaf7; --rule: #dfe5ee; --ink: #1b2a4a; --muted: #5d6880;
+    --bar: #ffffff; --edge: #d5dae4; --on: #1b2a4a; --on-text: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
+    font: 15px/1.35 system-ui, sans-serif; color: var(--ink);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--paper)
+      repeating-linear-gradient(to bottom, transparent 0 35px, var(--rule) 35px 36px);
+  }
+  canvas { position: fixed; left: 0; top: 0; touch-action: none; }
+  #wet { pointer-events: none; }
+  #bar {
+    position: fixed; z-index: 2; left: 0; right: 0; top: 0;
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    background: var(--bar); border-bottom: 1px solid var(--edge);
+    touch-action: manipulation;
+  }
+  .group { display: flex; border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; }
+  .group button { border: 0; border-radius: 0; }
+  .group button + button { border-left: 1px solid var(--edge); }
+  button {
+    font: inherit; color: inherit; min-height: 44px; min-width: 44px; padding: 0 11px;
+    background: var(--bar); border: 1px solid var(--edge); border-radius: 10px; cursor: pointer;
+  }
+  button[aria-pressed="true"] { background: var(--on); color: var(--on-text); }
+  button:focus-visible { outline: 3px solid #5b8def; outline-offset: -3px; }
+  #stats {
+    position: fixed; z-index: 2; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+    width: 310px; padding: 10px 14px; background: var(--bar);
+    border: 1px solid var(--edge); border-radius: 12px; pointer-events: none;
+  }
+  #stats[hidden] { display: none; }
+  #stats h2 { margin: 0 0 6px; font-size: 15px; }
+  #stats dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; font-size: 14px; }
+  #stats dt { color: var(--muted); }
+  #stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #note {
+    position: fixed; z-index: 3; left: 50%; bottom: 32px; transform: translateX(-50%);
+    max-width: 80vw; padding: 10px 16px; border-radius: 10px;
+    background: var(--on); color: var(--on-text); opacity: 0; transition: opacity .2s; pointer-events: none;
+  }
+  #note.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="ink"></canvas>
+<canvas id="wet"></canvas>
+
+<div id="bar">
+  <div class="group" id="modes" role="group" aria-label="Ink mode">
+    <button data-v="old">Old ink</button>
+    <button data-v="smooth">New ink</button>
+    <button data-v="predict">New + predict</button>
+  </div>
+  <div class="group" id="tools" role="group" aria-label="Tool">
+    <button data-v="pen">Pen</button>
+    <button data-v="eraser">Eraser</button>
+  </div>
+  <div class="group" id="sizes" role="group" aria-label="Pen size">
+    <button data-v="1.7">Fine</button>
+    <button data-v="2.6">Medium</button>
+    <button data-v="4.5">Thick</button>
+  </div>
+  <button id="undo">Undo</button>
+  <button id="clear">Clear</button>
+  <button id="heavy">Fill page</button>
+  <button id="finger" aria-pressed="false">Finger</button>
+  <button id="showStats" aria-pressed="true">Stats</button>
+  <button id="save">Save results</button>
+</div>
+
+<section id="stats" aria-label="Measurements"><h2></h2><dl></dl></section>
+<div id="note" role="status"></div>
+
+<script type="module">
+import { Stroke, newBox, grow } from './ink.js';
+
+const $ = id => document.getElementById(id);
+const ink = $('ink'), wet = $('wet');
+const ictx = ink.getContext('2d'), wctx = wet.getContext('2d');
+const COLOR = '#1b2a4a';
+const ERASER_R = 12;
+
+const features = {
+  secureContext: isSecureContext,
+  coalesced: 'getCoalescedEvents' in PointerEvent.prototype,
+  predicted: 'getPredictedEvents' in PointerEvent.prototype,
+};
+
+let mode = 'predict', tool = 'pen', size = 2.6, fingerDraws = false;
+let strokes = [], history = [];
+let live = null;            // the stroke or eraser movement in progress
+let hasPressure = false, pressureChanges = 0, lastPressure = null, hasTilt = false;
+let pressureMin = Infinity, pressureMax = 0;
+const drawnWith = { pen: 0, touch: 0, mouse: 0 };   // strokes by how the browser classed the input
+// How many positions arrive as whole pixels, for each way the browser can report them.
+const whole = { move: [0, 0], extra: [0, 0], touch: [0, 0] };
+let repeats = 0, palms = 0, refreshMs = 0, redrawMs = 0;
+
+const newStats = () => ({ points: 0, writeMs: 0, ages: [], frames: 0, slowAt: [], cut: 0, strokes: 0, ahead: [], drawMs: [] });
+const stats = { old: newStats(), smooth: newStats(), predict: newStats() };
+
+/* ---------- drawing ---------- */
+const hits = (a, b) => a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0;
+
+// The first version of the ink, kept only so both can be compared on the same handwriting.
+function drawOld(ctx, s) {
+  const pts = [], mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: (a.w + b.w) / 2 });
+  for (const r of s.raw) {
+    const l = pts[pts.length - 1], d = l ? Math.hypot(r.x - l.x, r.y - l.y) : 0;
+    if (l && d < 0.4) continue;
+    const dt = l ? Math.max(1, r.t - l.t) : 1, target = s.size * (1.15 - 0.45 * Math.min(1, d / dt / 2.5));
+    pts.push({ x: r.x, y: r.y, t: r.t, w: l ? l.w + (target - l.w) * (1 - Math.exp(-dt / 25)) : target });
+  }
+  const curve = (a, c, b) => {
+    const n = Math.min(32, Math.max(1, Math.ceil((Math.hypot(c.x - a.x, c.y - a.y) + Math.hypot(b.x - c.x, b.y - c.y)) / 2.5)));
+    let px = a.x, py = a.y;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = 1 - t, x = u * u * a.x + 2 * u * t * c.x + t * t * b.x, y = u * u * a.y + 2 * u * t * c.y + t * t * b.y;
+      ctx.lineWidth = a.w + (b.w - a.w) * t;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+      px = x; py = y;
+    }
+  };
+  if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, pts[0].w / 2, 0, 7); ctx.fill(); }
+  for (let i = 1; i < pts.length; i++) {
+    const end = mid(pts[i - 1], pts[i]), start = i === 1 ? pts[0] : mid(pts[i - 2], pts[i - 1]);
+    curve(start, i === 1 ? mid(start, end) : pts[i - 1], end);
+    if (i === pts.length - 1) curve(end, mid(end, pts[i]), pts[i]);
+  }
+}
+const drawStroke = (ctx, s) => mode === 'old' ? drawOld(ctx, s) : ctx.fill(s.path);
+
+function redraw(box) {
+  const t = performance.now();
+  const b = box
+    ? { x0: Math.floor(box.x0) - 1, y0: Math.floor(box.y0) - 1, x1: Math.ceil(box.x1) + 1, y1: Math.ceil(box.y1) + 1 }
+    : { x0: 0, y0: 0, x1: innerWidth, y1: innerHeight };
+  ictx.save();
+  ictx.beginPath(); ictx.rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ictx.clip();
+  ictx.clearRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  for (const s of strokes) if (hits(s.box, b)) drawStroke(ictx, s);
+  ictx.restore();
+  if (!box) redrawMs = performance.now() - t;
+}
+function resize() {
+  const dpr = devicePixelRatio || 1;
+  for (const [c, ctx] of [[ink, ictx], [wet, wctx]]) {
+    c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr);
+    // Exact size, so each canvas pixel lands on one screen pixel and nothing is stretched.
+    c.style.width = `${c.width / dpr}px`; c.style.height = `${c.height / dpr}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = ctx.fillStyle = COLOR;
+  }
+  redraw();
+}
+
+// The stroke being written lives on its own layer and is redrawn whole, so it can keep improving
+// for a moment behind the pen. It moves to the page when the pen lifts.
+let wetBox = null;
+function clearWet() {
+  if (wetBox) wctx.clearRect(wetBox.x0 - 2, wetBox.y0 - 2, wetBox.x1 - wetBox.x0 + 4, wetBox.y1 - wetBox.y0 + 4);
+  wetBox = null;
+}
+function drawWet(s, ahead) {
+  clearWet();
+  wetBox = { ...live.bounds };
+  for (const p of ahead) grow(wetBox, p.x, p.y, s.size * 2);
+  if (live.mode === 'old') drawOld(wctx, s); else wctx.fill(s.livePath(ahead));
+}
+function predict(e, s) {
+  const native = features.predicted ? e.getPredictedEvents() : [];
+  if (native.length) return native.map(p => ({ x: p.clientX, y: p.clientY, t: p.timeStamp }));
+  // Browser gave nothing: extend the last ~25 ms of movement by one frame.
+  const raw = s.raw, last = raw[raw.length - 1];
+  let i = raw.length - 1;
+  while (i > 0 && last.t - raw[i].t < 25) i--;
+  const from = raw[i], dt = last.t - from.t;
+  if (dt < 8 || dt > 60) return [];
+  const k = Math.min(refreshMs || 16.7, 17) / dt;
+  return [{ x: last.x + (last.x - from.x) * k, y: last.y + (last.y - from.y) * k, t: last.t + k * dt }];
+}
+
+/* ---------- input ---------- */
+const countWhole = (c, x, y) => { c[1]++; if (Number.isInteger(x) && Number.isInteger(y)) c[0]++; };
+function addPoint(e) {
+  if (e.pointerType === 'pen') {
+    if (e.tiltX || e.tiltY) hasTilt = true;
+    const p = e.pressure;
+    if (p > 0) { pressureMin = Math.min(pressureMin, p); pressureMax = Math.max(pressureMax, p); }
+    if (p > 0 && lastPressure > 0 && Math.abs(p - lastPressure) > 0.004 && ++pressureChanges > 3) hasPressure = true;
+    lastPressure = p;
+  }
+  if (!live.stroke.add(e.clientX, e.clientY, e.timeStamp, live.pressure ? e.pressure : null)) return false;
+  grow(live.bounds, e.clientX, e.clientY, live.stroke.size * 2);
+  return true;
+}
+function eraseAt(x, y) {
+  const area = { x0: x - ERASER_R, y0: y - ERASER_R, x1: x + ERASER_R, y1: y + ERASER_R };
+  const gone = strokes.filter(s => hits(s.box, area) &&
+    s.line.some(p => Math.hypot(p.x - x, p.y - y) < ERASER_R + p.w / 2));
+  if (!gone.length) return;
+  strokes = strokes.filter(s => !gone.includes(s));
+  live.erased.push(...gone);
+  for (const s of gone) redraw(s.box);
+}
+
+ink.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && !fingerDraws) {
+    palms++;
+    if (!live && !drawnWith.pen && palms <= 3) note('Touch ignored. If that was your pen, tap "Finger" and try again.');
+    return;
+  }
+  if (live || e.button > 0) return;
+  e.preventDefault();
+  ink.setPointerCapture(e.pointerId);
+  live = { id: e.pointerId, tool, mode, start: e.timeStamp, erased: [], stroke: null, x: e.clientX, y: e.clientY };
+  if (tool === 'eraser') return eraseAt(e.clientX, e.clientY);
+  live.stroke = new Stroke(size);
+  live.bounds = newBox();
+  live.pressure = hasPressure && e.pointerType === 'pen';
+  lastPressure = null;
+  addPoint(e);
+  drawWet(live.stroke, []);
+  stats[mode].strokes++;
+  drawnWith[e.pointerType] = (drawnWith[e.pointerType] ?? 0) + 1;
+  watchFrames();
+});
+
+ink.addEventListener('pointermove', e => {
+  if (!live || e.pointerId !== live.id) return;
+  if (live.tool === 'eraser') {
+    const steps = Math.max(1, Math.ceil(Math.hypot(e.clientX - live.x, e.clientY - live.y) / ERASER_R));
+    for (let i = 1; i <= steps; i++)
+      eraseAt(live.x + (e.clientX - live.x) * i / steps, live.y + (e.clientY - live.y) * i / steps);
+    live.x = e.clientX; live.y = e.clientY;
+    return;
+  }
+  const began = performance.now(), st = stats[live.mode];
+  const extra = features.coalesced ? e.getCoalescedEvents() : [];
+  const events = extra.length ? extra : [e];
+  countWhole(whole.move, e.clientX, e.clientY);
+  for (const c of extra) countWhole(whole.extra, c.clientX, c.clientY);
+  for (const c of events) if (addPoint(c)) st.points++; else repeats++;
+  const newest = events[events.length - 1].timeStamp;
+  live.last = newest;
+  const ahead = live.mode === 'predict' ? predict(e, live.stroke) : [];
+  if (ahead.length) keep(st.ahead, ahead[ahead.length - 1].t - newest);
+  drawWet(live.stroke, ahead);
+  const now = performance.now();
+  keep(st.ages, now - newest); keep(st.drawMs, now - began);
+});
+
+function finish(e, cut) {
+  if (!live || e.pointerId !== live.id) return;
+  const { stroke: s, erased } = live, st = stats[live.mode];
+  if (s) {
+    s.finish();
+    drawStroke(ictx, s);
+    clearWet();
+    strokes.push(s);
+    history.push({ added: [s], removed: [] });
+    if (live.last) st.writeMs += live.last - live.start;
+    if (cut) st.cut++;
+  } else if (erased.length) history.push({ added: [], removed: erased });
+  live = null;
+  showStats();
+}
+ink.addEventListener('pointerup', e => finish(e, false));
+ink.addEventListener('pointercancel', e => finish(e, true));
+// iPadOS can drop fast Pencil strokes (handwriting-to-text) unless touch defaults are blocked.
+for (const type of ['touchstart', 'touchmove']) ink.addEventListener(type, e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.touchType === 'stylus') countWhole(whole.touch, t.clientX, t.clientY);
+}, { passive: false });
+for (const type of ['contextmenu', 'selectstart', 'gesturestart']) document.addEventListener(type, e => e.preventDefault());
+
+/* ---------- measurements ---------- */
+function keep(list, v) { list.push(v); if (list.length > 4000) list.shift(); }
+function pick(list, q) {
+  if (!list.length) return null;
+  const s = [...list].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(s.length * q))];
+}
+function watchFrames() {
+  let prev = 0, frame = 0;
+  const st = stats[live.mode], mine = live;
+  requestAnimationFrame(function step(now) {
+    if (live !== mine) return;
+    if (prev) { st.frames++; frame++; if (refreshMs && now - prev > refreshMs * 1.5) keep(st.slowAt, frame); }
+    prev = now;
+    requestAnimationFrame(step);
+  });
+}
+function measureRefresh() {
+  const gaps = []; let prev = 0;
+  requestAnimationFrame(function step(now) {
+    if (prev) gaps.push(now - prev);
+    prev = now;
+    if (gaps.length < 60) return requestAnimationFrame(step);
+    refreshMs = pick(gaps, 0.5);
+    showStats();
+  });
+}
+const round = (v, d = 0) => v === null ? null : Number(v.toFixed(d));
+function summary(m) {
+  const s = stats[m];
+  return {
+    strokes: s.strokes,
+    penPointsPerSecond: s.writeMs > 200 ? round(s.points / s.writeMs * 1000) : null,
+    delayTypicalMs: round(pick(s.ages, 0.5), 1),
+    delayWorst5pctMs: round(pick(s.ages, 0.95), 1),
+    drawTypicalMs: round(pick(s.drawMs, 0.5), 2), drawWorst5pctMs: round(pick(s.drawMs, 0.95), 2),
+    predictedAheadMs: round(pick(s.ahead, 0.5), 1),
+    frames: s.frames, slowFrames: s.slowAt.length, slowAtFrame: s.slowAt.join(' '), strokesCutOff: s.cut,
+  };
+}
+const precision = ([w, total]) => !total ? '–' : w / total > 0.95 ? 'whole pixels' : 'precise';
+function showStats() {
+  const s = summary(mode), dash = '–';
+  const rows = [
+    ['Your pen is seen as', drawnWith.pen ? 'a pen' : drawnWith.touch ? 'a finger' : dash],
+    ['Pen positions', precision(whole.extra[1] ? whole.extra : whole.move)],
+    ['Screen refresh', refreshMs ? `${Math.round(1000 / refreshMs)} Hz` : 'measuring'],
+    ['Pen points per second', s.penPointsPerSecond ?? dash],
+    ['Input delay, typical', s.delayTypicalMs === null ? dash : `${s.delayTypicalMs} ms`],
+    ['Input delay, worst 5%', s.delayWorst5pctMs === null ? dash : `${s.delayWorst5pctMs} ms`],
+    ['Slow frames', s.frames ? `${s.slowFrames} of ${s.frames}` : dash],
+    ['Strokes cut off', s.strokesCutOff],
+    ['Strokes on page', strokes.length.toLocaleString('en')],
+  ];
+  $('stats').querySelector('h2').textContent = { old: 'Old ink', smooth: 'New ink', predict: 'New ink + predict' }[mode];
+  $('stats').querySelector('dl').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+}
+
+/* ---------- toolbar ---------- */
+let noteTimer;
+function note(text) {
+  $('note').textContent = text; $('note').classList.add('show');
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => $('note').classList.remove('show'), 3500);
+}
+function choice(id, value, set) {
+  const buttons = [...$(id).children];
+  const mark = v => buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
+  buttons.forEach(b => b.addEventListener('click', () => { set(b.dataset.v); mark(b.dataset.v); showStats(); }));
+  mark(value);
+}
+choice('modes', mode, v => { const swap = (v === 'old') !== (mode === 'old'); mode = v; if (swap) redraw(); });
+choice('tools', tool, v => tool = v);
+choice('sizes', size, v => size = Number(v));
+$('undo').onclick = () => {
+  const op = history.pop();
+  if (!op) return;
+  const added = new Set(op.added);
+  strokes = strokes.filter(s => !added.has(s)).concat(op.removed);
+  const changed = [...op.added, ...op.removed];
+  if (changed.length > 20) redraw(); else changed.forEach(s => redraw(s.box));
+  showStats();
+};
+$('clear').onclick = () => {
+  if (!strokes.length) return;
+  history.push({ added: [], removed: strokes }); strokes = []; redraw(); showStats();
+};
+$('finger').onclick = () => { fingerDraws = !fingerDraws; $('finger').setAttribute('aria-pressed', fingerDraws); };
+$('showStats').onclick = () => {
+  $('stats').hidden = !$('stats').hidden; $('showStats').setAttribute('aria-pressed', !$('stats').hidden);
+};
+// Adds 1,500 handwriting-sized strokes, to check that a full page writes as fast as an empty one.
+$('heavy').onclick = () => {
+  const added = [];
+  for (let n = 0; n < 1500; n++) {
+    const s = new Stroke(1.7);
+    s.generated = true;
+    let x = 20 + Math.random() * (innerWidth - 60), y = 90 + Math.random() * (innerHeight - 110), a = Math.random() * 6;
+    for (let i = 0; i < 40; i++) {
+      a += (Math.random() - 0.4) * 0.7; x += Math.cos(a) * 1.4 + 0.3; y += Math.sin(a) * 1.4;
+      s.add(x, y, i * 4);
+    }
+    s.finish(); added.push(s);
+  }
+  strokes = strokes.concat(added);
+  history.push({ added, removed: [] });
+  redraw(); showStats();
+};
+$('save').onclick = async () => {
+  const written = strokes.filter(s => !s.generated).slice(-80);
+  const body = JSON.stringify({
+    time: new Date().toISOString(), browser: navigator.userAgent,
+    screen: `${innerWidth}x${innerHeight} @${devicePixelRatio}`,
+    refreshHz: refreshMs ? round(1000 / refreshMs) : null, features, wholePixelPositions: whole,
+    pressure: { working: hasPressure, min: pressureMax ? round(pressureMin, 3) : null, max: pressureMax ? round(pressureMax, 3) : null },
+    drawnWith, tilt: hasTilt, touchesIgnored: palms, repeatedPointsSkipped: repeats, strokesOnPage: strokes.length, fullRedrawMs: round(redrawMs, 1),
+    old: summary('old'), smooth: summary('smooth'), predict: summary('predict'),
+    // The strokes themselves (x,y,time), so the ink can be tuned on real handwriting.
+    written: written.map(s => ({ size: s.size, points: s.raw.map(p => `${round(p.x, 2)},${round(p.y, 2)},${round(p.t - s.raw[0].t, 1)}`).join(' ') })),
+  });
+  try {
+    const r = await fetch('results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (!r.ok) throw new Error(r.status);
+    note('Saved to your laptop.');
+  } catch { note('Could not save. Check that the server is still running on your laptop.'); }
+};
+
+addEventListener('resize', resize);
+resize(); showStats(); measureRefresh();
+</script>
+</body>
+</html>

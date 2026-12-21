@@ -1,0 +1,4 @@
+node_modules/
+dist/
+test-reports.json
+pen-test/results.json

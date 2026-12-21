@@ -1,0 +1,34 @@
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { onSaveProblem } from './data/db';
+import { loadLibrary } from './data/library';
+import { watchErrors } from './report';
+import { applyTheme, readTheme } from './ui/Settings';
+import { notify } from './ui/bits';
+import './styles.css';
+
+watchErrors();
+applyTheme(readTheme());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(readTheme()));
+
+// Safari ignores the "no zoom" setting in the page, and can leave the page shifted after typing.
+document.addEventListener('gesturestart', e => e.preventDefault());
+addEventListener('focusout', () => setTimeout(() => { if (!(document.activeElement instanceof HTMLInputElement)) scrollTo(0, 0); }, 50));
+
+onSaveProblem(error => {
+  console.error(error);
+  const full = error instanceof DOMException && error.name === 'QuotaExceededError';
+  notify(full ? 'This device is out of storage, so your last change was not saved. Free some space, then make a backup.'
+    : 'Your last change could not be saved. Make a backup from Settings, then reopen the app.', undefined, true);
+});
+
+const root = createRoot(document.getElementById('root')!);
+loadLibrary().then(() => root.render(<App />), error => {
+  console.error(error);
+  root.render(<div className="page"><div className="empty"><p>Inkove could not open its storage. Private browsing can cause this. Your notes have not been changed.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>);
+});
+
+// Ask the browser not to clear the notes when the device runs low on space.
+void navigator.storage?.persist?.().catch(() => {});
+// Keeps a copy of the app on the device, so it opens without internet.
+if (import.meta.env.PROD) void navigator.serviceWorker?.register('./sw.js').catch(e => console.warn('Offline copy not available:', e.message));

@@ -1,0 +1,99 @@
+// Drives a real Chrome window with a simulated pen, fingers and mouse, at the size of an iPad.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const found = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+export const shots = process.env.SHOTS ?? join(tmpdir(), 'inkove-shots');
+
+export async function open(url, { width = 1180, height = 820, scale = 2, touch = true, dark = false } = {}) {
+  const profile = mkdtempSync(join(tmpdir(), 'inkove-test-'));
+  const chrome = spawn(found, ['--headless=new', '--remote-debugging-port=0', '--ignore-certificate-errors', '--no-first-run', '--mute-audio', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const address = await new Promise((ok, fail) => {
+    let text = '';
+    chrome.stderr.on('data', d => { text += d; const m = text.match(/ws:\/\/([^/]+)\//); if (m) ok(m[1]); });
+    setTimeout(() => fail(new Error('Chrome did not start')), 15000);
+  });
+  const target = (await (await fetch(`http://${address}/json`)).json()).find(t => t.type === 'page');
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(r => { ws.onopen = r; });
+  let id = 0; const wait = new Map(), errors = [];
+  ws.onmessage = m => {
+    const d = JSON.parse(m.data);
+    if (d.id) { wait.get(d.id)?.(d); wait.delete(d.id); }
+    if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
+    if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map(a => a.description ?? a.value).join(' '));
+  };
+  const send = (method, params = {}) => new Promise(r => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const js = async code => {
+    const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
+    if (r.result?.exceptionDetails) throw new Error(`${r.result.exceptionDetails.exception?.description}\nin: ${code}`);
+    return r.result?.result?.value;
+  };
+  await send('Runtime.enable'); await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+  const until = async (code, what = code, ms = 6000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) if (await js(`!!(${code})`)) return;
+    throw new Error(`Waited too long for: ${what}`);
+  };
+  await send('Page.navigate', { url });
+  await until('document.querySelector("#root > *")', 'the app to start', 15000);
+
+  const mouse = (type, x, y, more = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more });
+  // The pen reports whole pixels and one constant pressure, like the pen this app is made for.
+  const pen = (type, x, y) => mouse(type, Math.round(x), Math.round(y), { pointerType: 'pen', force: 0.12, tiltX: 20 });
+  /** Writes along f(t), t from 0 to 1, taking `ms`. */
+  const draw = async (f, ms = 160, { hold = 0, pointer = pen } = {}) => {
+    const [x, y] = f(0), start = performance.now();
+    await pointer('mousePressed', x, y);
+    for (let t = 0; t < ms;) { t = Math.min(ms, t + 4); void pointer('mouseMoved', ...f(t / ms)); const early = start + t - performance.now(); if (early > 1) await sleep(early); }
+    if (hold) await sleep(hold);
+    await pointer('mouseReleased', ...f(1));
+  };
+  const line = (x0, y0, x1, y1) => t => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t];
+  const touchAt = (type, ...points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], i) => ({ x, y, id: i })) });
+  /** Moves one or more fingers together. */
+  const fingers = async (paths, ms = 200, { steps = Math.round(ms / 8), lift = true } = {}) => {
+    await touchAt('touchStart', ...paths.map(f => f(0)));
+    for (let i = 1; i <= steps; i++) { await touchAt('touchMove', ...paths.map(f => f(i / steps))); await sleep(ms / steps / 2); }
+    if (lift) await touchAt('touchEnd');
+  };
+  const center = sel => js(`(() => { const e = ${sel.startsWith('(') ? sel : `document.querySelector(${JSON.stringify(sel)})`}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  // Looks in the window or menu on top first, the way a person would.
+  const byLabel = label => `([...document.querySelectorAll('dialog[open]'), ...document.querySelectorAll('.popover'), document].flatMap(d => [...d.querySelectorAll('button, a, input')]).find(e => e.offsetParent !== null && (e.getAttribute('aria-label') === ${JSON.stringify(label)} || e.textContent.trim() === ${JSON.stringify(label)})))`;
+  /** Clicks something by its visible text or label, with a real click. */
+  const click = async label => {
+    await until(byLabel(label), `"${label}" on screen`);
+    const [x, y] = await center(byLabel(label));
+    await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60);
+  };
+  const type = text => send('Input.insertText', { text });
+  const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
+  const shot = async name => { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, name), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')); };
+  const close = async () => { await Promise.race([send('Browser.close'), sleep(1500)]); chrome.kill(); };
+  return { send, js, until, mouse, pen, draw, line, fingers, touchAt, click, byLabel, center, type, key, shot, close, errors };
+}
+
+/** Starts the server that the iPad uses, on its own port and with its own report file. */
+export async function serve(port) {
+  const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ok, fail) => { p.stdout.once('data', ok); p.once('exit', () => fail(new Error(`The server did not start. Is port ${port} in use?`))); });
+  return { url: `https://localhost:${port}/`, stop: () => p.kill() };
+}
+
+/** Collects checks and reports them all, instead of stopping at the first problem. */
+export function checks(name) {
+  const bad = []; let good = 0;
+  return {
+    ok(what, pass, detail = '') { if (pass) good++; else bad.push(`${what}${detail === '' ? '' : `: ${detail}`}`); },
+    done(errors = []) {
+      for (const e of errors) bad.push(`error in the page: ${e}`);
+      console.log(`${name}: ${good} passed${bad.length ? `, ${bad.length} FAILED\n  - ${bad.join('\n  - ')}` : ''}`);
+      return bad.length;
+    },
+  };
+}

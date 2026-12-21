@@ -1,0 +1,65 @@
+// Everything is stored on the device, one record per folder, page and stroke. Saving a stroke
+// writes only that stroke, so a full notebook saves as fast as an empty one.
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
+import type { Item, PageRec, StrokeRec } from './types';
+
+interface Schema extends DBSchema {
+  items: { key: string; value: Item };
+  pages: { key: string; value: PageRec; indexes: { notebook: string } };
+  strokes: { key: string; value: StrokeRec; indexes: { page: string } };
+}
+type Store = 'items' | 'pages' | 'strokes';
+export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
+
+// The app's first name. Never change it: notes that are already saved would seem to disappear.
+const NAME = 'interleaf';
+let opened: Promise<IDBPDatabase<Schema>> | undefined;
+export const database = () => opened ??= openDB<Schema>(NAME, 1, {
+  upgrade(db) {
+    db.createObjectStore('items', { keyPath: 'id' });
+    db.createObjectStore('pages', { keyPath: 'id' }).createIndex('notebook', 'notebook');
+    db.createObjectStore('strokes', { keyPath: 'id' }).createIndex('page', 'page');
+  },
+  // Safari can close the database while the app is in the background. Open it again when needed.
+  terminated() { opened = undefined; },
+});
+
+type Problem = (error: unknown) => void;
+let onProblem: Problem = error => console.error(error);
+/** Called whenever something could not be saved, so the app can say so. */
+export const onSaveProblem = (f: Problem) => { onProblem = f; };
+
+let unsaved = 0;
+const idle: (() => void)[] = [];
+/** Runs all changes in `work` together: either every one is saved or none. */
+export async function save(stores: Store[], work: (tx: Tx) => void): Promise<boolean> {
+  unsaved++;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const tx = (await database()).transaction(stores, 'readwrite') as Tx;
+        // Single writes can reject on their own; `done` reports the same failure once.
+        tx.done.catch(() => {});
+        try { work(tx); } catch (error) { tx.abort(); throw error; }
+        await tx.done;
+        return true;
+      } catch (error) {
+        const closed = error instanceof DOMException && error.name === 'InvalidStateError';
+        if (!closed || attempt) throw error;
+        opened = undefined;   // the connection had gone away: try once more with a new one
+      }
+    }
+  } catch (error) {
+    onProblem(error);
+    return false;
+  } finally {
+    if (!--unsaved) idle.splice(0).forEach(f => f());
+  }
+}
+/** Resolves once everything that was waiting to be saved is saved. */
+export const saved = () => unsaved ? new Promise<void>(r => idle.push(r)) : Promise.resolve();
+
+export const pagesOf = async (notebook: string) =>
+  (await (await database()).getAllFromIndex('pages', 'notebook', notebook)).sort((a, b) => a.order - b.order);
+export const strokesOf = async (page: string) =>
+  (await (await database()).getAllFromIndex('strokes', 'page', page)).sort((a, b) => a.order - b.order);

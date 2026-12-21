@@ -1,0 +1,168 @@
+# Inkove plan
+
+One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
+
+**Now:** Phase 1 is built and being tried on the iPad, at https://nakib-saleh.github.io/Inkove/
+
+| Phase | What you get | Status |
+|---|---|---|
+| 0. Pen test | Proof that writing feels good in the browser | Done |
+| 1. Notebooks | Handwritten notebooks in folders | Trying on the iPad |
+| 2. PDFs and slides | Write on your teacher's slides | |
+| 3. Typed pages | Notion-style pages and `.md` import | |
+| 4. Typing and handwriting together | One page where you type and write freely, quick sketch | |
+| 5. Sync | The same notes on iPad and laptop | |
+| 6. Extras | Databases, pencil shading and more | |
+
+Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
+
+## How it fits together
+
+There is one library. Folders hold two kinds of things:
+
+- **Notebooks** are handwritten. A PDF you import also becomes a notebook.
+- **Pages** are typed, and you can write on them by hand anywhere.
+
+All handwriting is the same thing at different sizes. A quick sketch, a diagram between two paragraphs and a full notebook use the same pens and the same saving, so any of them can grow into the next. A notebook is the same notebook wherever you open it: on its own, inside a page or beside one.
+
+## Rules for every phase
+
+- **One app, not two:** typing and handwriting share one page, one look, one undo and one library. If it feels like a drawing app placed inside a text app, it isn't finished.
+- **Look:** clean like Notion, with plenty of white space, a simple sidebar, quiet colours and few visible buttons. Light and dark mode.
+- **Pen and fingers:** the pen always writes. Fingers scroll, zoom and tap to type. There is no button to switch between typing and writing.
+- **Smooth first:** if a feature makes writing slower, we fix or drop the feature.
+- **Never lose notes:** everything saves automatically, works offline and can be exported as a backup file.
+- **Free:** no paid services, no Apple developer fee and only open-source parts.
+- **English and Bangla** both work for typing.
+
+## Phase 0: Pen test (done)
+
+- [x] The Baseus pen works as a pen in Safari, and palm touches are ignored
+- [x] Wobbly and pixelated lines fixed
+- [x] Decision: build a web app, not an App Store app
+
+## Phase 1: Notebooks
+
+Ticked items are built and tested on the laptop with a simulated pen. They still need your verdict on the iPad.
+
+**The app itself**
+- [x] Notion-style layout with a sidebar
+- [x] Folders inside folders; rename, move and delete, with a trash to restore from
+- [ ] Opens from the iPad Home Screen and works offline (works on the laptop; on the iPad it needs the permanent web address)
+- [x] Automatic saving, plus backup export and import
+
+**Writing**
+- [x] One writing area that works at any size, so notebooks, pages and sketches all use it
+- [x] Notebooks with many pages; add, reorder, duplicate and delete pages
+- [x] Blank, lined, grid and dotted paper
+- [x] Pinch to zoom and move around, with ink staying sharp
+- [x] Ballpoint, fountain pen and highlighter, with colours, thickness and saved favourites
+- [x] Erase whole strokes or parts of them; undo and redo
+- [x] Lasso to move, resize, recolour, copy or delete
+- [x] Hold the pen still at the end of a line to straighten it
+
+**Done when:** you can take a full lecture of handwritten notes on the iPad, close the app, reopen it offline and find everything there. A crowded page must write as smoothly as an empty one.
+
+## Phase 2: PDFs and slides
+
+- [ ] Import a PDF as a notebook
+- [ ] Write and highlight on it with all the Phase 1 tools
+- [ ] Add blank pages between slides, and extra writing space beside a slide
+- [ ] Page overview to jump around long slide decks
+- [ ] Search and copy the text in a PDF
+- [ ] Export any notebook or marked-up PDF as a PDF
+
+PowerPoint files need to be saved as PDF first. Browsers have no reliable free way to show them.
+
+**Done when:** you can open a 100-page slide deck, write on it during class, export it and see your writing in another app.
+
+## Phase 3: Typed pages
+
+**Typing**
+- [ ] Headings, lists, checkboxes, toggles, quotes, dividers, images, tables and code
+- [ ] Formulas, both inside a sentence and on their own line
+- [ ] `/` to insert anything, and drag to reorder
+- [ ] Pages inside pages
+- [ ] Search across all typed text
+
+**Markdown (`.md`)**
+- [ ] Quick import: drop in one file or many, or paste Markdown straight into a page
+- [ ] Formulas survive in every common style: `$...$`, `$$...$$`, `\(...\)` and `\[...\]`, including multi-line ones
+- [ ] Prices like `$5` are not mistaken for formulas
+- [ ] Tables, nested lists, checkboxes, code, links and images keep their format
+- [ ] Anything the app doesn't understand is kept as plain text, never dropped
+- [ ] Export back to `.md`
+
+**First task:** test two editors, Milkdown and BlockNote, on your real `.md` files, and keep the one that breaks nothing and lets you write smoothly between paragraphs. Milkdown is the favourite because it is built around Markdown.
+
+**Done when:** your own `.md` files import with every formula correct, and exporting then re-importing gives the same page.
+
+## Phase 4: Typing and handwriting together
+
+**This phase is open on purpose.** We start by building two or three small, different versions of a page that mixes typing and handwriting. You try each one on the iPad, and we keep or combine what feels right. The list below is the starting idea, not a promise.
+
+**On the page**
+- [ ] Touch the pen to an empty spot and start writing there. Tap with a finger and start typing
+- [ ] Handwriting sits directly on the page, with no box or border around it
+- [ ] The space grows as you write, and the text below moves down
+- [ ] Circle, underline or highlight typed text. The marks stay with their paragraph when it moves
+- [ ] Select, drag, copy, delete and undo work the same on typing and handwriting
+- [ ] The pen tools appear when you use the pen and disappear when you type
+
+**Notebooks and sketches**
+- [ ] **Quick sketch:** a small pad that pops up over the page. Closing it leaves a thumbnail where you were typing, which you can reopen, spread out on the page, move into a notebook or delete
+- [ ] **Beside the page:** typing on the left, notebook or slides on the right. Drag a slide or a piece of handwriting across into your notes
+- [ ] **Full screen:** open any handwriting large for longer writing, then return to the same place on the page
+- [ ] Typed text and formulas inside notebooks too
+
+**On the laptop and in `.md` files**
+- [ ] The same page looks the same on both devices. Without a pen, `/` adds a drawing you make with the mouse
+- [ ] Exporting to `.md` saves handwriting as pictures in the right places
+
+**The hard part:** marks on typed text must still line up after you edit the sentence. We test that first and limit it to highlights if it isn't reliable.
+
+**Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
+
+## Phase 5: Sync
+
+- [ ] The same notes on iPad and laptop
+- [ ] Changes made offline on both devices are combined, not overwritten
+- [ ] Notes stay in storage you own
+
+Until then, each device keeps its own notes, and you can move them with a backup file.
+
+**Done when:** you can write on the iPad, continue on the laptop, edit on both while offline and lose nothing.
+
+## Phase 6: Extras
+
+Pick by what you miss most at that point.
+
+- [ ] Notion-style databases: table, board and calendar
+- [ ] Pencil shading using the pen's tilt
+- [ ] Links between pages, showing what links back
+- [ ] Page templates
+
+## Not planned for now
+
+Live collaboration, AI features, handwriting search and audio recording. New ideas go here or in Phase 6, so the current phase stays the same size.
+
+## Decisions
+
+| Decision | Choice |
+|---|---|
+| Name | Inkove |
+| Web address | https://nakib-saleh.github.io/Inkove/, free on GitHub Pages. Notes are tied to it, so the repo and the GitHub account must keep their names. Only the app is online, never your notes. |
+| Type of app | Web app, added to the iPad Home Screen |
+| Licence | MIT, so anyone can use it for anything |
+| Main tools | TypeScript, React and Vite; notes stored on the device |
+| Ink | Our own, in `src/ink`, with prediction off |
+| PDFs | PDF.js to show them, pdf-lib to export them |
+| Quick sketch | Stays as a thumbnail when closed |
+| Handwriting in pages | Try several versions at the start of Phase 4, then choose |
+
+**Still to decide**
+
+| Question | When |
+|---|---|
+| Which editor for typed pages? | Start of Phase 3 |
+| Where do synced notes live, for example your own Google Drive? | Start of Phase 5 |

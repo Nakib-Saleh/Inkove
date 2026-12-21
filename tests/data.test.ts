@@ -1,0 +1,169 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { makeBackup, restoreBackup } from '../src/data/backup';
+import { database, pagesOf, saved, strokesOf } from '../src/data/db';
+import { allItems, canMove, childrenOf, create, destroy, duplicate, getItem, inTrash, loadLibrary, move, rename, restore, trash, update } from '../src/data/library';
+import { Notebook } from '../src/data/notebook';
+import { newId } from '../src/data/types';
+import { Ink } from '../src/ink/ink';
+
+const ink = (page: string, order = 1, x = 10) => new Ink({ id: newId(), page, order, pen: 'ball', color: '#1f1f1f', size: 1.3, pts: Float32Array.from([x, 10, 1.25, x + 30, 14.5, 1.5]) });
+const ids = (list: { id: string }[]) => list.map(i => i.id);
+async function clear() {
+  await saved();
+  const db = await database();
+  for (const s of ['items', 'pages', 'strokes'] as const) await db.clear(s);
+  await loadLibrary();
+}
+async function notebook() { const item = create('notebook', null); await saved(); return Notebook.open(item.id); }
+const stored = async (n: Notebook) => (await Promise.all((await pagesOf(n.id)).map(p => strokesOf(p.id)))).map(l => l.map(s => s.id));
+beforeEach(clear);
+
+describe('library', () => {
+  it('keeps folders and notebooks after a restart, folders first', async () => {
+    const n = create('notebook', null), f = create('folder', null), inner = create('notebook', f.id);
+    rename(inner.id, '  পদার্থবিজ্ঞান  ');
+    await saved(); await loadLibrary();
+    expect(ids(childrenOf(allItems(), null))).toEqual([f.id, n.id]);
+    expect(getItem(inner.id)).toMatchObject({ title: 'পদার্থবিজ্ঞান', parent: f.id });
+    expect(await pagesOf(n.id)).toHaveLength(1);
+  });
+  it('never lets a folder move into itself or its own contents', () => {
+    const a = create('folder', null), b = create('folder', a.id), n = create('notebook', null);
+    expect(canMove(a.id, b.id)).toBe(false); expect(canMove(a.id, a.id)).toBe(false); expect(canMove(a.id, n.id)).toBe(false);
+    move(a.id, b.id); expect(getItem(a.id)!.parent).toBeNull();
+    move(b.id, null); expect(getItem(b.id)!.parent).toBeNull();
+  });
+  it('restores from the trash, to the top when its folder is still there', () => {
+    const f = create('folder', null), n = create('notebook', f.id);
+    trash(f.id); expect(inTrash(getItem(n.id)!)).toBe(true);
+    trash(n.id); restore(n.id);
+    expect(getItem(n.id)).toMatchObject({ trashed: null, parent: null });
+    restore(f.id); expect(inTrash(getItem(f.id)!)).toBe(false);
+  });
+  it('deletes forever only what was chosen', async () => {
+    const f = create('folder', null), inside = create('notebook', f.id), other = await notebook();
+    await saved();
+    const a = await Notebook.open(inside.id);
+    await a.load(a.pages[0].id); await other.load(other.pages[0].id);
+    a.change([], [ink(a.pages[0].id)]); other.change([], [ink(other.pages[0].id)]);
+    await saved(); await destroy([f.id]);
+    const db = await database();
+    expect([await db.count('items'), await db.count('pages'), await db.count('strokes')]).toEqual([1, 1, 1]);
+    expect(allItems()).toHaveLength(1);
+  });
+  it('makes separate copies when duplicating', async () => {
+    const n = await notebook(), page = n.pages[0].id;
+    await n.load(page); n.change([], [ink(page), ink(page, 2)]); await saved();
+    await duplicate(n.id);
+    const copy = allItems().find(i => i.id !== n.id)!, pages = await pagesOf(copy.id);
+    expect(await strokesOf(pages[0].id)).toHaveLength(2);
+    await destroy([copy.id]);
+    expect(await strokesOf(page)).toHaveLength(2);
+  });
+});
+
+describe('notebook', () => {
+  it('saves each stroke, and undo and redo match what is stored', async () => {
+    const n = await notebook(), page = n.pages[0].id;
+    await n.load(page);
+    const a = ink(page, 1), b = ink(page, 2), half = ink(page, 1);
+    n.change([], [a]); n.change([], [b]); n.change([a], [half]);
+    await saved(); expect((await stored(n))[0].sort()).toEqual([b, half].map(i => i.rec.id).sort());
+    expect(n.ink(page)!.map(i => i.rec.id)).toEqual([half, b].map(i => i.rec.id));
+    n.undo(); await saved(); expect((await stored(n))[0]).toEqual([a.rec.id, b.rec.id]);
+    n.undo(); n.undo(); await saved(); expect((await stored(n))[0]).toEqual([]);
+    expect(n.canUndo).toBe(false);
+    n.redo(); n.redo(); n.redo(); await saved();
+    expect((await stored(n))[0]).toEqual([half.rec.id, b.rec.id]);
+    const again = await Notebook.open(n.id), read = (await again.load(page))[0].rec;
+    expect(read.pts).toEqual(half.rec.pts);
+  });
+  it('applies an undo to a page that is no longer in memory, or still loading', async () => {
+    const n = await notebook(), page = n.pages[0].id, a = ink(page);
+    await n.load(page); n.change([], [a]); await saved();
+    n.keepOnly(new Set()); n.undo(); await saved();
+    expect(await n.load(page)).toHaveLength(0);
+    n.keepOnly(new Set());
+    const wait = n.load(page); n.redo(); await wait; await saved();
+    expect(ids(n.ink(page)!.map(i => i.rec))).toEqual([a.rec.id]);
+    expect(await stored(n)).toEqual([[a.rec.id]]);
+  });
+  it('adds, moves, copies and deletes pages, with undo', async () => {
+    const n = await notebook(), first = n.pages[0].id;
+    await n.load(first); n.change([], [ink(first)]);
+    const second = n.addPage().id, third = n.addPage().id, between = n.addPage(0).id;
+    expect(ids(n.pages)).toEqual([first, between, second, third]);
+    n.movePage(third, 0); expect(ids(n.pages)).toEqual([third, first, between, second]);
+    n.movePage(third, 2); expect(ids(n.pages)).toEqual([first, between, third, second]);
+    n.undo(); n.undo(); expect(ids(n.pages)).toEqual([first, between, second, third]);
+    const copy = (await n.duplicatePage(first))!;
+    expect(ids(n.pages)).toEqual([first, copy.id, between, second, third]);
+    await n.deletePage(first); await saved();
+    expect(await strokesOf(first)).toHaveLength(0); expect(await strokesOf(copy.id)).toHaveLength(1);
+    n.undo(); await saved();
+    expect(await strokesOf(first)).toHaveLength(1);
+    expect(ids(await pagesOf(n.id))).toEqual([first, copy.id, between, second, third]);
+  });
+  it('always keeps one page to write on', async () => {
+    const n = await notebook(), only = n.pages[0].id;
+    await n.load(only); n.change([], [ink(only)]);
+    await n.deletePage(only);
+    expect(n.pages).toHaveLength(1); expect(n.pages[0].id).not.toBe(only); expect(n.ink(n.pages[0].id)).toEqual([]);
+    n.undo(); await saved();
+    expect(ids(await pagesOf(n.id))).toEqual([only]); expect(await strokesOf(only)).toHaveLength(1);
+  });
+  it('changes paper and undoes it', async () => {
+    const n = await notebook(), old = n.pages[0].paper;
+    n.setPaper([n.pages[0].id], { pattern: 'grid', color: 'cream' }); await saved();
+    expect((await pagesOf(n.id))[0].paper).toEqual({ pattern: 'grid', color: 'cream' });
+    expect(n.addPage().paper.pattern).toBe('grid');
+    n.undo(); n.undo(); expect(n.pages[0].paper).toEqual(old);
+  });
+});
+
+describe('backup', () => {
+  async function sample() {
+    const f = create('folder', null), item = create('notebook', f.id);
+    rename(f.id, 'Term 1'); rename(item.id, 'Maths'); await saved();
+    const n = await Notebook.open(item.id), page = n.pages[0].id;
+    await n.load(page); n.change([], [ink(page), ink(page, 2, 60)]); n.addPage(); await saved();
+    return { f, n, page };
+  }
+  it('brings everything back on an empty device', async () => {
+    const { f, n, page } = await sample(), before = await strokesOf(page), file = await makeBackup();
+    await clear(); expect(allItems()).toHaveLength(0);
+    expect(await restoreBackup(file)).toEqual({ added: 2, copies: 0, same: 0 });
+    expect(getItem(n.id)).toMatchObject({ title: 'Maths', parent: f.id });
+    expect(await pagesOf(n.id)).toHaveLength(2);
+    expect(await strokesOf(page)).toEqual(before);
+  });
+  it('changes nothing when the notes are the same', async () => {
+    await sample(); const file = await makeBackup();
+    expect(await restoreBackup(file)).toEqual({ added: 0, copies: 0, same: 1 });
+    expect(allItems()).toHaveLength(2);
+  });
+  it('keeps both versions when a notebook has changed since', async () => {
+    const { n, page } = await sample(), file = await makeBackup();
+    n.change([...n.ink(page)!], [ink(page, 9)]); update(n.id, { title: 'Maths 2' }); await saved();
+    expect(await restoreBackup(file)).toEqual({ added: 0, copies: 1, same: 0 });
+    const copy = allItems().find(i => i.title === 'Maths (from backup)')!;
+    expect(await strokesOf(page)).toHaveLength(1);
+    expect(await strokesOf((await pagesOf(copy.id))[0].id)).toHaveLength(2);
+  });
+  it('opens backups made before the app was renamed', async () => {
+    await sample();
+    const files = unzipSync(new Uint8Array(await (await makeBackup()).arrayBuffer())), head = JSON.parse(strFromU8(files['library.json']));
+    files['library.json'] = strToU8(JSON.stringify({ ...head, format: 'interleaf-backup' }));
+    await clear();
+    expect(await restoreBackup(new Blob([zipSync(files) as Uint8Array<ArrayBuffer>]))).toEqual({ added: 2, copies: 0, same: 0 });
+  });
+  it('explains files it cannot use, and leaves the notes alone', async () => {
+    await sample();
+    await expect(restoreBackup(new Blob(['hello']))).rejects.toThrow('not an Inkove backup');
+    const files = unzipSync(new Uint8Array(await (await makeBackup()).arrayBuffer())), head = JSON.parse(strFromU8(files['library.json']));
+    files['library.json'] = strToU8(JSON.stringify({ ...head, version: 99 }));
+    await expect(restoreBackup(new Blob([zipSync(files) as Uint8Array<ArrayBuffer>]))).rejects.toThrow('newer version');
+    expect(allItems()).toHaveLength(2);
+  });
+});
