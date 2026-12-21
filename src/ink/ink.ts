@@ -56,8 +56,9 @@ function touched(p: LinePoint, s: Swipe) {
 }
 
 /** What is left of a stroke after erasing: null if untouched, otherwise the remaining pieces. */
+/** Pictures are not erased: they are taken away with the lasso. */
 export function cut(ink: Ink, s: Swipe): Ink[] | null {
-  if (!hits(ink.box, swipeBox(s))) return null;
+  if (ink.rec.src || !hits(ink.box, swipeBox(s))) return null;
   const line = refine(unpack(ink.rec.pts), 1), pieces: LinePoint[][] = [];
   let run: LinePoint[] | null = null, any = false;
   for (const p of line) {
@@ -66,12 +67,13 @@ export function cut(ink: Ink, s: Swipe): Ink[] | null {
   return any ? pieces.filter(p => p.length > 1).map(p => variant(ink, { pts: pack(p) })) : null;
 }
 export function touches(ink: Ink, s: Swipe) {
-  return hits(ink.box, swipeBox(s)) && refine(unpack(ink.rec.pts), 2).some(p => touched(p, s));
+  return !ink.rec.src && hits(ink.box, swipeBox(s)) && refine(unpack(ink.rec.pts), 2).some(p => touched(p, s));
 }
 
-/** Whether most of a stroke lies inside a drawn loop. */
+/** Whether most of a stroke, or the middle of a picture, lies inside a drawn loop. */
 export function inside(ink: Ink, loop: { x: number; y: number }[]) {
   const p = ink.rec.pts;
+  if (ink.rec.src) return contains(loop, (p[0] + p[3]) / 2, (p[1] + p[4]) / 2);
   let count = 0;
   for (let i = 0; i < p.length; i += 3) if (contains(loop, p[i], p[i + 1])) count++;
   return count * 3 > p.length * 0.55;

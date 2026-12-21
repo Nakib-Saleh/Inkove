@@ -37,6 +37,10 @@ await sleep(300);
 for (let i = 0; i < 6; i++) { await show(i); await write(i, 'Ballpoint', 200, 60); await write(i, 'Highlighter', 60, 120, 4); await write(i, 'Fountain pen', 260, 140); }
 await show(1); await write(1, 'Ballpoint', 1050, 120); await show(3); await write(3, 'Ballpoint', 120, 1200);
 await c.js(`doc.duplicatePage(doc.pages[0].id).then(p => doc.change([], doc.ink(p.id).slice(0, 1).map(i => new i.constructor({ ...i.rec, id: crypto.randomUUID(), pts: i.rec.pts.map((v, k) => k % 3 === 1 ? v + 250 : v) }))))`); await sleep(200);
+// A pasted picture, in the middle of the screen
+await c.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 300; cv.height = 180; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 150, 180); x.fillStyle = '#0040e0'; x.fillRect(150, 0, 150, 180); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'shot.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+await c.until(`doc.pages.some(p => (doc.ink(p.id) ?? []).some(i => i.rec.src))`, "the picture"); await sleep(300);
+await c.click('Ballpoint');
 const before = [];
 for (let i = 0; i < 7; i++) before.push(await compared(i));
 await c.click('Pages'); await c.click('Export as PDF');

@@ -1,7 +1,7 @@
 // Saves a typed page as a .md file, or as a .zip when it has pictures or pages inside it.
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { database, saved } from '../data/db';
-import { endingFor } from '../data/docs';
+import { endingFor, filesOf } from '../data/docs';
 import { childrenOf, allItems, getItem } from '../data/library';
 import type { Item } from '../data/types';
 import { inkPng, withInk } from './ink-export';
@@ -25,7 +25,7 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
   const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map(pages.map(p => [p.item.id, p.path]));
   for (const { item: page, path } of pages) {
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
-    for (const id of rec?.files ?? []) if (!pictures.has(id)) {
+    for (const id of rec ? filesOf(rec.doc) : []) if (!pictures.has(id)) {   // pictures placed like handwriting are in its pictures
       const f = await db.get('files', id);
       if (!f) continue;
       const at = free(`images/${fileName(f.name.replace(/\.\w+$/, ''))}`, `.${endingFor(f.type)}`);

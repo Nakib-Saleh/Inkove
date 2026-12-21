@@ -21,6 +21,8 @@ export class Piece {
 
   constructor(parent: HTMLElement) { this.el.className = 'piece'; parent.append(this.el); }
   remove() { this.tiles.forEach(drop); this.el.remove(); }
+  /** Draws it all again at the next `show`: a picture in it has loaded. */
+  refresh() { if (this.strokes.some(s => s.src)) this.shape = ''; }
 
   /** Shows these strokes with their zero point at (x, y) in the parent, k pixels per unit. */
   show(strokes: StrokeRec[], x: number, y: number, k: number, dark: boolean) {
@@ -38,7 +40,7 @@ export class Piece {
     const had = new Set(old), has = new Set(strokes), added = strokes.filter(s => !had.has(s)), removed = old.filter(s => !has.has(s));
     const area = boxOf([...added, ...removed]);
     if (!area) return;
-    const onTop = !removed.length && added.every(s => s.pen !== 'marker') && strokes.slice(-added.length).every((s, i) => s === added[i]);
+    const onTop = !removed.length && added.every(s => s.pen !== 'marker' && !s.src) && strokes.slice(-added.length).every((s, i) => s === added[i]);
     for (const t of this.tiles) if (t.canvas && hits(t.box, area)) this.draw(t, onTop ? added : null, area);
   }
   private cut(b: Box) {

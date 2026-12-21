@@ -1,5 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { Copy, FileText, Highlighter, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
+import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
+import { addPicture } from '../data/docs';
+import { pasted } from '../ink/clipboard';
 import { getItem, inTrash, rename, useItems } from '../data/library';
 import { Notebook, spaceOf, type Space } from '../data/notebook';
 import type { Item, Paper, PaperColor, Pattern } from '../data/types';
@@ -54,7 +56,6 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       else if (command && k === 'y') s.reveal(doc.redo());
       else if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
       else if (command && k === 'c') { const words = s.wordsText(); if (words) void copyText(words); else s.copy(); }
-      else if (command && k === 'v') { setTools({ tool: 'lasso' }); s.paste(); }
       else if (command && k === 'd') s.duplicate();
       else if (command && k === '0') s.fit();
       else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
@@ -64,11 +65,20 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       else return;
       e.preventDefault();
     };
-    addEventListener('keydown', key);
+    // Pictures from other apps, or handwriting copied here
+    const paste = (e: ClipboardEvent) => {
+      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+      const { pictures, ink } = pasted(e.clipboardData);
+      if (pictures.length) void addPictures(pictures, s);
+      else if (ink) { setTools({ tool: 'lasso' }); s.paste(); }
+      else return;
+      e.preventDefault();
+    };
+    addEventListener('keydown', key); addEventListener('paste', paste);
     addEventListener('pagehide', remember); document.addEventListener('visibilitychange', remember);
     return () => {
       remember();
-      removeEventListener('keydown', key);
+      removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
       doc.onChange.delete(refresh);
       s.destroy(); surface.current = null;
@@ -85,6 +95,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         <span className="bar" />
         <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo} onClick={() => s().reveal(doc.undo())} />
         <IconButton icon={Redo2} label="Redo" disabled={!doc.canRedo} onClick={() => s().reveal(doc.redo())} />
+        <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
         {slides && <IconButton icon={Search} label="Find in the slides" pressed={find} onClick={() => setFind(!find)} />}
         <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />
         <IconButton icon={LayoutGrid} label="Pages" pressed={overview} onClick={() => setOverview(!overview)} />
@@ -103,6 +114,21 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       {paper && <PaperMenu anchor={paper} doc={doc} page={page.id} onClose={() => setPaper(null)} />}
     </div>
   );
+}
+
+/** Opens the picker for pictures: on an iPad it offers the photo library, the camera and files. */
+export function pickPictures(then: (files: File[]) => void) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  input.onchange = () => { const files = [...input.files ?? []]; input.remove(); if (files.length) then(files); };
+  input.oncancel = () => input.remove();
+  document.body.append(input); input.click();
+}
+async function addPictures(files: File[], s: Surface) {
+  const srcs = (await Promise.all(files.map(f => addPicture(f).catch(() => null)))).flatMap(src => src ? [src.slice(5)] : []);
+  if (srcs.length < files.length) notify('Some pictures could not be added.');
+  if (!srcs.length) return;
+  setTools({ tool: 'lasso' });
+  await s.addPictures(srcs);
 }
 
 function Title({ item }: { item: Item }) {

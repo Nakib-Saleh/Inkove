@@ -167,3 +167,38 @@ describe('backup', () => {
     expect(allItems()).toHaveLength(2);
   });
 });
+
+describe('pictures placed like handwriting', () => {
+  const picture = (page: string, src: string) => new Ink({ id: newId(), page, order: 5, pen: 'ball', color: '#000000', size: 0, src, pts: Float32Array.from([20, 30, 0, 220, 130, 0]) });
+  async function withPicture() {
+    const db = await database(), src = `pic-${newId()}`;
+    await db.put('files', { id: src, name: 'Screenshot', data: new Uint8Array([1, 2, 3]).buffer, type: 'image/png' });
+    const n = await notebook(), page = n.pages[0].id;
+    await n.load(page); n.change([], [picture(page, src), ink(page)]); await saved();
+    return { db, src, n, page };
+  }
+  it('backs up the pictures on notebook pages, and brings them back', async () => {
+    const { db, src, page } = await withPicture(), before = await strokesOf(page);
+    const backup = await makeBackup(), files = unzipSync(new Uint8Array(await backup.arrayBuffer()));
+    expect(Object.keys(files)).toContain(`pictures/${src}`);
+    expect(JSON.parse(strFromU8(files['library.json'])).version).toBe(5);
+    await clear(); await db.clear('files');
+    expect(await restoreBackup(backup)).toEqual({ added: 1, copies: 0, same: 0 });
+    expect(await strokesOf(page)).toEqual(before);
+    expect((await strokesOf(page)).find(s => s.src)?.src).toBe(src);
+    expect(new Uint8Array((await db.get('files', src))!.data)).toEqual(new Uint8Array([1, 2, 3]));
+  });
+  it('keeps a picture while a notebook shows it, and lets it go after', async () => {
+    const { db, src, n } = await withPicture(), other = create('notebook', null);
+    await saved(); await destroy([other.id]); await saved();
+    expect(await db.getKey('files', src)).toBe(src);
+    await destroy([n.id]); await saved();
+    expect(await db.getKey('files', src)).toBeUndefined();
+  });
+  it('counts pictures in blocks and in notes on a typed page as its pictures', async () => {
+    const { recordFor } = await import('../src/data/docs');
+    const s = (src: string) => ({ ...picture('', src).rec });
+    const doc = { type: 'doc', content: [{ type: 'ink', attrs: { id: 'b', strokes: [s('one')], h: 140, small: false } }, { type: 'paragraph', content: [{ type: 'image', attrs: { src: 'file:two' } }] }] };
+    expect(recordFor('p', doc, [{ id: 'j', pos: 1, to: 'line', side: true, strokes: [s('three')] }]).files.sort()).toEqual(['one', 'three', 'two']);
+  });
+});

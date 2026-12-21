@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { flushSync } from 'react-dom';
 import { Ellipsis, FileText, PenLine, Plus, Redo2, Signature, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
-import { useClip } from '../ink/clipboard';
+import { pasted, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
 import { setTools, useTools } from '../ink/tools';
 import { childrenOf, create, getItem, inTrash, rename, useItems } from '../data/library';
@@ -84,11 +84,20 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       else if (chosen && k === 'escape') layer.clearSelection();
       else if (chosen && command && k === 'c') layer.copy();
       else if (chosen && command && k === 'd') layer.duplicate();
-      else if (command && k === 'v' && layer.writing) { setTools({ tool: 'lasso' }); layer.paste(); }
       else return;
       e.preventDefault();
     };
-    addEventListener('keydown', key);
+    // While typing, the text takes what is pasted. Otherwise pictures and handwriting land on the page.
+    const paste = (e: ClipboardEvent) => {
+      const on = document.activeElement;
+      if ((on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
+      const { pictures, ink } = pasted(e.clipboardData);
+      if (pictures.length) void editor.current?.addPictures(pictures);
+      else if (ink) { setTools({ tool: 'lasso' }); layer.paste(); }
+      else return;
+      e.preventDefault();
+    };
+    addEventListener('keydown', key); addEventListener('paste', paste);
     void PageEditor.open(host.current!, id, {
       ink: layer,
       openPage: to => go({ at: 'page', id: to }), stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
@@ -106,7 +115,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
   const addPage = () => {

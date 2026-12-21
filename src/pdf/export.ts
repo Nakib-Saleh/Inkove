@@ -1,12 +1,13 @@
 // Turns a notebook into a PDF. Slides are copied from the original file, so their text can still
 // be selected and searched, and ink is written as shapes, so it stays sharp at any zoom.
-import { PDFDocument, PDFName, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, pagesOf, strokesOf } from '../data/db';
 import { getItem } from '../data/library';
-import type { PageRec, Paper } from '../data/types';
+import type { FileRec, PageRec, Paper } from '../data/types';
 import { EDGE, layered, PAPER, RULE_GAP, shownColor } from '../ink/draw';
 import { Ink, unpack } from '../ink/ink';
+import { pictureBox } from '../ink/pictures';
 import { simplify, trace, type Box, type Path } from '../ink/stroke';
 import { engine, scaleOf, withPdf } from './pdf';
 
@@ -62,6 +63,7 @@ function inkShapes(inks: Ink[], page: PageRec) {
   const out = [`q\n0 0 ${n(page.w)} ${n(page.h)} re\nW n\n`];
   let marker = false, color = '';
   for (const { rec } of layered(inks)) {
+    if (rec.src) continue;   // pictures are added on their own
     if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
     if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
     if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
@@ -99,6 +101,20 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     } catch (error) { console.warn('Adding slides as pictures instead:', error); }
   }
 
+  // Pictures on the pages, each added to the file once. PDF files only hold PNG and JPEG.
+  const embedded = new Map<string, PDFImage | null>();
+  const imageFor = async (id: string) => {
+    if (!embedded.has(id)) {
+      let image: PDFImage | null = null;
+      try {
+        const rec = await db.get('files', id);
+        if (rec) image = rec.type === 'image/jpeg' ? await out.embedJpg(rec.data) : rec.type === 'image/png' ? await out.embedPng(rec.data) : await out.embedPng(await asPng(rec));
+      } catch (error) { console.warn('A picture could not be added:', error); }
+      embedded.set(id, image);
+    }
+    return embedded.get(id)!;
+  };
+
   let pictures = 0;
   for (const [i, page] of pages.entries()) {
     stop.throwIfAborted();
@@ -128,6 +144,10 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: 0, x1: w, y1: h });
     else if (w > slide.w) shapes += `${paperShapes(page.paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n`;
     else if (h > slide.h) shapes += `${paperShapes(page.paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n`;
+    for (const { rec } of inks) if (rec.src) {
+      const image = await imageFor(rec.src), b = pictureBox(rec);
+      if (image) shapes += `q ${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
+    }
     if (inks.length) shapes += inkShapes(inks, page);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
@@ -161,4 +181,15 @@ async function sameSteps(unlocked: PDFDocument, file: string, pages: number[]) {
   try {
     for (const page of pages) if (await steps(copy, page) !== await withPdf(file, doc => steps(doc, page))) throw new Error(`Page ${page} was not unlocked correctly.`);
   } finally { void copy.loadingTask.destroy(); }
+}
+
+/** A picture in another format, as PNG. */
+async function asPng(rec: FileRec) {
+  const bitmap = await createImageBitmap(new Blob([rec.data], { type: rec.type })), c = document.createElement('canvas');
+  c.width = bitmap.width; c.height = bitmap.height;
+  c.getContext('2d')!.drawImage(bitmap, 0, 0); bitmap.close();
+  const png = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
+  c.width = c.height = 0;
+  if (!png) throw new Error('The picture could not be turned into a PNG');
+  return new Uint8Array(await png.arrayBuffer());
 }

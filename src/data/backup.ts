@@ -7,7 +7,7 @@ import { allItems, loadLibrary } from './library';
 import { newId, type DocRec, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
-const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 4;   // 2 added PDFs, 3 typed pages and pictures, 4 handwriting on typed pages
+const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 5;   // 2 added PDFs, 3 typed pages and pictures, 4 handwriting on typed pages, 5 pictures placed like handwriting
 type PlainStroke = Omit<StrokeRec, 'pts' | 'page'> & { pts: number[] };
 interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[] }
 
@@ -35,6 +35,13 @@ export async function makeBackup(): Promise<Blob> {
     if (rec.jots?.length) add(`marks/${i.id}.json`, strToU8(toJson(rec.jots)));
     for (const f of rec.files) pictures.add(f);
   }
+  // Notebook pages first, to know which pictures are on them.
+  for (const [i, p] of pages.entries()) {
+    const strokes = await strokesOf(p.id);
+    for (const s of strokes) if (s.src) pictures.add(s.src);
+    if (strokes.length) add(`ink/${p.id}.json`, strToU8(JSON.stringify(strokes.map(plain))));
+    if (i % 20 === 19) { seal(); await new Promise(r => setTimeout(r)); }   // let the screen update
+  }
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
     const rec = await db.get('files', id);
     if (!rec) continue;
@@ -45,11 +52,6 @@ export async function makeBackup(): Promise<Blob> {
   }
   const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files };
   add('library.json', strToU8(JSON.stringify(head, null, 1)));
-  for (const [i, p] of pages.entries()) {
-    const strokes = await strokesOf(p.id);
-    if (strokes.length) add(`ink/${p.id}.json`, strToU8(JSON.stringify(strokes.map(plain))));
-    if (i % 20 === 19) { seal(); await new Promise(r => setTimeout(r)); }   // let the screen update
-  }
   zip.end(); seal();
   if (problem) throw problem as Error;
   return new Blob(blobs, { type: 'application/zip' });
@@ -133,7 +135,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.copies++;
     }
   }
-  const pictures = new Set(records.flatMap(d => d.files));
+  const pictures = new Set([...records.flatMap(d => d.files), ...strokes.flatMap(s => s.src ? [s.src] : [])]);
   // PDFs and pictures first, one by one. If something fails later, they are only extra files that no page shows.
   const about = new Map(head.files?.map(f => [f.id, f]));
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {

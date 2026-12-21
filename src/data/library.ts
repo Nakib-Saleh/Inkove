@@ -141,6 +141,7 @@ export async function destroy(ids: string[]) {
     void tx.objectStore('pages').getAll().then(async left => {
       const used = new Set(left.map(p => p.slide?.file));
       for (const d of await tx.objectStore('docs').getAll()) for (const f of d.files) used.add(f);
+      for (let at = await tx.objectStore('strokes').openCursor(); at; at = await at.continue()) if (at.value.src) used.add(at.value.src);   // pictures on notebook pages
       for (const id of await tx.objectStore('files').getAllKeys()) if (!used.has(id)) {
         void tx.objectStore('files').delete(id);
         void tx.objectStore('thumbs').delete(IDBKeyRange.bound(`${id}:`, `${id};`));

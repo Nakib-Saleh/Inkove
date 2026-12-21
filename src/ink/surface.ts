@@ -17,6 +17,7 @@ import { clipTo, drawInk, drawSheet, layered, paint, PAPER, shownColor, targetOf
 import { cut, Ink, inside, moved, pack, swipeBox, touches, variant, type Swipe } from './ink';
 import { grow, hits, join, newBox, outline, Stroke, type Box, type LinePoint } from './stroke';
 import { clip, setClip } from './clipboard';
+import { firstSize, loadPicture, onPictures, pictureStroke } from './pictures';
 import { isPen, onTools, tools, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
@@ -47,7 +48,8 @@ interface Gesture {
   trail: { t: number; x: number; y: number }[];
 }
 
-export interface Selection { count: number; color: string | null; rect: { x: number; y: number; w: number; h: number } }
+/** `ink` is false when only pictures are chosen, which have no colour. */
+export interface Selection { count: number; color: string | null; ink: boolean; rect: { x: number; y: number; w: number; h: number } }
 /** Words selected on a slide. */
 export interface Words { text: string; rect: Selection['rect'] }
 export interface SurfaceState { page: number; pages: number; scale: number; fit: boolean; selection: Selection | null; words: Words | null; clipboard: boolean }
@@ -122,6 +124,10 @@ export class Surface {
 
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
     this.stops.push(() => { doc.onInk.delete(this.inkChanged); doc.onChange.delete(this.pagesChanged); });
+    this.stops.push(onPictures(() => {   // a picture that was still loading is there now
+      for (const v of this.views) if (this.doc.ink(v.page.id)?.some(i => i.rec.src)) { v.version++; this.repaint(v, null); }
+      this.schedule();
+    }));
     this.stops.push(onTools(() => {
       if (tools().tool !== 'lasso') this.select(null);
       if (tools().tool !== 'text') this.selectWords(null); else this.schedule();
@@ -442,7 +448,7 @@ export class Surface {
     let complete = true;
     if (!inks) return false;
     // New ink goes on top of the picture. Highlighter belongs under the ink, so that needs a repaint.
-    const quick = added?.every(i => i.rec.pen !== 'marker');
+    const quick = added?.every(i => i.rec.pen !== 'marker' && !i.rec.src);
     for (const t of this.targets(v)) {
       if (!quick && v.page.slide && !t.base) { complete = false; continue; }
       if (!quick) { paint(t, v.page, inks, box, this.lifted ?? undefined); continue; }
@@ -823,9 +829,9 @@ export class Surface {
   private selectionState(): Selection | null {
     const r = this.selectionRect();
     if (!r || !this.selected || this.lifted) return null;
-    const colors = new Set(this.selected.inks.map(i => i.rec.color));
+    const colors = new Set(this.selected.inks.flatMap(i => i.rec.src ? [] : [i.rec.color]));
     return {
-      count: this.selected.inks.length, color: colors.size === 1 ? [...colors][0] : null,
+      count: this.selected.inks.length, color: colors.size === 1 ? [...colors][0] : null, ink: this.selected.inks.some(i => !i.rec.src),
       rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) },
     };
   }
@@ -879,7 +885,7 @@ export class Surface {
   }
   recolor(color: string) {
     if (!this.selected) return;
-    const old = this.selected.inks, next = old.map(i => variant(i, { color }));
+    const old = this.selected.inks.filter(i => !i.rec.src), next = old.map(i => variant(i, { color }));
     this.doc.change(old, next);
     this.select(next);
   }
@@ -891,6 +897,23 @@ export class Surface {
   }
   copy() { if (this.selected) { setClip(this.selected.inks); this.report(); } }
   /** Pastes in the middle of the screen, ready to be dragged into place. */
+  /** Puts pictures in the middle of the screen, chosen so they can be moved and resized right away. */
+  async addPictures(srcs: string[]) {
+    const v = this.pageAt(this.H / 2) ?? this.shown()[0];
+    if (!v) return;
+    const middle = this.toPage(v)({ x: this.W / 2, y: this.H / 2 }), made: Ink[] = [];
+    let y = 0;
+    for (const src of srcs) {
+      const img = await loadPicture(src);
+      if (!img) continue;
+      const { w, h } = firstSize(img, v.page.w * 0.6, v.page.h * 0.45);
+      made.push(new Ink({ ...pictureStroke(newId(), src, 0, y, w, h), page: v.page.id, order: this.doc.nextOrder() }));
+      y += h + 12;
+    }
+    if (!made.length) return;
+    const box = made.map(i => i.box).reduce(join), within = (at: number, size: number, most: number) => Math.max(0, Math.min(Math.max(0, most - size), at));
+    this.place(made, v.page.id, within(middle.x - (box.x1 - box.x0) / 2, box.x1 - box.x0, v.page.w), within(middle.y - (box.y1 - box.y0) / 2, box.y1 - box.y0, v.page.h));
+  }
   paste() {
     const v = this.pageAt(this.H / 2) ?? this.shown()[0];
     const clipboard = clip();

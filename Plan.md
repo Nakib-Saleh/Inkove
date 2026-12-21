@@ -2,7 +2,7 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page, and the lasso works on them too.
+**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page, and the lasso works on them too. Pasted pictures can be moved and resized anywhere, on typed pages and in notebooks.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -118,6 +118,7 @@ Marks on typed words work the same in all three. Handwriting is saved inside the
 - [x] Circle, underline or highlight typed text. The marks stay with their paragraph when it moves
 - [x] Select, drag, copy, delete and undo work the same on typing and handwriting. The lasso chooses handwriting anywhere on the page, and what you drop belongs to where it lands: a line, the paper beside it, or its own space
 - [x] The pen tools appear when you use the pen and disappear when you type
+- [x] Pasted pictures sit on the page like handwriting: move and resize them anywhere, or hold still over the space between two lines to fit them there. Notebooks take pictures too
 
 **Notebooks and sketches**
 - [ ] **Quick sketch:** a small pad that pops up over the page. Closing it leaves a thumbnail where you were typing, which you can reopen, spread out on the page, move into a notebook or delete

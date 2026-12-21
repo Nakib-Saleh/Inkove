@@ -1,6 +1,7 @@
 // Draws paper, slides and ink onto a canvas.
 import type { PageRec, Paper, PaperColor, Slide } from '../data/types';
 import type { Ink } from './ink';
+import { pictureBox, pictureOf } from './pictures';
 import { hits, type Box } from './stroke';
 
 export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
@@ -77,18 +78,25 @@ function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: S
   ctx.restore();
 }
 
-/** Highlighter goes under the ink, so writing stays crisp. Otherwise strokes keep their order. */
+/** Pictures go under everything and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
-  const under = inks.filter(i => i.rec.pen === 'marker');
-  return under.length ? under.concat(inks.filter(i => i.rec.pen !== 'marker')) : inks;
+  const rank = (i: Ink) => i.rec.src ? 0 : i.rec.pen === 'marker' ? 1 : 2;
+  return inks.some(i => rank(i) < 2) ? [0, 1, 2].flatMap(r => inks.filter(i => rank(i) === r)) : inks;
 }
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
+  if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';
   if (marker) markerStyle(ctx, paper);
   ctx.fillStyle = shownColor(ink.rec.color, paper);
   ctx.fill(ink.path(t.res));
   if (marker) { ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+}
+/** A picture, or a pale box while it is still loading. */
+function drawPicture(ctx: CanvasRenderingContext2D, ink: Ink) {
+  const img = pictureOf(ink.rec.src!), b = pictureBox(ink.rec), w = b.x1 - b.x0, h = b.y1 - b.y0;
+  if (img) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, b.x0, b.y0, w, h); return; }
+  ctx.fillStyle = 'rgba(128,128,128,.12)'; ctx.fillRect(b.x0, b.y0, w, h);
 }
 function markerStyle(ctx: CanvasRenderingContext2D, paper: PaperColor) {
   if (paper === 'dark') ctx.globalAlpha = 0.35; else ctx.globalCompositeOperation = 'multiply';

@@ -52,6 +52,8 @@ export interface StrokeRec {
   color: string;
   size: number;
   pts: Float32Array;
+  /** Set for a picture instead of a stroke: the id of the stored file. Its `pts` are two corners. */
+  src?: string;
 }
 
 export const A4 = { w: 794, h: 1123 };

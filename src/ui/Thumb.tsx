@@ -4,6 +4,7 @@ import { startOf } from '../data/docs';
 import type { Notebook } from '../data/notebook';
 import type { Item, PageRec, StrokeRec } from '../data/types';
 import { drawInk, drawThumb, layered, PAPER } from '../ink/draw';
+import { ready } from '../ink/pictures';
 import { Ink } from '../ink/ink';
 import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
@@ -23,7 +24,9 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
     const stop = whenSeen(ref.current!, () => void (async () => {
       const [page] = await pagesOf(notebook);
       if (!page) return;
-      const inks = (await strokesOf(page.id)).map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null, c = ref.current;
+      const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
+      await ready(recs);
+      const c = ref.current;
       if (!gone && c) {
         const wide = page.w / page.h > 0.8;   // wider than the cover: shown whole, on the colour that is behind pages everywhere else
         c.classList.toggle('wide', wide); c.style.background = wide ? '' : PAPER[page.paper.color].page;
@@ -54,10 +57,11 @@ function InkCover({ strokes }: { strokes: StrokeRec[] }) {
       ctx.setTransform(res, 0, 0, res, -b.x0 * res, -b.y0 * res);
       for (const ink of layered(inks)) drawInk({ ctx, res, x: 0, y: 0 }, ink, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'white');
     };
-    draw();
+    let gone = false;
+    void ready(strokes).then(() => { if (!gone) draw(); });
     const theme = new MutationObserver(draw);
     theme.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-    return () => { theme.disconnect(); c.width = c.height = 0; };
+    return () => { gone = true; theme.disconnect(); c.width = c.height = 0; };
   }, [strokes]);
   return <canvas ref={ref} />;
 }
@@ -72,6 +76,7 @@ export function PageThumb({ doc, page }: { doc: Notebook; page: PageRec }) {
       // Read from storage unless the page is open, so long notebooks do not fill the memory.
       const picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
       const inks = doc.ink(page.id) ?? (await strokesOf(page.id)).map(r => new Ink(r));
+      await ready(inks.map(i => i.rec));
       if (!gone && ref.current) drawThumb(ref.current, page, inks, 140, picture);
       picture?.close();
     };

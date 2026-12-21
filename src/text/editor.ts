@@ -9,6 +9,7 @@ import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
 import { addPicture, onOtherTab, readPage, saveDoc } from '../data/docs';
+import { pasted } from '../ink/clipboard';
 import type { DocJson, Jot } from '../data/types';
 import { around, goToEnd, insertBlock, insertMath, keys, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
@@ -298,6 +299,7 @@ export class PageEditor {
     if (!data) return false;
     const html = data.getData('text/html'), text = data.getData('text/plain'), files = [...data.files].filter(f => f.type.startsWith('image/'));
     if (view.state.selection.$from.parent.type.spec.code) return false;
+    if (pasted(data).ink) { this.outside.ink.paste(); return true; }
     if (files.length && !text) { void this.addPictures(files); return true; }
     // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
     if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) {
@@ -306,12 +308,11 @@ export class PageEditor {
     }
     return false;
   }
+  /** Pictures go on the page like handwriting, where they can be moved and resized. */
   async addPictures(files: File[]) {
-    const made: Node[] = [];
-    for (const f of files) { const src = await addPicture(f); if (src) made.push(n.paragraph.create(null, n.image.create({ src, alt: f.name.replace(/\.\w+$/, '').replace(/^image$/i, '') }))); }
-    if (made.length < files.length) this.outside.note('Some pictures could not be added.');
-    if (this.view.isDestroyed) return;
-    for (const p of made) insertBlock(p)(this.view.state, this.view.dispatch);
+    const srcs = (await Promise.all(files.map(f => addPicture(f).catch(() => null)))).flatMap(src => src ? [src.slice(5)] : []);
+    if (srcs.length < files.length) this.outside.note('Some pictures could not be added.');
+    if (!this.view.isDestroyed && srcs.length) await this.outside.ink.addPictures(srcs);
   }
 
   private atTop() {

@@ -25,7 +25,15 @@ export function filesOf(doc: DocJson): string[] {
 /** The first handwriting near the top of a page. */
 const inkIn = (doc: DocJson) => doc.content?.slice(0, 20).map(n => n.type === 'ink' ? n.attrs!.strokes as StrokeRec[] : []).find(s => s.length);
 export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420), ...(inkIn(doc) && { ink: true }) });
-export const recordFor = (id: string, doc: DocJson, jots: Jot[] = []): DocRec => ({ id, doc, files: filesOf(doc), ...(jots.length && { jots }) });
+/** Pictures placed like handwriting, in blocks and in notes on the text. */
+export function placedFiles(doc: DocJson, jots: Jot[] = []): string[] {
+  const out = new Set<string>(), add = (strokes: StrokeRec[] | undefined) => strokes?.forEach(s => { if (s.src) out.add(s.src); });
+  const walk = (n: DocJson) => { if (n.type === 'ink') add(n.attrs?.strokes as StrokeRec[]); n.content?.forEach(walk); };
+  walk(doc); jots.forEach(j => add(j.strokes));
+  return [...out];
+}
+/** `files` are all the pictures the page shows, so they are kept and backed up with it. */
+export const recordFor = (id: string, doc: DocJson, jots: Jot[] = []): DocRec => ({ id, doc, files: [...new Set([...filesOf(doc), ...placedFiles(doc, jots)])], ...(jots.length && { jots }) });
 
 export async function readPage(id: string): Promise<DocRec | undefined> { await saved(); return (await database()).get('docs', id); }
 export const readDoc = async (id: string): Promise<DocJson | null> => (await readPage(id))?.doc ?? null;

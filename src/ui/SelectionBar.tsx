@@ -18,7 +18,7 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
   const [colors, setColors] = useState(false), ref = useRef<HTMLDivElement>(null);
   return (
     <div ref={ref} className="selbar" role="toolbar" aria-label="Selected ink" style={nextTo(sel.rect, ref.current?.parentElement, 130, top)}>
-      <button className="icon" aria-label="Colour" title="Colour" aria-pressed={colors} onClick={() => setColors(!colors)}><i className="dot" style={{ background: sel.color ?? 'conic-gradient(#d92d20, #ea580c, #15803d, #2563eb, #7c3aed, #d92d20)' }} /></button>
+      {sel.ink && <button className="icon" aria-label="Colour" title="Colour" aria-pressed={colors} onClick={() => setColors(!colors)}><i className="dot" style={{ background: sel.color ?? 'conic-gradient(#d92d20, #ea580c, #15803d, #2563eb, #7c3aed, #d92d20)' }} /></button>}
       <IconButton icon={CopyPlus} label="Duplicate" onClick={() => act().duplicate()} />
       <IconButton icon={Copy} label="Copy" onClick={() => act().copy()} />
       <IconButton icon={Trash2} label="Delete" onClick={() => act().remove()} />
