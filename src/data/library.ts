@@ -1,7 +1,7 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
 import { database, pagesOf, save, saved } from './db';
-import { A4, newId, type DocRec, type FileRec, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
+import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
 let items = new Map<string, Item>();
 let list: Item[] = [];
@@ -42,11 +42,17 @@ export const lastPaper = (): Paper => {
 };
 export const rememberPaper = (paper: Paper) => localStorage.setItem('paper', JSON.stringify(paper));
 
+/** The way of writing on typed pages that was chosen last. New pages start with it. */
+export function lastInk(): InkStyle {
+  try { const s = localStorage.getItem('ink-style'); return s === 'beside' || s === 'popup' ? s : 'page'; } catch { return 'page'; }
+}
+export function setInk(id: string, ink: InkStyle) { localStorage.setItem('ink-style', ink); update(id, { ink }); }
+
 export function create(kind: Item['kind'], parent: string | null): Item {
   const now = Date.now();
   const item: Item = {
     id: newId(), kind, parent, title: '', order: now, created: now, updated: now, trashed: null,
-    ...(kind === 'notebook' && { paper: lastPaper() }),
+    ...(kind === 'notebook' && { paper: lastPaper() }), ...(kind === 'page' && { ink: lastInk() }),
   };
   items.set(item.id, item);
   changed();

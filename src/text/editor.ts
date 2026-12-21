@@ -1,16 +1,18 @@
 // One open typed page: the editor, saving, pasting, and what the menus around it need to know.
 import { toggleMark } from 'prosemirror-commands';
 import { gapCursor } from 'prosemirror-gapcursor';
-import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
+import { history, redo, redoDepth, redoNoScroll, undo, undoDepth, undoNoScroll } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { Slice, type Mark, type Node } from 'prosemirror-model';
 import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command } from 'prosemirror-state';
 import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
-import { addPicture, onOtherTab, readDoc, saveDoc } from '../data/docs';
-import type { DocJson } from '../data/types';
+import { addPicture, onOtherTab, readPage, saveDoc } from '../data/docs';
+import type { DocJson, Jot } from '../data/types';
 import { around, goToEnd, insertBlock, insertMath, keys, tidyTables, typing } from './commands';
+import type { InkLayer } from './ink-layer';
+import { jotPlugin, jotsOf } from './jots';
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
@@ -27,7 +29,11 @@ export interface EditorNow {
   math: { pos: number; tex: string; block: boolean; dom: HTMLElement } | null;
   table: { dom: HTMLElement; align: string | null } | null;
 }
-export interface Outside { openPage: (id: string) => void; changed: (now: EditorNow) => void; stale: () => void; toTitle: () => void; note: (text: string) => void }
+export interface Outside {
+  openPage: (id: string) => void; changed: (now: EditorNow) => void; stale: () => void; toTitle: () => void; note: (text: string) => void;
+  /** Handwriting on the page. */
+  ink: InkLayer;
+}
 
 /** Text only counts as Markdown when something in it would look different. */
 const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
@@ -43,21 +49,22 @@ export class PageEditor {
   private mathAt: number | null = null;
   private timer = 0;
   private dirty = false;
+  private since = 0;
   private held = false;
   private stops: (() => void)[] = [];
   /** Set by the / menu while it is open. True means the key was used. */
   slashKey: ((key: string) => boolean) | null = null;
 
   static async open(host: HTMLElement, id: string, outside: Outside) {
-    const json = await readDoc(id);
+    const rec = await readPage(id);
     let doc: Node;
-    try { doc = json ? schema.nodeFromJSON(json) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
-    return new PageEditor(host, id, doc, outside);
+    try { doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
+    return new PageEditor(host, id, doc, rec?.jots ?? [], outside);
   }
-  private constructor(host: HTMLElement, readonly id: string, doc: Node, private outside: Outside) {
+  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], private outside: Outside) {
     const flush = () => this.flush();
     this.view = new EditorView(host, {
-      state: EditorState.create({ doc, plugins: this.plugins() }),
+      state: EditorState.create({ doc, plugins: this.plugins(jots) }),
       nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
@@ -111,8 +118,9 @@ export class PageEditor {
     this.tell();
   }
 
-  private plugins() {
+  private plugins(jots: Jot[]) {
     return [
+      this.outside.ink.plugin(), jotPlugin(jots),
       typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
       keymap(keys), tableEditing(), tidyTables, gapCursor(), history(),
       new Plugin({ props: { decorations: state => this.hints(state) } }),
@@ -164,15 +172,18 @@ export class PageEditor {
       table: tableDom instanceof HTMLElement ? { dom: tableDom, align: (cell?.node.attrs.align as string | undefined) ?? null } : null,
     });
   }
-  run(command: Command) { command(this.view.state, this.view.dispatch, this.view); this.view.focus(); }
+  /** For typing. Handwriting turns that off, so it is turned on again first. */
+  focus() { this.outside.ink.allowTyping(); this.view.focus(); }
+  run(command: Command) { command(this.view.state, this.view.dispatch, this.view); this.focus(); }
   mark(name: string) { this.run(toggleMark(m[name], undefined, { removeWhenPresent: false })); }
   setLink(href: string) {
     const { from, to } = this.view.state.selection, tr = this.view.state.tr.removeMark(from, to, m.link), at = href.trim();
     if (at) tr.addMark(from, to, m.link.create({ href: /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
-    this.view.dispatch(tr); this.view.focus();
+    this.view.dispatch(tr); this.focus();
   }
-  undo() { this.run(undo); }
-  redo() { this.run(redo); }
+  // After writing, undo must not bring the keyboard up, or scroll to where the text cursor was.
+  undo() { if (this.outside.ink.writing) undoNoScroll(this.view.state, this.view.dispatch); else this.run(undo); }
+  redo() { if (this.outside.ink.writing) redoNoScroll(this.view.state, this.view.dispatch); else this.run(redo); }
 
   /** Takes away the typed "/word" before running what was picked. */
   pickSlash(run: () => void) {
@@ -214,7 +225,7 @@ export class PageEditor {
       if (focus) tr.setSelection(Selection.near(tr.doc.resolve(at + 1), 1));
     }
     this.view.dispatch(tr);
-    if (focus) this.view.focus();
+    if (focus) this.focus();
   }
 
   /* ---------- taps, links and finding things ---------- */
@@ -289,7 +300,10 @@ export class PageEditor {
     if (view.state.selection.$from.parent.type.spec.code) return false;
     if (files.length && !text) { void this.addPictures(files); return true; }
     // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
-    if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) return view.pasteText(text);
+    if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) {
+      view.dispatch(view.state.tr.replaceSelection(sliceOf(parseMarkdown(text))).scrollIntoView().setMeta('paste', true));
+      return true;
+    }
     return false;
   }
   async addPictures(files: File[]) {
@@ -312,20 +326,25 @@ export class PageEditor {
     const tr = this.view.state.tr;
     if (text) tr.insert(0, n.paragraph.create(null, schema.text(text)));
     this.view.dispatch(tr.setSelection(Selection.atStart(tr.doc)).scrollIntoView());
-    this.view.focus();
+    this.focus();
   }
   /** For a tap on the empty space below the text. */
-  end() { goToEnd(this.view.state, this.view.dispatch); this.view.focus(); }
+  end() { goToEnd(this.view.state, this.view.dispatch); this.focus(); }
   /** Puts the cursor into the block at this place. */
   placeIn(pos: number) { const { state } = this.view; this.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(pos + 1)))); }
 
   /* ---------- saving ---------- */
-  private later() { this.dirty = true; clearTimeout(this.timer); this.timer = window.setTimeout(() => this.flush(), 400); }
+  private later() {
+    if (!this.dirty) this.since = Date.now();
+    this.dirty = true; clearTimeout(this.timer);
+    // Saving waits while the pen is down. After a while without a pause, it happens right after a stroke.
+    this.timer = window.setTimeout(() => { if (this.outside.ink.busy) this.later(); else this.flush(); }, Date.now() - this.since > 4000 && !this.outside.ink.busy ? 0 : 400);
+  }
   flush() {
     if (!this.dirty) return;
     clearTimeout(this.timer);
     this.dirty = false;
-    void saveDoc(this.id, this.view.state.doc.toJSON() as DocJson).then(ok => { if (!ok && !this.view.isDestroyed) this.dirty = true; });
+    void saveDoc(this.id, this.view.state.doc.toJSON() as DocJson, jotsOf(this.view.state)).then(ok => { if (!ok && !this.view.isDestroyed) this.dirty = true; });
   }
   /** The page was changed in another tab. Shows that version, unless something here is still being written. */
   private reload() { if (!this.dirty) this.outside.stale(); }

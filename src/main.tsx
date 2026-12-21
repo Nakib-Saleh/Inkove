@@ -26,7 +26,10 @@ otherTab.isNewer = () => notify('Inkove was updated in another tab. Reload this 
 
 const root = createRoot(document.getElementById('root')!);
 otherTab.mustClose = () => root.render(<div className="page"><div className="empty"><p>Inkove has been updated. Close your other Inkove tabs, and it will open here.</p></div></div>);
-loadLibrary().then(() => root.render(<App />), error => {
+loadLibrary().then(() => {
+  root.render(<App />);
+  if (import.meta.env.MODE === 'lan') void import('./data/from-trial').then(m => m.bringTrialPages()).catch(console.error);
+}, error => {
   console.error(error);
   root.render(<div className="page"><div className="empty"><p>Inkove could not open its storage. Private browsing can cause this. Your notes have not been changed.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>);
 });

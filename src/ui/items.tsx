@@ -1,10 +1,11 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { useState } from 'react';
-import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, Notebook, NotebookPen, Pencil, SquarePen, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, Notebook, NotebookPen, Pencil, Signature, SquarePen, Trash2 } from 'lucide-react';
 import { canMove, childrenOf, create, duplicate, move, rename, restore, trash, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
 import { Dialog, Menu, notify, prompt, type Anchor } from './bits';
+import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 
 export const nameOf = (item: Item) => item.title || 'Untitled';
@@ -33,7 +34,7 @@ export function toTrash(item: Item, openId?: string | null) {
   notify(`"${nameOf(item)}" moved to trash`, { label: 'Undo', run: () => restore(item.id) });
 }
 
-export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void }) {
+export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void }) {
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
       ...(item.kind === 'folder' ? [
@@ -41,7 +42,7 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport }: { 
         { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) },
         { label: 'Import files here', icon: FileUp, run: () => pickFiles(item.id) },
         { label: 'New folder inside', icon: FolderPlus, run: () => void newItem('folder', item.id) }, null,
-      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, null] : []),
+      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
       { label: 'Move to…', icon: ArrowRightLeft, run: onMove },
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, { label: item.kind === 'page' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
@@ -53,11 +54,12 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport }: { 
 
 /** The menu and the "Move to" window for one item, opened with `open(item, anchor)`. */
 export function useItemMenu(openId?: string | null) {
-  const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null);
+  const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null), [inking, setInking] = useState<string | null>(null);
   return {
     open: (item: Item, anchor: Anchor) => setMenu(m => m?.item.id === item.id ? null : { item, anchor }),
     element: <>
-      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} />}
+      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} />}
+      {inking && <InkDialog id={inking} onClose={() => setInking(null)} />}
       {exporting && <ExportDialog item={exporting} onClose={() => setExporting(null)} />}
       {moving && <MoveDialog item={moving} onClose={() => setMoving(null)} />}
     </>,

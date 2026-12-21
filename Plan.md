@@ -2,7 +2,7 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phases 1, 2 and 3 are done and online at https://nakib-saleh.github.io/Inkove/. Next is Phase 4, which starts by trying a few different versions.
+**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -10,7 +10,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 1. Notebooks | Handwritten notebooks in folders | Done |
 | 2. PDFs and slides | Write on your teacher's slides | Done |
 | 3. Typed pages | Notion-style pages and `.md` import | Done |
-| 4. Typing and handwriting together | One page where you type and write freely, quick sketch | |
+| 4. Typing and handwriting together | One page where you type and write freely, quick sketch | Started |
 | 5. Sync | The same notes on iPad and laptop | |
 | 6. Extras | Databases, pencil shading and more | |
 
@@ -103,15 +103,21 @@ Import takes `.md` files, the pictures picked together with them, and `.zip` fil
 
 ## Phase 4: Typing and handwriting together
 
-**This phase is open on purpose.** We start by building two or three small, different versions of a page that mixes typing and handwriting. You try each one on the iPad, and we keep or combine what feels right. The list below is the starting idea, not a promise.
+**This phase is open on purpose.** We tried three ways of writing on a typed page, and all three were worth keeping. So each page has its own, chosen when you make the page and changeable later. Using them for real shows which one works best.
+
+- **In the page:** empty space becomes handwriting, and the text below moves down
+- **Beside it:** paper next to the text, where each note stays with the part it is about
+- **Pop-up:** a pad opens under the pen and becomes a small picture when you put it away
+
+Marks on typed words work the same in all three. Handwriting is saved inside the page, so backups, copies and covers include it.
 
 **On the page**
-- [ ] Touch the pen to an empty spot and start writing there. Tap with a finger and start typing
-- [ ] Handwriting sits directly on the page, with no box or border around it
-- [ ] The space grows as you write, and the text below moves down
-- [ ] Circle, underline or highlight typed text. The marks stay with their paragraph when it moves
+- [x] Touch the pen to an empty spot and start writing there. Tap with a finger and start typing
+- [x] Handwriting sits directly on the page, with no box or border around it
+- [x] The space grows as you write, and the text below moves down
+- [x] Circle, underline or highlight typed text. The marks stay with their paragraph when it moves
 - [ ] Select, drag, copy, delete and undo work the same on typing and handwriting
-- [ ] The pen tools appear when you use the pen and disappear when you type
+- [x] The pen tools appear when you use the pen and disappear when you type
 
 **Notebooks and sketches**
 - [ ] **Quick sketch:** a small pad that pops up over the page. Closing it leaves a thumbnail where you were typing, which you can reopen, spread out on the page, move into a notebook or delete
@@ -120,10 +126,12 @@ Import takes `.md` files, the pictures picked together with them, and `.zip` fil
 - [ ] Typed text and formulas inside notebooks too
 
 **On the laptop and in `.md` files**
-- [ ] The same page looks the same on both devices. Without a pen, `/` adds a drawing you make with the mouse
-- [ ] Exporting to `.md` saves handwriting as pictures in the right places
+- [x] The same page looks the same on both devices. Without a pen, `/` adds a drawing you make with the mouse
+- [x] Exporting to `.md` saves handwriting as pictures in the right places
 
-**The hard part:** marks on typed text must still line up after you edit the sentence. We test that first and limit it to highlights if it isn't reliable.
+Underlines and circles on typed words are not in the `.md` file, because it has no place for them.
+
+**The hard part:** marks on typed text must still line up after you edit the sentence. They hold on to a word, and the tests cover typing, new lines, moving, deleting and undo.
 
 **Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
 
@@ -164,7 +172,7 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 | PDFs | PDF.js to show them, pdf-lib to export them |
 | Typed pages | ProseMirror, with our own Markdown and formula reader in `src/text`; KaTeX draws the formulas |
 | Quick sketch | Stays as a thumbnail when closed |
-| Handwriting in pages | Try several versions at the start of Phase 4, then choose |
+| Handwriting in pages | Three ways, chosen per page: in the page, beside it, or pop-up. We see over time which one works best |
 
 **Still to decide**
 

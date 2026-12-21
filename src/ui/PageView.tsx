@@ -3,21 +3,27 @@ import 'katex/dist/katex.min.css';
 import 'prosemirror-gapcursor/style/gapcursor.css';
 import 'prosemirror-view/style/prosemirror.css';
 import '../text/text.css';
+import '../text/ink.css';
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { Ellipsis, FileText, Plus, Redo2, Undo2 } from 'lucide-react';
+import { Ellipsis, FileText, PenLine, Plus, Redo2, Signature, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
 import { childrenOf, create, getItem, inTrash, rename, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { go, link, takeWords } from '../route';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
+import { InkLayer, type PadAt } from '../text/ink-layer';
+import { jotsOf } from '../text/jots';
 import { schema } from '../text/schema';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
-import { BlockMenu, ButtonMenu, choices, matching } from './BlockMenu';
+import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
+import { InkStyles } from './InkStyles';
 import { nameOf, routeOf, useItemMenu } from './items';
+import { Pad } from './Pad';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
+import { Toolbar } from './Toolbar';
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, chosen: null, math: null, table: null };
 
@@ -53,19 +59,27 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   // While an address is typed the text loses the focus, so what was selected is kept here.
   const [address, setAddress] = useState<string | null>(null), chosen = useRef<EditorNow['chosen']>(null);
   if (now.chosen) chosen.current = now.chosen;
-  const menu = useItemMenu(item.id), covered = useKeyboard(editor), id = item.id;
+  const menu = useItemMenu(item.id), covered = useKeyboard(editor), id = item.id, style = item.ink ?? 'page';
+  const root = useRef<HTMLDivElement>(null), lane = useRef<HTMLDivElement>(null), ink = useRef<InkLayer | null>(null);
+  // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
+  const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
 
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
+    const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false),
+    });
     void PageEditor.open(host.current!, id, {
+      ink: layer,
       openPage: to => go({ at: 'page', id: to }), stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
       // Writing a formula opens the keyboard, and iPadOS only allows that while the tap is still being handled.
       changed: next => { if (gone) return; if (next.math) flushSync(() => setNow(next)); else setNow(next); },
     }).then(e => {
       if (gone) { e.destroy(); return; }
       editor.current = e;
-      if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e });
+      layer.start(e.view); layer.moved = () => e.tell();
+      if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
       if (words) e.find(words); else scroll.scrollTop = Number(localStorage.getItem(place)) || 0;
       const { doc } = e.view.state;
@@ -73,7 +87,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); editor.current?.destroy(); editor.current = null; };
+    return () => { gone = true; remember(); removeEventListener('pagehide', remember); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
   const addPage = () => {
@@ -87,17 +101,33 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     input.oncancel = () => input.remove();
     document.body.append(input); input.click();
   };
-  const list = choices(addPage, addPicture);
+  const byHand: Choice[] = [
+    { label: 'Handwriting', hint: '', words: 'draw pen ink write', icon: Signature, run: () => ink.current?.addBlock() },
+    { label: 'Sketch', hint: '', words: 'draw pen ink write pop-up pad', icon: PenLine, run: () => ink.current?.openEmpty() },
+  ];
+  const list = choices(addPage, addPicture).flatMap(c => c.label === 'Picture' ? [c, ...byHand] : [c]);
+  const state = ready?.view.state, jots = state ? jotsOf(state) : [];
+  // Notes beside the text stay in sight, also after choosing another way of writing.
+  const beside = style === 'beside' || jots.some(j => j.side), blank = !!state && !jots.length && state.doc.childCount === 1 && state.doc.firstChild!.type === schema.nodes.paragraph && !state.doc.firstChild!.content.size;
+  useLayoutEffect(() => { if (ink.current) { ink.current.mode = style; ink.current.render(); } }, [style, beside, ready]);
+  const penOn = pen || mouse, penBar = () => {
+    const layer = ink.current;
+    if (!layer || !ready) return;
+    layer.mouse = !penOn; setMouse(!penOn);
+    if (penOn) { setPen(false); layer.room = false; setRoom(false); if (!matchMedia('(pointer: coarse)').matches) layer.allowTyping(); } else layer.penIn();
+  };
   // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
   const mentioned = new Set<string>();
   ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); return !n.isTextblock; });
   const inside = ready ? childrenOf(all, id).filter(c => !mentioned.has(c.id)) : [];
   if (failed) return <div className="page"><div className="empty"><p>This page could not be opened. It is still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
   return (
-    <div className="notebook" style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
+    <div className={`notebook with-ink${beside ? ' in-beside' : ''}`} ref={root} style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
+        {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
+        <IconButton icon={PenLine} label="Write by hand" pressed={penOn} disabled={!ready} onClick={penBar} />
         <IconButton icon={Plus} label="Add to the page" pressed={!!plus} disabled={!ready} onClick={e => setPlus(plus ? null : anchorOf(e.currentTarget))} />
         <span className="bar" />
         <IconButton icon={Undo2} label="Undo" disabled={!now.canUndo} onClick={() => ready?.undo()} />
@@ -111,12 +141,19 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
         <div className="text-body" ref={body}>
           <Title ref={title} item={item} onEnter={rest => editor.current?.start(rest)} />
           <div ref={host} />
+          {blank && <InkStyles item={item} />}
+          <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><FileText size={18} strokeWidth={1.75} />{nameOf(c)}</a></li>)}</ul>}
           {ready && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
           {ready && now.table && <TableBar table={now.table} body={body} editor={ready} />}
           {ready && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
         </div>
       </div>
+      {(penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
+        <Toolbar slides={false} lasso={false} />
+        <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
+      </div>}
+      {pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
       {ready && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
       {ready && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
       {ready && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}

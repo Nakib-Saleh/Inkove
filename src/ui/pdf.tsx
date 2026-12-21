@@ -60,7 +60,7 @@ export async function addFiles(files: File[], parent: string | null) {
 export const ExportDialog = (props: { item: Item; onClose: () => void }) => props.item.kind === 'page' ? <ExportPage {...props} /> : <ExportPdf {...props} />;
 
 function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
-  const [done, setDone] = useState<{ file: Blob; name: string; pages: number } | null>(null), [failed, setFailed] = useState(false);
+  const [done, setDone] = useState<{ file: Blob; name: string; pages: number; marks: number } | null>(null), [failed, setFailed] = useState(false);
   useEffect(() => {
     let gone = false;
     void import('../text/export').then(m => m.exportPage(item)).then(d => { if (!gone) setDone(d); }, (e: unknown) => { console.error(e); if (!gone) setFailed(true); });
@@ -69,7 +69,8 @@ function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
   const keep = async () => { if (done && await handOver(done.file, done.name)) { onClose(); notify('File saved'); } }, zip = done?.name.endsWith('.zip');
   return (
     <Dialog title="Export as Markdown" onClose={onClose} className="small">
-      <p role="status">{failed ? 'The file could not be made. Your page is unchanged.' : !done ? 'Making the file…' : zip ? `"${nameOf(item)}" is ready as a .zip${done.pages > 1 ? `, with ${count(done.pages - 1, 'page')} inside it` : ''}. Pictures are in their own folder.` : `"${nameOf(item)}" is ready as a .md file.`}</p>
+      <p role="status">{failed ? 'The file could not be made. Your page is unchanged.' : !done ? 'Making the file…' : zip ? `"${nameOf(item)}" is ready as a .zip${done.pages > 1 ? `, with ${count(done.pages - 1, 'page')} inside it` : ''}. Pictures and handwriting are in their own folder.` : `"${nameOf(item)}" is ready as a .md file.`}</p>
+      {!!done?.marks && <p>Underlines, circles and highlights made with the pen are not in the file, because a .md file can't hold them.</p>}
       <div className="row end">
         <button className="plain" onClick={onClose}>{failed ? 'Close' : 'Cancel'}</button>
         {!failed && <button className="solid" disabled={!done} onClick={() => void keep()}><Download size={17} strokeWidth={1.75} />Save{done ? ` (${size(done.file.size)})` : ''}</button>}

@@ -2,7 +2,7 @@
 // pictures, links between pages, and pages inside pages.
 import { unzipSync } from 'fflate';
 import { pictureRec, pictureType, recordFor, textFor } from '../data/docs';
-import { addPages } from '../data/library';
+import { addPages, lastInk } from '../data/library';
 import { newId, type DocJson, type DocRec, type FileRec, type Item, type TextRec } from '../data/types';
 import { parseMarkdown } from './markdown';
 import { schema } from './schema';
@@ -96,7 +96,7 @@ export async function importFiles(files: File[], parent: string | null, progress
     // Page links can't stand everywhere, for example in a table.
     let safe = done;
     try { schema.nodeFromJSON(done).check(); } catch { safe = doc; }
-    const item: Item = { id, kind: 'page', parent: owner(folderOf(path)), title: title.trim(), order: now + 1000 + i, created: now, updated: now, trashed: null };
+    const item: Item = { id, kind: 'page', parent: owner(folderOf(path)), title: title.trim(), order: now + 1000 + i, created: now, updated: now, trashed: null, ink: lastInk() };
     made.push({ item, doc: recordFor(id, safe), text: textFor(id, safe) });
   }
   progress(pages.length, pages.length);

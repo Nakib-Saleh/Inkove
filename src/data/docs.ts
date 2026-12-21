@@ -1,7 +1,7 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
 import { database, save, saved } from './db';
 import { getItem, update } from './library';
-import { idFor, type DocJson, type DocRec, type FileRec, type TextRec } from './types';
+import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
 import { plainMath } from '../text/plain';
 
 /** Everything on a page as plain words. Formulas count too, so "sigma" finds \sigma. */
@@ -22,10 +22,22 @@ export function filesOf(doc: DocJson): string[] {
   walk(doc);
   return [...out];
 }
-export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420) });
-export const recordFor = (id: string, doc: DocJson): DocRec => ({ id, doc, files: filesOf(doc) });
+/** The first handwriting near the top of a page. */
+const inkIn = (doc: DocJson) => doc.content?.slice(0, 20).map(n => n.type === 'ink' ? n.attrs!.strokes as StrokeRec[] : []).find(s => s.length);
+export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420), ...(inkIn(doc) && { ink: true }) });
+export const recordFor = (id: string, doc: DocJson, jots: Jot[] = []): DocRec => ({ id, doc, files: filesOf(doc), ...(jots.length && { jots }) });
 
-export async function readDoc(id: string): Promise<DocJson | null> { await saved(); return (await (await database()).get('docs', id))?.doc ?? null; }
+export async function readPage(id: string): Promise<DocRec | undefined> { await saved(); return (await database()).get('docs', id); }
+export const readDoc = async (id: string): Promise<DocJson | null> => (await readPage(id))?.doc ?? null;
+
+/** A page or its handwriting as JSON, with the ink as plain numbers. */
+export const toJson = (what: DocJson | Jot[]) => JSON.stringify(what, (_, v: unknown) => ArrayBuffer.isView(v) ? Array.from(v as Float32Array, n => Math.round(n * 100) / 100) : v);
+const inked = (s: StrokeRec): StrokeRec => ({ ...s, pts: Float32Array.from(s.pts) });
+export const jotsFrom = (json: string) => (JSON.parse(json) as Jot[]).map(j => ({ ...j, strokes: j.strokes.map(inked) }));
+export function docFrom(json: string): DocJson {
+  const walk = (n: DocJson): DocJson => n.type === 'ink' ? { ...n, attrs: { ...n.attrs, strokes: (n.attrs!.strokes as StrokeRec[]).map(inked) } } : n.content ? { ...n, content: n.content.map(walk) } : n;
+  return walk(JSON.parse(json) as DocJson);
+}
 
 // Another tab may have the same page open. It is told, so that it doesn't write an older version over this one.
 const other = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('inkove-pages');
@@ -34,10 +46,10 @@ export function onOtherTab(f: (id: string) => void) {
   other?.addEventListener('message', hear);
   return () => other?.removeEventListener('message', hear);
 }
-export async function saveDoc(id: string, doc: DocJson) {
+export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = []) {
   if (!getItem(id)) return false;
   const ok = await save(['docs', 'texts'], tx => {
-    void tx.objectStore('docs').put(recordFor(id, doc));
+    void tx.objectStore('docs').put(recordFor(id, doc, jots));
     void tx.objectStore('texts').put(textFor(id, doc));
   });
   if (ok) { update(id, { updated: Date.now() }); other?.postMessage(id); }
@@ -45,7 +57,11 @@ export async function saveDoc(id: string, doc: DocJson) {
 }
 
 export async function textOf(id: string) { return (await (await database()).get('texts', id))?.text ?? ''; }
-export async function startOf(id: string) { return (await (await database()).get('texts', id))?.start ?? ''; }
+/** How a page starts, for its cover. */
+export async function startOf(id: string): Promise<{ text: string; ink: StrokeRec[] }> {
+  const db = await database(), rec = await db.get('texts', id), doc = rec?.ink && await db.get('docs', id);
+  return { text: rec?.start ?? '', ink: doc ? inkIn(doc.doc) ?? [] : [] };
+}
 export async function allTexts() { return new Map((await (await database()).getAll('texts')).map(t => [t.id, t.text])); }
 
 /* ---------- pictures ---------- */

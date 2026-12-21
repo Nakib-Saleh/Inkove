@@ -1,6 +1,6 @@
 # Inkove
 
-Handwritten notebooks, marked-up PDFs and typed notes with formulas, in one free and open-source app. It is made for an iPad with a pen and also works on a laptop. See [Plan.md](Plan.md) for what is done and what comes next.
+Handwritten notebooks, marked-up PDFs and typed notes with formulas that you can also write on by hand, in one free and open-source app. It is made for an iPad with a pen and also works on a laptop. See [Plan.md](Plan.md) for what is done and what comes next.
 
 **Use it:** open https://nakib-saleh.github.io/Inkove/ in Safari on the iPad, then Share > Add to Home Screen, and always open it from that icon. It works offline.
 
@@ -25,7 +25,7 @@ Every change to the `main` branch is tested and then published to the address ab
 
 - `src/ink` is the writing: smoothing, drawing, erasing, and the surface that handles the pen and fingers
 - `src/pdf` is adding, showing, searching and exporting PDFs
-- `src/text` is typed pages: the editor, formulas, and Markdown in and out
+- `src/text` is typed pages: the editor, formulas, handwriting on the page, and Markdown in and out
 - `src/data` is saving, folders, undo and backups
 - `src/ui` is everything you see around the page
 - `pen-test` is the first experiment, kept for comparing ink

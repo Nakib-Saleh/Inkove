@@ -122,7 +122,7 @@ export function Handle({ editor, body, scroller, now, list }: { editor: PageEdit
     return () => { cancelAnimationFrame(frame); area.removeEventListener('pointermove', move); area.removeEventListener('pointerleave', leave); };
   }, [busy, editor]);
 
-  const act = (make: (b: Block) => Transaction | null) => () => { const b = block.current, tr = b && make(b); if (tr) editor.view.dispatch(tr.scrollIntoView()); if (!coarse()) editor.view.focus(); };
+  const act = (make: (b: Block) => Transaction | null) => () => { const b = block.current, tr = b && make(b); if (tr) editor.view.dispatch(tr.scrollIntoView()); if (!coarse()) editor.focus(); };
   const stop = () => { if (drag.current) cancelAnimationFrame(drag.current.frame); drag.current = target.current = null; setDrop(null); document.body.classList.remove('dragging'); };
   const step = () => {   // scrolls when the block is held near the top or bottom
     const d = drag.current, area = scroller.current;
@@ -154,7 +154,7 @@ export function Handle({ editor, body, scroller, now, list }: { editor: PageEdit
     {drop && outer && <i className="drop-line" style={{ left: drop.left - outer.left, top: drop.y - outer.top, width: drop.width }} />}
     {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={[
       ...(node?.isTextblock || node?.type === schema.nodes.list_item || node?.type === schema.nodes.toggle ? [{ label: 'Turn into…', icon: Repeat2, run: () => setTurn(menu) }] : []),
-      { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(b => lineBelow(editor.view.state, b))(); editor.view.focus(); } },
+      { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(b => lineBelow(editor.view.state, b))(); editor.focus(); } },
       { label: 'Duplicate', icon: Copy, run: act(b => copyBlock(editor.view.state, b)) },
       { label: 'Move up', icon: ArrowUp, run: act(b => shiftBlock(editor.view.state, b, true)) },
       { label: 'Move down', icon: ArrowDown, run: act(b => shiftBlock(editor.view.state, b, false)) }, null,

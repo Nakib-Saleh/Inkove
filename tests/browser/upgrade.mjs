@@ -20,7 +20,7 @@ t.ok('and can be added to', await db(`const r = d.transaction('strokes').objectS
 await c.pick('Import', [await deck('New.pdf', 2)]); await c.until('doc.pages[0].slide', 'the slides', 15000);
 t.ok('PDFs work next to them', true);
 // A later version in another tab must not hang or lose anything.
-const newer = c.js(`new Promise((ok, no) => { const q = indexedDB.open('interleaf', 4); q.onsuccess = () => { q.result.close(); ok(true); }; q.onblocked = () => no(new Error('blocked')); q.onerror = () => no(q.error); })`);
+const newer = c.js(`new Promise((ok, no) => { const q = indexedDB.open('interleaf', 5); q.onsuccess = () => { q.result.close(); ok(true); }; q.onblocked = () => no(new Error('blocked')); q.onerror = () => no(q.error); })`);
 t.ok('a newer tab is not kept waiting', await newer); await sleep(150);
 t.ok('and this one asks to be reloaded', await c.js(`document.body.innerText.includes('updated in another tab')`));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

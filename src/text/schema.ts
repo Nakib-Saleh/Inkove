@@ -1,6 +1,7 @@
 // What a typed page can contain. Saved pages use these names, so never rename or remove one.
 import { Schema, type MarkSpec, type NodeSpec } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
+import { inkNode } from './ink-node';
 
 const tables = tableNodes({
   tableGroup: 'block', cellContent: 'paragraph',
@@ -62,6 +63,7 @@ const nodes: Record<string, NodeSpec> = {
   page: { attrs: { id: {} }, group: 'block', atom: true, parseDOM: [{ tag: 'div[data-page]', getAttrs: d => ({ id: d.getAttribute('data-page') }) }], toDOM: n => ['div', { 'data-page': n.attrs.id as string }] },
   footnote_def: { attrs: { label: { default: '1' } }, content: 'block+', group: 'block', defining: true, parseDOM: [{ tag: 'aside[data-label]', getAttrs: d => ({ label: d.getAttribute('data-label') }) }], toDOM: n => ['aside', { 'data-label': n.attrs.label as string }, 0] },
   ...tables,
+  ink: inkNode,
 
   text: { group: 'inline' },
   /** `display` is for a big formula in the middle of a sentence. */

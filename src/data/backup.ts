@@ -2,12 +2,12 @@
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { database, pagesOf, save, saved, strokesOf } from './db';
-import { recordFor, textFor } from './docs';
+import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
-import { newId, type DocJson, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
+import { newId, type DocRec, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
-const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 3;   // 2 added PDFs, 3 added typed pages and pictures
+const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 4;   // 2 added PDFs, 3 typed pages and pictures, 4 handwriting on typed pages
 type PlainStroke = Omit<StrokeRec, 'pts' | 'page'> & { pts: number[] };
 interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[] }
 
@@ -31,7 +31,8 @@ export async function makeBackup(): Promise<Blob> {
   for (const i of items) if (i.kind === 'page') {
     const rec = await db.get('docs', i.id);
     if (!rec) continue;
-    add(`text/${i.id}.json`, strToU8(JSON.stringify(rec.doc)));
+    add(`text/${i.id}.json`, strToU8(toJson(rec.doc)));
+    if (rec.jots?.length) add(`marks/${i.id}.json`, strToU8(toJson(rec.jots)));
     for (const f of rec.files) pictures.add(f);
   }
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
@@ -91,7 +92,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   await saved();
   const db = await database(), here = new Map((await db.getAll('items')).map(i => [i.id, i]));
   const result: Restored = { added: 0, copies: 0, same: 0 };
-  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], docs: { id: string; doc: DocJson }[] = [];
+  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [];
   const known = new Set([...here.keys(), ...head.items.map(i => i.id)]);
   for (const item of head.items) {
     const existing = here.get(item.id), parent = item.parent && known.has(item.parent) ? item.parent : null;
@@ -100,11 +101,12 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       continue;
     }
     if (item.kind === 'page') {
-      const f = files.get(`text/${item.id}.json`), text = f ? strFromU8(await f()) : null, mine = existing && await db.get('docs', item.id);
-      if (existing && (text === null || (mine && JSON.stringify(mine.doc) === text))) { result.same++; continue; }
+      const read = async (name: string) => { const f = files.get(`${name}/${item.id}.json`); return f ? strFromU8(await f()) : null; };
+      const text = await read('text'), marks = await read('marks') ?? '[]', mine = existing && await db.get('docs', item.id);
+      if (existing && (text === null || (mine && toJson(mine.doc) === text && toJson(mine.jots ?? []) === marks))) { result.same++; continue; }
       const id = existing ? newId() : item.id;
       items.push(existing ? { ...item, id, parent, trashed: null, order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` } : { ...item, parent });
-      if (text !== null) docs.push({ id, doc: JSON.parse(text) as DocJson });
+      if (text !== null) records.push(recordFor(id, docFrom(text), jotsFrom(marks)));
       if (existing) result.copies++; else result.added++;
       continue;
     }
@@ -131,7 +133,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.copies++;
     }
   }
-  const records = docs.map(d => recordFor(d.id, d.doc)), pictures = new Set(records.flatMap(d => d.files));
+  const pictures = new Set(records.flatMap(d => d.files));
   // PDFs and pictures first, one by one. If something fails later, they are only extra files that no page shows.
   const about = new Map(head.files?.map(f => [f.id, f]));
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {

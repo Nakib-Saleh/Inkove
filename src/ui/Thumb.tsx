@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { pagesOf, strokesOf } from '../data/db';
 import { startOf } from '../data/docs';
 import type { Notebook } from '../data/notebook';
-import type { Item, PageRec } from '../data/types';
-import { drawThumb, PAPER } from '../ink/draw';
+import type { Item, PageRec, StrokeRec } from '../data/types';
+import { drawInk, drawThumb, layered, PAPER } from '../ink/draw';
 import { Ink } from '../ink/ink';
+import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
 
 /** Calls `draw` when the element first comes near the screen. */
@@ -37,9 +38,28 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
 
 /** The start of a typed page, small. */
 export function PageCover({ item }: { item: Item }) {
-  const [text, setText] = useState('');
-  useEffect(() => { let gone = false; void startOf(item.id).then(t => { if (!gone) setText(t); }); return () => { gone = true; }; }, [item.id, item.updated]);
-  return <div className="text-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{text}</div>;
+  const [start, setStart] = useState<{ text: string; ink: StrokeRec[] }>({ text: '', ink: [] });
+  useEffect(() => { let gone = false; void startOf(item.id).then(s => { if (!gone) setStart(s); }); return () => { gone = true; }; }, [item.id, item.updated]);
+  return <div className="text-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{start.ink.length > 0 && <InkCover strokes={start.ink} />}{start.text}</div>;
+}
+
+/** The first handwriting on a typed page, as wide as the cover. */
+function InkCover({ strokes }: { strokes: StrokeRec[] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current!, draw = () => {
+      const inks = strokes.map(s => new Ink(s)), b = inks.map(i => i.box).reduce(join), dpr = Math.min(2, devicePixelRatio || 1), room = c.parentElement!.clientWidth - 28, k = Math.min(0.42, room / (b.x1 - b.x0));
+      const w = Math.max(1, (b.x1 - b.x0) * k), h = Math.max(1, Math.min(230, (b.y1 - b.y0) * k)), res = k * dpr, ctx = c.getContext('2d')!;
+      c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr); c.style.width = `${w}px`; c.style.height = `${h}px`;
+      ctx.setTransform(res, 0, 0, res, -b.x0 * res, -b.y0 * res);
+      for (const ink of layered(inks)) drawInk({ ctx, res, x: 0, y: 0 }, ink, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'white');
+    };
+    draw();
+    const theme = new MutationObserver(draw);
+    theme.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    return () => { theme.disconnect(); c.width = c.height = 0; };
+  }, [strokes]);
+  return <canvas ref={ref} />;
 }
 
 /** A page of the open notebook. Redraws a moment after its ink changes. */

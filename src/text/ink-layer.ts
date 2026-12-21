@@ -1,0 +1,643 @@
+// Writing with the pen on a typed page. The page scrolls and is typed on as usual, and the pen
+// writes on top of it. When the pen lifts, the stroke is given to what it was written on:
+//
+//   on words          it stays with the first word it touches
+//   beside the text   it stays with the line it is next to
+//   on empty space    it becomes a block of handwriting, and the text below moves down.
+//                     With "popup", a small pad opens under the pen, and closing it leaves a picture
+//   on the paper      with "beside", next to the text: it is held to the line it is next to
+import { closeHistory } from 'prosemirror-history';
+import type { Node } from 'prosemirror-model';
+import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
+import type { EditorView, NodeView } from 'prosemirror-view';
+import { newId, type InkStyle, type Jot, type Pen, type StrokeRec } from '../data/types';
+import { shownColor } from '../ink/draw';
+import { cut, pack, touches, type Swipe } from '../ink/ink';
+import { grow, hits, newBox, outline, Stroke, type Box, type LinePoint } from '../ink/stroke';
+import { keep, pressureOf, timings, watchFrames } from '../ink/surface';
+import { isPen, setTools, tools } from '../ink/tools';
+import { insertBlock } from './commands';
+import { boxOf, inkOf, Piece } from './ink-piece';
+import { jotsOf, JotStep, lineAt } from './jots';
+import { schema } from './schema';
+
+const n = schema.nodes;
+const HOLD_MS = 450, HOLD_MOVE = 3.5, PALM_MS = 350;
+const ROOM = 64;             // empty space kept under handwriting in a block, for the next line
+const LANE = 420;            // the paper beside the text is this many units wide on every screen
+const SMALL = 0.42, SMALL_TALL = 170, SMALL_PAD = 8;
+const PAD_BAR = 44;
+
+interface Point { x: number; y: number }
+interface Spot { from: number; to: number }
+/** A place that strokes belong to. x and y are where its zero point is, inside `on`. */
+interface Area { key: string; kind: 'jot' | 'side' | 'block' | 'small' | 'pad'; on: HTMLElement; x: number; y: number; k: number; strokes: StrokeRec[]; pos: number; h: number; jot?: Jot }
+interface Action { move(events: PointerEvent[]): void; end(cancelled: boolean): void }
+interface InkAttrs { id: string; strokes: StrokeRec[]; h: number; small: boolean }
+export interface PadAt { x: number; y: number; w: number; h: number }
+export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; roomMade: () => void }
+
+/** How a small picture of handwriting is scaled to fit in the text. */
+function smallShape(strokes: StrokeRec[]) {
+  const box = boxOf(strokes) ?? { x0: 0, y0: 0, x1: 160, y1: 80 }, k = Math.min(SMALL, SMALL_TALL / (box.y1 - box.y0));
+  return { k, box, w: Math.ceil((box.x1 - box.x0) * k) + SMALL_PAD * 2, h: Math.ceil((box.y1 - box.y0) * k) + SMALL_PAD * 2 };
+}
+/** Ink would be too thin to read in a small picture, so it is drawn heavier there. */
+const heavy = new WeakMap<StrokeRec, StrokeRec>();
+function bolder(s: StrokeRec) {
+  let b = heavy.get(s);
+  if (!b) heavy.set(s, b = { ...s, pts: s.pts.map((v, i) => i % 3 === 2 && s.pen !== 'marker' ? v * 1.7 : v) });
+  return b;
+}
+const attrs = (node: Node) => node.attrs as InkAttrs;
+const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a');
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+/** How far apart two boxes are. 0 when they touch. */
+const apart = (a: Box, b: Box) => Math.hypot(Math.max(a.x0 - b.x1, b.x0 - a.x1, 0), Math.max(a.y0 - b.y1, b.y0 - a.y1, 0));
+const around = (b: Box, x: number, up: number, down = up): Box => ({ x0: b.x0 - x, x1: b.x1 + x, y0: b.y0 - up, y1: b.y1 + down });
+
+export class InkLayer {
+  private view!: EditorView;
+  private ink = document.createElement('div');
+  private under = document.createElement('div');       // highlighter goes behind the words, so they stay readable
+  private wet = document.createElement('canvas');
+  private wetBox: Box | null = null;
+  private left = 0; private top = 0; private dpr = 1;
+  private areas: Area[] = [];
+  private pieces = new Map<string, Piece>();
+  private live: { id: number; action: Action } | null = null;
+  private lastPen = -1e9;
+  private last: { key: string; box: Box; t: number } | null = null;
+  private fingers = new Map<number, number>();
+  /** On a tablet the page can only be typed in after a finger touched it, so that the first pen stroke is never read as typing. */
+  private typable = !matchMedia('(pointer: coarse)').matches;
+  private typed = false;
+  /** Counts how often the text was typed in, and when each piece was last written on. After typing, a new drawing only joins an older one that it touches. */
+  private session = 0;
+  private written = new Map<string, number>();
+  private padEl: HTMLElement | null = null;
+  private padId: string | null = null;
+  private preview = new Map<string, StrokeRec[]>();   // what an eraser has left, while it is still down
+  private stops: (() => void)[] = [];
+  private frame = 0;
+  /** Called when the page got another size, so that the bars around the text can follow. */
+  moved = () => {};
+  /** The mouse writes too, for a laptop without a pen. */
+  mouse = false;
+  /** The next pen stroke makes room between two blocks. */
+  room = false;
+
+  /** `root` holds everything, `scroller` scrolls, `body` is the page inside it, and `paperBeside` is the paper next to the text, which may be hidden. */
+  constructor(public mode: InkStyle, private root: HTMLElement, private scroller: HTMLElement, private body: HTMLElement, private paperBeside: HTMLElement, private outside: InkOutside) {
+    this.ink.className = 'ink-layer'; this.under.className = 'ink-layer under'; this.wet.className = 'wet over';
+    body.append(this.under, this.ink); root.append(this.wet);
+    const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => {
+      root.addEventListener(type, f, { capture: true, passive: false }); this.stops.push(() => root.removeEventListener(type, f, { capture: true }));
+    };
+    on('pointerdown', this.down); on('pointermove', this.move);
+    on('pointerup', e => this.up(e, false)); on('pointercancel', e => this.up(e, true));
+    on('mousedown', e => { if (this.live) { e.preventDefault(); e.stopPropagation(); } });
+    on('touchstart', this.touch);
+    on('touchmove', e => { if (this.live || stylus(e)) e.preventDefault(); });
+    // A hand that landed before the pen must not count as a tap when it lifts.
+    on('touchend', e => { for (const t of e.changedTouches) { const at = this.fingers.get(t.identifier); this.fingers.delete(t.identifier); if (at !== undefined && this.lastPen > at) e.preventDefault(); } });
+    on('touchcancel', e => { for (const t of e.changedTouches) this.fingers.delete(t.identifier); });
+    on('focusin', e => { if (e.target instanceof Element && e.target.matches('.text-title')) outside.pen(false); });
+    root.addEventListener('click', this.tap); this.stops.push(() => root.removeEventListener('click', this.tap));
+    const scrolled = () => this.soon();
+    scroller.addEventListener('scroll', scrolled, { passive: true }); this.stops.push(() => scroller.removeEventListener('scroll', scrolled));
+    this.sized.observe(root); this.sized.observe(body); this.stops.push(() => this.sized.disconnect());
+    const title = body.querySelector('.text-title'), fonts = () => this.resized();
+    if (title) this.sized.observe(title);
+    document.fonts.addEventListener('loadingdone', fonts); this.stops.push(() => document.fonts.removeEventListener('loadingdone', fonts));
+    const theme = new MutationObserver(() => this.render());
+    theme.observe(document.documentElement, { attributeFilter: ['data-theme'] }); this.stops.push(() => theme.disconnect());
+  }
+  private resized() { if (this.live || !this.view) return; this.measure(); this.render(); this.moved(); }
+  private sized = new ResizeObserver(() => this.resized());
+  private get lane() { return this.paperBeside.offsetParent ? this.paperBeside : null; }
+  /** True while the page is for the pen, and typing is off. */
+  get writing() { return !this.typable; }
+  get busy() { return !!this.live; }
+  /** What the editor needs to work together with this. */
+  plugin() {
+    return new Plugin({
+      props: {
+        // iPadOS turns pen strokes on text that can be typed in into letters, so while the pen is used it can't be.
+        editable: () => this.typable,
+        nodeViews: { ink: (node, _, getPos) => this.block(node, getPos) },
+        handleTextInput: (view, _from, _to, text) => {   // typing never replaces handwriting that is selected
+          const sel = view.state.selection;
+          if (!(sel instanceof NodeSelection) || sel.node.type !== n.ink) return false;
+          const tr = view.state.tr.insert(sel.to, n.paragraph.create(null, schema.text(text)));
+          view.dispatch(tr.setSelection(TextSelection.create(tr.doc, sel.to + 1 + text.length)).scrollIntoView());
+          return true;
+        },
+        handleDOMEvents: { focus: () => { this.typed = true; this.session++; this.outside.pen(false); return false; } },
+      },
+      // A copied block needs an id of its own, or opening the copy would open the first one.
+      appendTransaction: (trs, _, state) => {
+        if (!trs.some(t => t.docChanged)) return null;
+        const seen = new Set<string>(), again: number[] = [];
+        state.doc.descendants((c, pos) => { if (c.type === n.ink) { if (seen.has(c.attrs.id as string)) again.push(pos); seen.add(c.attrs.id as string); } return !c.isTextblock; });
+        return again.length ? again.reduce((tr, pos) => tr.setNodeAttribute(pos, 'id', newId()), state.tr) : null;
+      },
+      view: view => {
+        this.view = view;
+        return { update: (_, old) => { if (old.doc !== view.state.doc || jotsOf(old) !== jotsOf(view.state)) this.render(); } };
+      },
+    });
+  }
+  start(view: EditorView) { this.view = view; this.sized.observe(view.dom); this.measure(); this.render(); }
+  destroy() {
+    this.live?.action.end(true); this.live = null;
+    cancelAnimationFrame(this.frame);
+    this.stops.forEach(f => f());
+    this.pieces.forEach(p => p.remove());
+    this.wet.width = this.wet.height = 0; this.wet.remove(); this.ink.remove(); this.under.remove();
+  }
+
+  /* ---------- what is where ---------- */
+  private measure() {
+    const r = this.root.getBoundingClientRect(), dpr = devicePixelRatio || 1, w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+    this.left = r.left; this.top = r.top; this.dpr = dpr;
+    if (w === this.wet.width && h === this.wet.height) return;
+    this.wet.width = w; this.wet.height = h; this.wetBox = null;
+    this.wet.style.width = `${w / dpr}px`; this.wet.style.height = `${h / dpr}px`;
+  }
+  private snap(v: number) { return Math.round(v * devicePixelRatio) / devicePixelRatio; }
+  /** A place on the screen as a place in the ink layer, on whole device pixels. */
+  private toLayer(x: number, y: number): Point { const r = this.ink.getBoundingClientRect(); return { x: this.snap(x) - r.left, y: this.snap(y) - r.top }; }
+  /** The place of an area's zero point on the screen. */
+  private origin(a: Area): Point { const r = a.on.getBoundingClientRect(); return { x: r.left + a.x, y: r.top + a.y }; }
+  private onScreen(a: Area): Box | null {
+    const b = boxOf(a.strokes), o = this.origin(a);
+    return b && { x0: o.x + b.x0 * a.k, y0: o.y + b.y0 * a.k, x1: o.x + b.x1 * a.k, y1: o.y + b.y1 * a.k };
+  }
+  private find(): Area[] {
+    const out: Area[] = [], { view, ink } = this, { doc } = view.state, taken = new Map<string, number>();
+    const unique = (key: string) => { const c = (taken.get(key) ?? 0) + 1; taken.set(key, c); return c > 1 ? `${key}#${c}` : key; };   // copies have the same id
+    doc.descendants((node, pos) => {
+      if (node.type !== n.ink) return !node.isTextblock;
+      const dom = view.nodeDOM(pos) as HTMLElement | null, { id, strokes, h, small } = attrs(node);
+      if (this.padId === id && this.padEl && !out.some(a => a.kind === 'pad')) out.push({ key: 'pad', kind: 'pad', on: this.padEl, x: 0, y: 0, k: 1, strokes, pos, h });
+      if (!dom || dom.offsetParent === null) return false;
+      const r = dom.getBoundingClientRect();
+      if (!small) { out.push({ key: unique(id), kind: 'block', on: ink, ...this.toLayer(r.left, r.top), k: 1, strokes, pos, h }); return false; }
+      const { k, box } = smallShape(strokes);
+      out.push({ key: unique(id), kind: 'small', on: ink, ...this.toLayer(r.left + SMALL_PAD - box.x0 * k, r.top + SMALL_PAD - box.y0 * k), k, strokes: strokes.map(bolder), pos, h });
+      return false;
+    });
+    const beside: { a: Area; b: Box }[] = [], lane = this.lane?.getBoundingClientRect();
+    for (const jot of jotsOf(view.state)) {
+      const line = this.lineRect(jot), b = boxOf(jot.strokes);
+      if (!line || !b) continue;
+      if (!jot.side) out.push({ key: jot.id, kind: 'jot', on: ink, ...this.toLayer(line.x, line.y), k: 1, strokes: jot.strokes, pos: jot.pos, h: 0, jot });
+      else if (lane) beside.push({ b, a: { key: jot.id, kind: 'side', on: ink, ...this.toLayer(lane.left, line.y), k: lane.width / LANE, strokes: jot.strokes, pos: jot.pos, h: 0, jot } });
+    }
+    // When the text gets shorter, notes beside it would land on each other. The lower one makes way.
+    let low = -Infinity;
+    beside.sort((p, q) => p.a.y + p.b.y0 * p.a.k - q.a.y - q.b.y0 * q.a.k);
+    for (const { a, b } of beside) {
+      a.y += this.snap(Math.max(0, low - a.y - b.y0 * a.k));
+      low = Math.max(low, a.y + b.y1 * a.k);
+      out.push(a);
+    }
+    this.body.style.minHeight = beside.length ? `${Math.ceil(low) + 260}px` : '';
+    return out;
+  }
+  /** Where the word or line is that a piece of handwriting holds on to. Null when it is inside a closed toggle. */
+  private lineRect(j: Jot): Point | null {
+    const { view } = this, { doc } = view.state;
+    if (j.pos > doc.content.size || !lineAt(doc, j)) return null;
+    const $pos = doc.resolve(j.pos), dom = j.to === 'block' ? view.nodeDOM(j.pos) : $pos.depth ? view.nodeDOM($pos.before()) : null;
+    if (!(dom instanceof HTMLElement) || dom.offsetParent === null) return null;
+    if (j.side || j.to === 'block') { const r = dom.getBoundingClientRect(); return { x: r.left, y: r.top }; }
+    const c = view.coordsAtPos(j.pos, 1);
+    return { x: c.left, y: c.top };
+  }
+
+  private soon() { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (!this.live) this.fill(); }); }
+  render() {
+    if (!this.view || this.view.isDestroyed) return;
+    this.areas = this.find();
+    this.show();
+  }
+  private show() {
+    const dark = isDark(), stay = new Set<string>();
+    const put = (key: string, on: HTMLElement, strokes: StrokeRec[], a: Area) => {
+      let p = this.pieces.get(key);
+      if (p && p.el.parentElement !== on) { p.remove(); p = undefined; }
+      if (!p) this.pieces.set(key, p = new Piece(on));
+      p.show(strokes, a.x, a.y, a.k, dark);
+      stay.add(key);
+    };
+    for (const a of this.areas) {
+      const strokes = this.preview.get(a.key) ?? a.strokes;
+      if (a.kind !== 'jot' || !strokes.some(isMarker)) { put(a.key, a.on, strokes, a); continue; }
+      put(`${a.key}/under`, this.under, strokes.filter(isMarker), a);
+      put(a.key, a.on, strokes.filter(s => !isMarker(s)), a);
+    }
+    for (const [key, p] of this.pieces) if (!stay.has(key)) { p.remove(); this.pieces.delete(key); }
+    this.fill();
+  }
+  private fill() {
+    const s = this.scroller.getBoundingClientRect(), top = s.top - this.ink.getBoundingClientRect().top;
+    for (const [key, p] of this.pieces) if (key === 'pad') p.near(-1e6, 1e6); else p.near(top - s.height * 0.7, top + s.height * 1.7);
+  }
+
+  /* ---------- fingers ---------- */
+  private touch = (e: TouchEvent) => {
+    if (this.live) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!this.view || onControl(e.target) || !this.inside(e.target)) return;
+    // Without this iPadOS scrolls with the pen, or turns the strokes into typed letters. Soon after the pen it is a resting hand.
+    if (stylus(e) || e.timeStamp - this.lastPen < PALM_MS) { e.preventDefault(); e.stopPropagation(); return; }
+    for (const t of e.changedTouches) this.fingers.set(t.identifier, e.timeStamp);
+    this.allowTyping();
+  };
+  /** Right after writing, Safari can miss that the text can be typed in again. Then this puts the cursor where the tap was. */
+  private tap = (e: MouseEvent) => {
+    const { view } = this, t = e.target, on = document.activeElement;
+    if (!this.typable || this.live || view.hasFocus() || !(t instanceof Element) || !view.dom.contains(t) || t.closest('button, input, a, .ink-block, .math, .math-block') || on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement) return;
+    const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
+    if (hit) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))));
+    view.focus();
+  };
+  private inside(t: EventTarget | null) { return t instanceof globalThis.Node && (this.scroller.contains(t) || !!this.padEl?.contains(t)); }
+  allowTyping() { this.titleFor(false); if (!this.typable) { this.typable = true; this.view.updateState(this.view.state); } }
+  private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen; }
+  /** The pen is on the page: put the keyboard away and show the pens. */
+  penIn() {
+    this.titleFor(true);
+    if (this.typable) { this.typable = false; this.view.updateState(this.view.state); }
+    if (['lasso', 'text'].includes(tools().tool)) setTools({ tool: 'ball' });   // those are for notebooks
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    this.outside.pen(true);
+  }
+
+  /* ---------- the pen ---------- */
+  private down = (e: PointerEvent) => {
+    if (!this.view || e.pointerType === 'touch' || onControl(e.target) || !this.inside(e.target)) return;
+    if (e.pointerType !== 'pen' && !this.mouse) { this.allowTyping(); return; }
+    if (this.live || (e.button > 0 && e.button !== 5)) return;
+    e.preventDefault(); e.stopPropagation();
+    this.lastPen = e.timeStamp;
+    this.penIn();
+    const target = e.target as Element, sketch = target.closest<HTMLElement>('.ink-block.small');
+    if (sketch) { this.open(sketch.dataset.id!); return; }
+    this.root.setPointerCapture(e.pointerId);
+    this.measure();
+    const inPad = !!this.padEl?.contains(target), { tool } = tools(), p = at(e);
+    const action = this.room && !inPad ? this.makeRoom(p) : e.button === 5 || tool === 'eraser' ? this.erase(p, inPad) : this.write(e, isPen(tool) ? tool : 'ball', inPad);
+    this.live = { id: e.pointerId, action };
+    this.wet.style.pointerEvents = 'auto';   // so the browser doesn't look through the whole page for what is under the pen
+  };
+  private move = (e: PointerEvent) => {
+    if (!this.live || e.pointerId !== this.live.id) return;
+    e.preventDefault(); e.stopPropagation();
+    const began = performance.now(), all = e.getCoalescedEvents?.() ?? [], events = all.length ? all : [e];
+    this.lastPen = e.timeStamp;
+    this.live.action.move(events);
+    const now = performance.now();
+    keep(timings.delay, now - events[events.length - 1].timeStamp); keep(timings.draw, now - began);
+  };
+  private up(e: PointerEvent, cancelled: boolean) {
+    if (!this.live || e.pointerId !== this.live.id) return;
+    e.preventDefault(); e.stopPropagation();
+    this.lastPen = e.timeStamp;
+    const { action } = this.live;
+    this.live = null;
+    this.wet.style.pointerEvents = '';
+    action.end(cancelled);
+    this.soon();
+  }
+
+  private clearWet() {
+    const b = this.wetBox, ctx = this.wet.getContext('2d')!;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, -this.left * this.dpr, -this.top * this.dpr);
+    if (b) ctx.clearRect(Math.floor(b.x0) - 2, Math.floor(b.y0) - 2, Math.ceil(b.x1 - b.x0) + 5, Math.ceil(b.y1 - b.y0) + 5);
+    this.wetBox = null;
+    return ctx;
+  }
+  private drawWet(box: Box, draw: (ctx: CanvasRenderingContext2D) => void) { const ctx = this.clearWet(); this.wetBox = { ...box }; ctx.save(); draw(ctx); ctx.restore(); }
+
+  private write(e: PointerEvent, pen: Pen, inPad: boolean): Action {
+    const look = tools().pens[pen], { size } = look, dark = isDark(), stroke = new Stroke(size, pen), color = shownColor(look.color, dark ? 'dark' : 'white');
+    const box = newBox(), pad = size * 1.5 + 2, marker = pen === 'marker', start = at(e);
+    let now = start, still = start, straight = false, hold = 0, down = true;
+    this.wet.classList.toggle('behind', marker && !inPad);
+    const line = (): LinePoint[] => {
+      let { x, y } = now;
+      const dx = Math.abs(x - start.x), dy = Math.abs(y - start.y);
+      if (dy < dx * 0.05) y = start.y; else if (dx < dy * 0.05) x = start.x;   // nearly level or upright
+      return [{ ...start, w: size }, { x, y, w: size }];
+    };
+    const draw = () => this.drawWet(box, ctx => {
+      if (marker && dark) ctx.globalAlpha = 0.35;
+      ctx.fillStyle = color; ctx.fill(straight ? outline(line()) : stroke.livePath());
+    });
+    const holding = () => { if (!down || straight || !stroke.straightish) return; straight = true; draw(); };
+    const add = (event: PointerEvent) => {
+      const p = at(event);
+      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event))) { timings.repeats++; return; }
+      grow(box, p.x, p.y, pad);
+      now = p;
+      if (Math.hypot(p.x - still.x, p.y - still.y) < HOLD_MOVE) return;
+      still = p; clearTimeout(hold); hold = window.setTimeout(holding, HOLD_MS);
+    };
+    add(e); draw();
+    timings.strokes++;
+    watchFrames(() => down);
+    return {
+      move: events => { events.forEach(add); draw(); },
+      end: cancelled => {
+        down = false; clearTimeout(hold);
+        if (cancelled) timings.cancelled++;
+        this.give(straight ? line() : stroke.finish(), pen, look.color, size, inPad);
+        this.clearWet(); this.wet.classList.remove('behind');
+      },
+    };
+  }
+
+  /* ---------- what a stroke belongs to ---------- */
+  private give(line: LinePoint[], pen: Pen, color: string, size: number, inPad: boolean) {
+    const box = newBox();
+    for (const p of line) grow(box, p.x, p.y, p.w / 2);
+    const { area, first } = this.areaFor(line[0], box, inPad), o = this.origin(area), { k } = area, push = !!first || this.pushes(area, box);
+    const rec: StrokeRec = { id: newId(), page: '', order: 0, pen, color, size: size / k, pts: pack(line.map(p => ({ x: (p.x - o.x) / k, y: (p.y - o.y) / k, w: p.w / k }))) };
+    this.commit([{ area, strokes: [...area.strokes, rec] }], first, push);
+    this.last = { key: area.key, box, t: performance.now() };
+    this.written.set(area.key, this.session);
+  }
+  /** Written on since the last typing. */
+  private going(a: Area) { return this.written.get(a.key) === this.session; }
+  /** The text and formulas between two heights on the screen, as boxes. */
+  private textIn(y0: number, y1: number): Box[] {
+    const out: Box[] = [];
+    this.view.state.doc.descendants((node, pos) => {
+      if (node.type === n.ink || !(node.isTextblock || (node.isAtom && node.isBlock))) return true;
+      const dom = this.view.nodeDOM(pos);
+      if (!(dom instanceof HTMLElement) || dom.offsetParent === null) return false;
+      const all = dom.getBoundingClientRect();
+      if (all.bottom < y0 || all.top > y1 || (node.isTextblock && !node.content.size)) return false;
+      const range = document.createRange();
+      range.selectNodeContents(dom);
+      for (const r of range.getClientRects()) if (r.width > 1 && r.height > 1 && r.bottom > y0 && r.top < y1) out.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
+      return false;
+    });
+    return out;
+  }
+  /** The text right below a block of handwriting: where it begins, and how far to the right it goes. */
+  private below(a: Area) {
+    const edge = this.origin(a).y + a.h, text = this.textIn(edge + 1, edge + 110);
+    return text.length ? { edge, top: Math.min(...text.map(r => r.y0)), right: Math.max(...text.map(r => r.x1)) } : null;
+  }
+  /** Whether a stroke in a block moves the text below it down. Something drawn beside that text never does. */
+  private pushes(a: Area, box: Box) {
+    const text = a.kind === 'block' ? this.below(a) : null;
+    return !text || (box.x0 <= text.right && (box.y1 <= text.edge + 6 || this.going(a)));
+  }
+  /** Of these places, the nearest one that the stroke is close enough to. */
+  private closest(list: Area[], box: Box, reach: (a: Area) => [number, number, number?]) {
+    let best: Area | undefined, near = Infinity;
+    for (const a of list) {
+      const b = this.onScreen(a);
+      if (!b || !hits(box, around(b, ...reach(a)))) continue;
+      const d = apart(b, box);
+      if (d < near) { near = d; best = a; }
+    }
+    return best;
+  }
+  private areaFor(start: Point, box: Box, inPad: boolean): { area: Area; first?: Transaction } {
+    const c = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, { last } = this, open = this.areas.find(a => a.kind === 'pad');
+    if (inPad) return open ? { area: open } : this.newBlock(this.spotHere(), true);
+    // Letters of the same word, and the dots and crosses on them, stay together.
+    const recent = last && performance.now() - last.t < 1500 ? this.areas.find(a => a.key === last.key && a.kind !== 'pad' && a.kind !== 'small' && this.going(a)) : undefined;
+    if (recent && recent.kind !== 'block' && hits(box, recent.kind === 'jot' ? around(last!.box, 30, 8) : around(last!.box, 60, 34))) return { area: recent };
+
+    const lane = this.lane?.getBoundingClientRect();
+    if (lane && c.x > lane.left - 6) return { area: this.closest(this.areas.filter(a => a.kind === 'side'), box, a => this.going(a) ? [50, 30, 44] : [14, 12]) ?? this.newJot(c, box, true) };
+
+    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return start.y > y - 8 && start.y < y + a.h + 2; }), drawn = block && this.onScreen(block);
+    if (block && (!drawn || hits({ x0: start.x, y0: start.y, x1: start.x, y1: start.y }, around(drawn, 8, 8)))) return { area: block };
+    // A figure beside the text is one thing, although it is next to several lines or reaches below them.
+    const free = (b: Box | null) => !!b && !this.textIn(b.y0, b.y1).some(r => hits(r, b));
+    const figure = free(box) ? this.closest(this.areas.filter(a => a.kind === 'jot' && free(this.onScreen(a))), box, a => this.going(a) ? [36, 30] : [12, 10]) : undefined;
+    if (figure) return { area: figure };
+    let onText = false;
+    if (block) {
+      // Under the ink in a block is room for more. A stroke that begins there can still be about the text below it.
+      const text = this.below(block), beside = !!text && box.x0 > text.right + 2, beyond = !!text && box.y1 > text.edge + 6;
+      onText = !!text && (c.y > text.edge || (beside && beyond) || (!this.going(block) && (beyond || (beside && text.top - box.y1 < box.y0 - drawn!.y1))));
+      if (!onText) return { area: block };
+    }
+    const spot = onText ? null : this.emptyAt(start);
+    if (spot instanceof Object) return this.newBlock(spot, this.mode === 'popup', box);
+    const above = spot === null ? undefined : this.areas.find(a => a.kind === 'block' && a.pos === spot);
+    if (above) return { area: above };
+    const on = this.areas.find(a => { const b = a.kind === 'jot' && this.onScreen(a); return b && hits(b, box); });
+    return { area: on ?? this.newJot(c, box, false) };
+  }
+  /** The line, or block without text, that is nearest to a place on the screen. */
+  private lineNear(p: Point) {
+    let best: { pos: number; node: Node; rect: DOMRect } | null = null, near = Infinity;
+    this.view.state.doc.descendants((node, pos) => {
+      if (node.type === n.ink || !(node.isTextblock || (node.isAtom && node.isBlock))) return true;
+      const dom = this.view.nodeDOM(pos);
+      if (!(dom instanceof HTMLElement) || dom.offsetParent === null) return false;
+      const rect = dom.getBoundingClientRect(), far = Math.max(rect.top - p.y, 0, p.y - rect.bottom) * 1000 + Math.max(rect.left - p.x, 0, p.x - rect.right);
+      if (far < near) { near = far; best = { pos, node, rect }; }
+      return false;
+    });
+    return best as { pos: number; node: Node; rect: DOMRect } | null;
+  }
+  private newJot(c: Point, box: Box, side: boolean): Area {
+    // An underline belongs to the words above it, not to the next line.
+    const { view } = this, flat = !side && box.y1 - box.y0 < 14 && box.x1 - box.x0 > 18, up = flat ? 9 : 0, line = this.lineNear({ x: c.x, y: c.y - up });
+    let pos = 1, to: Jot['to'] = 'line';
+    if (line && !line.node.isTextblock) { pos = line.pos; to = 'block'; }
+    else if (line) {
+      pos = line.pos + 1;
+      if (!side && line.node.content.size) {
+        const { rect, node } = line, within = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
+        const hit = view.posAtCoords({ left: within(box.x0 + Math.min(8, (box.x1 - box.x0) / 2), rect.left + 2, rect.right - 2), top: within(c.y - up, rect.top + 6, rect.bottom - 6) });
+        const offset = hit ? within(hit.pos - pos, 0, node.content.size) : 0;
+        pos += offset - /\S*$/.exec(node.textBetween(0, offset, '', '\ufffc'))![0].length;
+        to = 'word';
+      }
+    }
+    const jot: Jot = { id: newId(), pos, to, side, strokes: [] }, there = this.lineRect(jot) ?? { x: box.x0, y: box.y0 }, lane = this.lane?.getBoundingClientRect();
+    return { key: jot.id, kind: side ? 'side' : 'jot', on: this.ink, ...this.toLayer(side ? lane!.left : there.x, there.y), k: side ? lane!.width / LANE : 1, strokes: [], pos, h: 0, jot };
+  }
+
+  /** An empty line, or the space below everything. A number is a block of handwriting that is already there. */
+  private emptyAt(p: Point): Spot | number | null {
+    const { view } = this, { doc } = view.state, end = doc.content.size, last = doc.lastChild!, lastAt = end - last.nodeSize;
+    const box = (view.nodeDOM(lastAt) as HTMLElement).getBoundingClientRect();
+    if (last.type === n.ink && !last.attrs.small && p.y > box.top) return lastAt;
+    if (last.type === n.paragraph && !last.content.size && p.y > box.top - 8) {
+      const before = doc.childCount > 1 ? doc.child(doc.childCount - 2) : null;   // going on under handwriting makes it longer
+      return before?.type === n.ink && !before.attrs.small ? lastAt - before.nodeSize : { from: lastAt, to: end };
+    }
+    if (p.y > box.bottom + 4) return { from: end, to: end };
+    let found: Spot | null = null;
+    doc.descendants((node, pos, parent) => {
+      if (found) return false;
+      if (node.type === n.paragraph && !node.content.size && (parent!.type === n.doc || parent!.type === n.toggle)) {
+        const r = (view.nodeDOM(pos) as HTMLElement | null)?.getBoundingClientRect();
+        if (r?.height && p.y > r.top - 2 && p.y < r.bottom + 2) found = { from: pos, to: pos + node.nodeSize };
+      }
+      return !node.isTextblock;
+    });
+    return found;
+  }
+  /** Where something new goes: at the cursor, after a selected block, or on the screen when nothing was typed yet. Null is at the cursor. */
+  private spotHere(): Spot | null {
+    const { selection, doc } = this.view.state, s = this.scroller.getBoundingClientRect();
+    if (selection instanceof NodeSelection) { const to = selection.$to.depth ? selection.$to.after(1) : selection.to; return { from: to, to }; }
+    if (this.typed) return null;
+    const line = this.lineNear({ x: s.left + s.width / 3, y: s.top + s.height / 2 });
+    if (!line) return null;
+    const $line = doc.resolve(line.pos), to = $line.depth ? $line.after(1) : line.pos + line.node.nodeSize;
+    return { from: to, to };
+  }
+  /** An empty block of handwriting, from the menu. */
+  addBlock() { this.newBlock(this.spotHere(), false); }
+  /** Makes a block of handwriting. The text below moves down, and nothing that was written moves. */
+  private newBlock(spot: Spot | null, small: boolean, box?: Box): { area: Area; first: Transaction } {
+    const { view } = this, id = newId(), node = n.ink.create({ id, small });
+    let first!: Transaction;
+    const dispatch = (tr: Transaction) => { first = closeHistory(tr); view.dispatch(first); };
+    if (spot) dispatch(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, dispatch);
+    if (small) { if (!this.padEl) this.openPad(id, [], box); this.padId = id; this.render(); }
+    return { area: this.areas.find(a => a.key === (small ? 'pad' : id))!, first };
+  }
+
+  /** Saves new strokes for these places, as one step to undo. */
+  private commit(changes: { area: Area; strokes: StrokeRec[] }[], first?: Transaction, push = false) {
+    const { tr } = this.view.state, drop: Jot[] = [], add: Jot[] = [], now = new Map(jotsOf(this.view.state).map(j => [j.id, j]));
+    for (const { area, strokes } of changes) {
+      if (area.jot) { const old = now.get(area.jot.id); if (old) drop.push(old); if (strokes.length) add.push({ ...(old ?? area.jot), strokes }); continue; }
+      const bottom = boxOf(strokes)?.y1 ?? 0;
+      tr.setNodeAttribute(area.pos, 'strokes', strokes);
+      if (push && area.kind === 'block' && bottom + ROOM > area.h) tr.setNodeAttribute(area.pos, 'h', Math.ceil(bottom + ROOM));
+    }
+    if (drop.length || add.length) tr.step(new JotStep(drop, add));
+    if (first) tr.setMeta('appendedTransaction', first); else closeHistory(tr);
+    this.view.dispatch(tr);
+  }
+
+  private erase(start: Point, inPad: boolean): Action {
+    const { whole, size } = tools().eraser, r = size * 1.2;
+    let last = start;
+    const sweep = (p: Point) => {
+      let any = false;
+      for (const a of this.areas) {
+        if (inPad ? a.kind !== 'pad' : a.kind === 'pad' || a.kind === 'small') continue;
+        const o = this.origin(a), s: Swipe = { ax: (last.x - o.x) / a.k, ay: (last.y - o.y) / a.k, bx: (p.x - o.x) / a.k, by: (p.y - o.y) / a.k, r: r / a.k };
+        let changed = false;
+        const left = (this.preview.get(a.key) ?? a.strokes).flatMap(rec => {
+          const rest = whole ? touches(inkOf(rec), s) ? [] : null : cut(inkOf(rec), s);
+          if (!rest) return [rec];
+          changed = true;
+          return rest.map(i => i.rec);
+        });
+        if (changed) { this.preview.set(a.key, left); any = true; }
+      }
+      last = p;
+      if (any) this.show();
+    };
+    const cursor = () => this.drawWet({ x0: last.x - r - 2, y0: last.y - r - 2, x1: last.x + r + 2, y1: last.y + r + 2 }, ctx => {
+      ctx.beginPath(); ctx.arc(last.x, last.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(128,128,128,.18)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(110,110,110,.7)'; ctx.lineWidth = 1; ctx.stroke();
+    });
+    sweep(start); cursor();
+    return {
+      move: events => { for (const e of events) sweep(at(e)); cursor(); },
+      end: () => {
+        this.clearWet();
+        const changes = this.areas.filter(a => this.preview.has(a.key)).map(area => ({ area, strokes: this.preview.get(area.key)! }));
+        this.preview.clear();
+        if (changes.length) this.commit(changes);
+      },
+    };
+  }
+
+  /** Drag down between two blocks to push the text apart. */
+  private makeRoom(start: Point): Action {
+    const { view } = this, page = view.dom.getBoundingClientRect(), edges: { pos: number; y: number }[] = [];
+    view.state.doc.forEach((_, pos) => edges.push({ pos, y: (view.nodeDOM(pos) as HTMLElement).getBoundingClientRect().top }));
+    edges.push({ pos: view.state.doc.content.size, y: page.bottom });
+    const edge = edges.reduce((a, b) => Math.abs(b.y - start.y) < Math.abs(a.y - start.y) ? b : a);
+    let to = edge.y + 90;
+    const draw = () => this.drawWet({ x0: page.left - 4, x1: page.right + 4, y0: edge.y - 4, y1: to + 4 }, ctx => {
+      ctx.fillStyle = 'rgba(35,131,226,.1)'; ctx.fillRect(page.left, edge.y, page.width, to - edge.y);
+      ctx.fillStyle = '#2383e2'; ctx.fillRect(page.left, edge.y - 1, page.width, 2);
+    });
+    draw();
+    return {
+      move: events => { to = Math.max(edge.y + 60, edge.y + 90 + events[events.length - 1].clientY - start.y); draw(); },
+      end: cancelled => {
+        this.clearWet();
+        if (cancelled) return;
+        this.room = false; this.outside.roomMade();
+        view.dispatch(closeHistory(view.state.tr.insert(edge.pos, n.ink.create({ id: newId(), h: Math.round(to - edge.y) }))));
+      },
+    };
+  }
+
+  /* ---------- blocks and the pop-up ---------- */
+  private block(node: Node, getPos: () => number | undefined): NodeView {
+    const dom = document.createElement('div');
+    const show = () => {
+      const { id, strokes, h, small } = attrs(node), s = small ? smallShape(strokes) : null;
+      dom.dataset.id = id; dom.className = small ? 'ink-block small' : 'ink-block';
+      dom.style.height = `${s ? s.h : h}px`; dom.style.width = s ? `${s.w}px` : '';
+      dom.setAttribute('role', 'img'); dom.setAttribute('aria-label', small ? 'Sketch. Tap to open it.' : 'Handwriting');
+    };
+    show();
+    dom.addEventListener('click', () => { if (getPos() !== undefined && attrs(node).small) this.open(attrs(node).id); });
+    return { dom, update: next => { if (next.type !== node.type) return false; node = next; show(); return true; }, ignoreMutation: () => true };
+  }
+  private blockOf(id: string | null) {
+    let found = -1;
+    if (id) this.view.state.doc.descendants((c, pos) => { if (found < 0 && c.type === n.ink && c.attrs.id === id) found = pos; return found < 0 && !c.isTextblock; });
+    return found;
+  }
+  private strokesAt(pos: number) { return attrs(this.view.state.doc.nodeAt(pos)!).strokes; }
+  /** Opens a sketch that is on the page. */
+  open(id: string) { const pos = this.blockOf(id); if (pos >= 0) this.openPad(id, this.strokesAt(pos)); }
+  /** Opens an empty pad. It goes on the page with its first stroke. */
+  openEmpty() { this.openPad(null, []); this.penIn(); }
+  private openPad(id: string | null, strokes: StrokeRec[], stroke?: Box) {
+    const r = this.root.getBoundingClientRect(), s = this.scroller.getBoundingClientRect(), b = boxOf(strokes);
+    const w = Math.min(s.width - 24, Math.max(580, (b?.x1 ?? 0) + 40)), h = Math.min(s.height - 24, Math.max(380, (b?.y1 ?? 0) + 60 + PAD_BAR));
+    const within = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
+    const x = stroke ? within(stroke.x0 - 70, s.left + 12, s.right - w - 12) : s.left + (s.width - w) / 2;
+    const y = stroke ? within(stroke.y0 - PAD_BAR - 40, s.top + 12, s.bottom - h - 12) : within(s.bottom - h - 90, s.top + 12, s.bottom);
+    this.padId = id;
+    this.outside.pad({ x: x - r.left, y: y - r.top, w, h });
+    this.render();
+  }
+  /** The pop-up tells where its paper is, or that it is gone. */
+  paper(el: HTMLElement | null) { this.padEl = el; if (!el) this.padId = null; this.render(); }
+  /** Where the picture of the open sketch is on the page. */
+  picture() { return this.padId ? this.scroller.querySelector<HTMLElement>(`.ink-block.small[data-id="${this.padId}"]`) : null; }
+  get hasSketch() { return this.blockOf(this.padId) >= 0; }
+  /** Puts the open sketch in the text at its full size. */
+  spread() {
+    const pos = this.blockOf(this.padId);
+    if (pos < 0) return;
+    const b = boxOf(this.strokesAt(pos));
+    this.view.dispatch(closeHistory(this.view.state.tr.setNodeAttribute(pos, 'small', false).setNodeAttribute(pos, 'h', Math.ceil((b?.y1 ?? 26) + ROOM))));
+  }
+  discard() {
+    const pos = this.blockOf(this.padId);
+    if (pos >= 0) this.view.dispatch(closeHistory(this.view.state.tr.replaceWith(pos, pos + 1, n.paragraph.create())));
+  }
+}
+
+const isMarker = (s: StrokeRec) => s.pen === 'marker';
+const at = (e: PointerEvent): Point => ({ x: e.clientX, y: e.clientY });
+const stylus = (e: TouchEvent) => [...e.changedTouches].some(t => (t as Touch & { touchType?: string }).touchType === 'stylus');

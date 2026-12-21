@@ -20,7 +20,7 @@ const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
 /** What to do when another tab has a different version of the app open. */
 export const otherTab = { mustClose: () => {}, isNewer: () => {} };
-export const database = () => opened ??= openDB<Schema>(NAME, 3, {
+export const database = () => opened ??= openDB<Schema>(NAME, 4, {
   upgrade(db, old) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
@@ -35,6 +35,7 @@ export const database = () => opened ??= openDB<Schema>(NAME, 3, {
       db.createObjectStore('docs', { keyPath: 'id' });
       db.createObjectStore('texts', { keyPath: 'id' });
     }
+    // 4 only added handwriting to typed pages. The number keeps older versions of the app from opening them, since they would lose it.
   },
   blocked() { otherTab.mustClose(); },
   blocking(_, __, event) { (event.target as IDBDatabase).close(); otherTab.isNewer(); },

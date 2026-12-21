@@ -36,7 +36,7 @@ function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPic
   );
 }
 
-export function Toolbar({ slides }: { slides: boolean }) {
+export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boolean }) {
   const t = useTools(), [open, setOpen] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
     if (tool !== t.tool) { setTools({ tool }); setOpen(null); return; }
@@ -46,7 +46,7 @@ export function Toolbar({ slides }: { slides: boolean }) {
   const starred = !!now && t.favourites.some(f => sameLook(f, now));
   return (
     <div className="tools" role="toolbar" aria-label="Pens and tools">
-      {TOOLS.filter(({ tool }) => slides || tool !== 'text').map(({ tool, label, icon: Icon }) => (
+      {TOOLS.filter(({ tool }) => (slides || tool !== 'text') && (lasso || tool !== 'lasso')).map(({ tool, label, icon: Icon }) => (
         <button key={tool} className="icon tool" aria-label={label} title={label} aria-pressed={tool === t.tool} onClick={e => pick(tool, e.currentTarget)}>
           <Icon size={20} strokeWidth={1.75} />{isPen(tool) && <i style={{ background: t.pens[tool].color }} />}
         </button>

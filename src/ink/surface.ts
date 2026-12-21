@@ -59,7 +59,7 @@ export const timings = {
   delay: [] as number[], draw: [] as number[], render: [] as number[], touches: [] as string[],
   slowFrames: 0, frames: 0, strokes: 0, repeats: 0, cancelled: 0,
 };
-const keep = <T,>(list: T[], v: T, most = 3000) => { list.push(v); if (list.length > most) list.shift(); };
+export const keep = <T,>(list: T[], v: T, most = 3000) => { list.push(v); if (list.length > most) list.shift(); };
 
 let pressureSeen = 0, lastPressure = 0;   // some pens always report the same pressure: ignore those
 
@@ -997,13 +997,13 @@ export class Surface {
 const onButton = (t: EventTarget | null) => t instanceof Element && !!t.closest('button');
 // Safari frees canvas memory late unless the canvas is shrunk first.
 const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };
-function pressureOf(e: PointerEvent) {
+export function pressureOf(e: PointerEvent) {
   if (e.pointerType !== 'pen') return null;
   if (e.pressure > 0 && lastPressure > 0 && Math.abs(e.pressure - lastPressure) > 0.004) pressureSeen++;
   lastPressure = e.pressure;
   return pressureSeen > 3 ? e.pressure : null;
 }
-function watchFrames(going: () => boolean) {
+export function watchFrames(going: () => boolean) {
   let prev = 0;
   requestAnimationFrame(function step(now) {
     if (!going()) return;

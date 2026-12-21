@@ -17,7 +17,7 @@ await openPage('Week 1: পরিচিতি');
 t.ok('the heading becomes the name', await title() === 'Week 1: পরিচিতি');
 t.ok('all of it is there', await doc() === 'doc(paragraph("See ", link("the second"), " and ", image, "."), paragraph("Price $5, formula ", math, " and ", math, "."), math_block, bullet_list(list_item(paragraph("done")), list_item(paragraph("open"))), table(table_row(table_header(paragraph("A")), table_header(paragraph(math))), table_row(table_cell(paragraph("1")), table_cell(paragraph("two")))), paragraph(html("<video src=\\"a.mp4\\"></video>")))', await doc());
 await c.until(`document.querySelector('.picture img')?.naturalWidth === 2`, 'the picture'); t.ok('the picture shows', true); await c.shot('31-imported.png');
-await c.js(`window.page = null; document.querySelector('.typed a').click()`); await sleep(50);
+await c.js('window.page = null');
 const at = await c.center('.typed a'); await c.mouse('mousePressed', ...at); await c.mouse('mouseReleased', ...at); await c.until(`document.querySelector('.text-title')?.value === 'week 2'`, 'the linked page'); await c.until('window.page');
 t.ok('links between the files work', (await doc()).startsWith('doc(paragraph("Only words'));
 
@@ -45,7 +45,7 @@ t.ok('search looks inside pages', await c.js(`document.querySelector('dialog .pi
 await c.js('window.page = null'); await c.key('Enter'); await c.until(`document.querySelector('.typed .found')`, 'the found words'); t.ok('and goes to the words', await c.js(`document.querySelector('.typed .found').textContent`) === 'eigenv');
 
 // Moving blocks, with the mouse and with a finger
-const set = md => c.js(`(() => { const v = page.view; v.dispatch(v.state.tr.delete(0, v.state.doc.content.size)); v.focus(); const d = new DataTransfer(); d.setData('text/plain', ${JSON.stringify(md)}); v.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+const set = md => c.js(`(() => { const v = page.view; v.dispatch(v.state.tr.delete(0, v.state.doc.content.size)); page.focus(); const d = new DataTransfer(); d.setData('text/plain', ${JSON.stringify(md)}); v.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
 await set('one\n\n- a\n- b\n\n$$x$$\n\nlast'); await sleep(100);
 t.ok('pasted Markdown becomes a page', await doc() === 'doc(paragraph("one"), bullet_list(list_item(paragraph("a")), list_item(paragraph("b"))), math_block, paragraph("last"))', await doc());
 const spot = i => c.center(`(document.querySelectorAll('.typed p')[${i}])`), drag = async (from, to, pointer) => { const h = await c.center('.handle'); await pointer(h, [h[0] + 30, to[1]]); await sleep(120); };

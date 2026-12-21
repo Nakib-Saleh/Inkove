@@ -48,7 +48,7 @@ await is('an empty formula goes away', 'doc(paragraph, paragraph("Then"))');
 
 // The / menu
 await fresh(); await write('/'); await sleep(80); await c.shot('21-slash.png');
-t.ok('/ opens the menu', await c.js(`document.querySelectorAll('.blocks button').length`) === 19);
+t.ok('/ opens the menu', await c.js(`document.querySelectorAll('.blocks button').length`) === 21);
 await write('tab'); t.ok('typing narrows it down', await c.js(`document.querySelector('.blocks .on span').textContent`) === 'Table');
 await c.key('Enter'); await sleep(80); await write('Name'); await c.key('Tab'); await write('$y$'); await sleep(60); await c.shot('22-table.png');
 t.ok('a table is added and Tab moves on', (await doc()).startsWith('doc(table(table_row(table_header(paragraph("Name")), table_header(paragraph(math))'), await doc());
@@ -105,4 +105,8 @@ const at = await c.js('location.hash'); await c.js(`location.hash = '#/'`); awai
 t.ok('the page is in the library with its text', await c.js(`document.querySelector('.text-cover')?.textContent`) === 'পরিসংখ্যান noteskept', await c.js(`document.querySelector('.text-cover')?.textContent`));
 await c.send('Page.navigate', { url: 'about:blank' }); await c.send('Page.navigate', { url: `${process.argv[2]}${at}` }); await c.until('window.page', 'the page after a restart', 9000); await sleep(100);
 await is('the text is there after a restart', 'doc(paragraph("kept"))');
+// Code editors put coloured HTML next to the text they copy. The text is what counts.
+await c.js(`window.page = null`); await c.click('New page'); await c.until('window.page', 'another page'); await sleep(150);
+await c.js(`(() => { page.focus(); const d = new DataTransfer(); d.setData('text/plain', '# Big\\n\\nSome **bold** and $x^2$'); d.setData('text/html', '<div style="color:#fff"><div># Big</div><br><div>Some **bold** and $x^2$</div></div>'); page.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`); await sleep(80);
+t.ok('Markdown copied from a code editor keeps its format', await c.js('page.view.state.doc.toString()') === 'doc(heading("Big"), paragraph("Some ", strong("bold"), " and ", math))', await c.js('page.view.state.doc.toString()'));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

@@ -4,13 +4,14 @@ import { database, saved } from '../data/db';
 import { endingFor } from '../data/docs';
 import { childrenOf, allItems, getItem } from '../data/library';
 import type { Item } from '../data/types';
+import { inkPng, withInk } from './ink-export';
 import { writeMarkdown } from './markdown';
 import { schema } from './schema';
 
 const n = schema.nodes;
 export const fileName = (title: string) => (title || 'Untitled').replace(/[\\/:*?"<>|\n]/g, '-').replace(/^\.+|\.+$/g, '').trim().slice(0, 100) || 'Untitled';
 
-export async function exportPage(item: Item): Promise<{ file: Blob; name: string; pages: number }> {
+export async function exportPage(item: Item): Promise<{ file: Blob; name: string; pages: number; marks: number }> {
   await saved();
   const db = await database(), pages: { item: Item; path: string }[] = [], taken = new Set<string>();
   const free = (path: string, ending: string) => { let name = `${path}${ending}`; for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${path} ${i}${ending}`; taken.add(name.toLowerCase()); return name; };
@@ -20,6 +21,7 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     for (const c of childrenOf(allItems(), i.id)) if (c.kind === 'page') walk(c, `${path.slice(0, -3)}/`);
   };
   walk(item, '');
+  let marks = 0;   // on typed words, where a .md file has no place for them
   const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map(pages.map(p => [p.item.id, p.path]));
   for (const { item: page, path } of pages) {
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
@@ -31,7 +33,13 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
       out[at] = [new Uint8Array(f.data), { level: 0 }];
     }
     const link = (id: string) => { const to = paths.get(id); return to ? encodeURI(up + to) : null; };
-    const doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());
+    const page0 = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());
+    marks += rec?.jots?.filter(j => !j.side).length ?? 0;
+    const doc = await withInk(page0, rec?.jots ?? [], async strokes => {
+      const at = free('images/Handwriting', '.png');
+      out[at] = [await inkPng(strokes), { level: 0 }]; pictures.set(at, at);
+      return `file:${at}`;
+    });
     const text = writeMarkdown(withTitle(doc, page.title), {
       page: id => { const to = getItem(id); return to ? { title: to.title || 'Untitled', href: link(id) ?? `#/page/${id}` } : null; },
       image: id => pictures.has(id) ? encodeURI(up + pictures.get(id)!) : `file:${id}`,
@@ -39,8 +47,8 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     out[path] = strToU8(text);
   }
   const single = pages.length === 1 && !pictures.size, name = fileName(item.title);
-  return single ? { file: new Blob([out[pages[0].path] as Uint8Array<ArrayBuffer>], { type: 'text/markdown' }), name: `${name}.md`, pages: 1 }
-    : { file: new Blob([zipSync(out, { level: 6 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), name: `${name}.zip`, pages: pages.length };
+  return single ? { file: new Blob([out[pages[0].path] as Uint8Array<ArrayBuffer>], { type: 'text/markdown' }), name: `${name}.md`, pages: 1, marks }
+    : { file: new Blob([zipSync(out, { level: 6 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), name: `${name}.zip`, pages: pages.length, marks };
 }
 /** The page's name goes on top as a heading, below the settings block if there is one. */
 export function withTitle(doc: ReturnType<typeof n.doc.create>, title: string) {

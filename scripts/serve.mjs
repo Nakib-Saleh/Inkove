@@ -1,13 +1,15 @@
 // Serves the built app to devices on the same Wi-Fi. Run: npm run ipad
 // HTTPS is needed because Safari only gives web pages the full set of pen points on secure pages.
+import { createServer as createPlain } from 'node:http';
 import { createServer } from 'node:https';
+import { createServer as createDoor } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const home = join(dirname(fileURLToPath(import.meta.url)), '..'), app = join(home, 'dist');
+const home = join(dirname(fileURLToPath(import.meta.url)), '..'), app = process.env.APP ? resolve(process.env.APP) : join(home, 'dist');
 const port = Number(process.env.PORT) || 8444, reports = process.env.REPORTS ?? join(home, 'test-reports.json');
 const MAX_BODY = 300_000;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json',
@@ -40,7 +42,7 @@ function certificate(address) {
 }
 
 const address = wifiAddress();
-createServer(certificate(address), (req, res) => {
+const secure = createServer(certificate(address), (req, res) => {
   let path;
   try { path = decodeURIComponent(new URL(req.url, 'https://local').pathname); } catch { return res.writeHead(400).end(); }
   if (req.method === 'POST' && path === '/report') {
@@ -59,4 +61,17 @@ createServer(certificate(address), (req, res) => {
   const file = resolve(app, `.${path === '/' ? '/index.html' : path}`), type = types[extname(file)];
   if (req.method !== 'GET' || !type || !file.startsWith(app + sep) || !existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }).end(readFileSync(file));
+});
+
+// An address typed without https:// arrives here as plain http. Send it to the secure address instead of dropping it,
+// which Safari shows as "the network connection was lost".
+const plain = createPlain((req, res) => res.writeHead(302, { Location: `https://${req.headers.host ?? `${address}:${port}`}${req.url}`, Connection: 'close' }).end());
+createDoor(socket => {
+  socket.on('error', () => socket.destroy());
+  socket.once('data', first => {
+    socket.pause();
+    socket.unshift(first);
+    (first[0] === 22 ? secure : plain).emit('connection', socket);   // 22 is how every secure connection begins
+    process.nextTick(() => socket.resume());
+  });
 }).listen(port, () => console.log(`On your iPad (same Wi-Fi), open: https://${address}:${port}`));
