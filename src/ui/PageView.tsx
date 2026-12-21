@@ -8,6 +8,9 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { flushSync } from 'react-dom';
 import { Ellipsis, FileText, PenLine, Plus, Redo2, Signature, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
+import { useClip } from '../ink/clipboard';
+import type { Selection } from '../ink/surface';
+import { setTools, useTools } from '../ink/tools';
 import { childrenOf, create, getItem, inTrash, rename, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { go, link, takeWords } from '../route';
@@ -22,6 +25,7 @@ import { Missing, Trail } from './Folder';
 import { InkStyles } from './InkStyles';
 import { nameOf, routeOf, useItemMenu } from './items';
 import { Pad } from './Pad';
+import { PasteButton, SelectionBar } from './SelectionBar';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
 import { Toolbar } from './Toolbar';
 
@@ -63,13 +67,28 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const root = useRef<HTMLDivElement>(null), lane = useRef<HTMLDivElement>(null), ink = useRef<InkLayer | null>(null);
   // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
   const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
+  const [sel, setSel] = useState<Selection | null>(null), { tool } = useTools(), held = useClip().length > 0;
 
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
-      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false),
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel,
     });
+    // Keys for handwriting chosen with the lasso, while nothing is being typed.
+    const key = (e: KeyboardEvent) => {
+      const on = document.activeElement;
+      if (e.defaultPrevented || (on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
+      const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey, chosen = layer.hasSelection;
+      if (chosen && (k === 'delete' || k === 'backspace')) layer.remove();
+      else if (chosen && k === 'escape') layer.clearSelection();
+      else if (chosen && command && k === 'c') layer.copy();
+      else if (chosen && command && k === 'd') layer.duplicate();
+      else if (command && k === 'v' && layer.writing) { setTools({ tool: 'lasso' }); layer.paste(); }
+      else return;
+      e.preventDefault();
+    };
+    addEventListener('keydown', key);
     void PageEditor.open(host.current!, id, {
       ink: layer,
       openPage: to => go({ at: 'page', id: to }), stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
@@ -87,7 +106,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
   const addPage = () => {
@@ -114,8 +133,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const layer = ink.current;
     if (!layer || !ready) return;
     layer.mouse = !penOn; setMouse(!penOn);
-    if (penOn) { setPen(false); layer.room = false; setRoom(false); if (!matchMedia('(pointer: coarse)').matches) layer.allowTyping(); } else layer.penIn();
+    if (penOn) { setPen(false); layer.room = false; setRoom(false); layer.clearSelection(); if (!matchMedia('(pointer: coarse)').matches) layer.allowTyping(); } else layer.penIn();
   };
+  const bar = () => root.current?.querySelector('.topbar')?.clientHeight ?? 52;
   // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
   const mentioned = new Set<string>();
   ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); return !n.isTextblock; });
@@ -150,9 +170,11 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
         </div>
       </div>
       {(penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
-        <Toolbar slides={false} lasso={false} />
+        <Toolbar slides={false} />
         <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
       </div>}
+      {sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} />}
+      {!sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
       {pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
       {ready && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
       {ready && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}

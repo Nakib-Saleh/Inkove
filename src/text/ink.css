@@ -33,3 +33,6 @@
 
 @media (prefers-reduced-motion: reduce) { .pen-bar, .pad { animation: none; } }
 @media (max-width: 860px) { .in-beside .text-body { padding-left: 38px; } }
+
+/* handwriting chosen with the lasso */
+.with-ink > .selbar, .with-ink > .paste { z-index: 8; }

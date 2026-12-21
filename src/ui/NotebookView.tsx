@@ -1,16 +1,17 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, CopyPlus, FileText, Highlighter, LayoutGrid, Plus, Redo2, Search, Trash2, Undo2 } from 'lucide-react';
+import { Copy, FileText, Highlighter, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
 import { getItem, inTrash, rename, useItems } from '../data/library';
 import { Notebook, spaceOf, type Space } from '../data/notebook';
 import type { Item, Paper, PaperColor, Pattern } from '../data/types';
-import { INK_COLORS, setTools, tools, useTools } from '../ink/tools';
+import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState } from '../ink/surface';
 import { anchorOf, IconButton, notify, Popover, type Anchor } from './bits';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
 import { Pages } from './Pages';
 import { ExportDialog } from './pdf';
-import { Swatches, Toolbar } from './Toolbar';
+import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
+import { Toolbar } from './Toolbar';
 
 export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
   useItems();
@@ -115,11 +116,6 @@ function Title({ item }: { item: Item }) {
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); notify('Text copied'); } catch (e) { console.error(e); notify('The text could not be copied.'); }
 }
-/** Keeps a small bar next to something on the page, and inside the desk. */
-function nextTo({ x, y, w, h }: { x: number; y: number; w: number; h: number }, desk?: HTMLElement | null, half = 130) {
-  const wide = desk?.clientWidth ?? 800, tall = desk?.clientHeight ?? 600, top = y > 62 ? y - 54 : y + h + 64 < tall ? y + h + 14 : 10;
-  return { left: Math.max(half, Math.min(wide - half, x + w / 2)), top: Math.max(10, Math.min(tall - 60, top)) };
-}
 function WordsBar({ words, s }: { words: NonNullable<SurfaceState['words']>; s: () => Surface }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -131,18 +127,9 @@ function WordsBar({ words, s }: { words: NonNullable<SurfaceState['words']>; s: 
 }
 
 function SelectionBar({ state, s }: { state: SurfaceState; s: () => Surface }) {
-  const { tool } = useTools(), [colors, setColors] = useState(false), ref = useRef<HTMLDivElement>(null), sel = state.selection;
-  useEffect(() => { if (!sel) setColors(false); }, [!sel]);
-  if (!sel) return tool === 'lasso' && state.clipboard ? <button className="paste" onClick={() => s().paste()}><ClipboardPaste size={17} strokeWidth={1.75} />Paste</button> : null;
-  return (
-    <div ref={ref} className="selbar" role="toolbar" aria-label="Selected ink" style={nextTo(sel.rect, ref.current?.parentElement)}>
-      <button className="icon" aria-label="Colour" title="Colour" aria-pressed={colors} onClick={() => setColors(!colors)}><i className="dot" style={{ background: sel.color ?? 'conic-gradient(#d92d20, #ea580c, #15803d, #2563eb, #7c3aed, #d92d20)' }} /></button>
-      <IconButton icon={CopyPlus} label="Duplicate" onClick={() => s().duplicate()} />
-      <IconButton icon={Copy} label="Copy" onClick={() => s().copy()} />
-      <IconButton icon={Trash2} label="Delete" onClick={() => s().remove()} />
-      {colors && <div className="under"><Swatches colors={INK_COLORS} value={sel.color} onPick={c => s().recolor(c)} /></div>}
-    </div>
-  );
+  const { tool } = useTools();
+  if (!state.selection) return tool === 'lasso' && state.clipboard ? <PasteButton onPaste={() => s().paste()} /> : null;
+  return <Chosen sel={state.selection} act={s} />;
 }
 
 const PATTERNS: [Pattern, string][] = [['blank', 'Blank'], ['lined', 'Lined'], ['grid', 'Grid'], ['dotted', 'Dotted']];

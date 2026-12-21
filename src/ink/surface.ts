@@ -16,6 +16,7 @@ import { boxesOf, placeAt, textOf, wordAt, type PageText } from '../pdf/text';
 import { clipTo, drawInk, drawSheet, layered, paint, PAPER, shownColor, targetOf, type Target } from './draw';
 import { cut, Ink, inside, moved, pack, swipeBox, touches, variant, type Swipe } from './ink';
 import { grow, hits, join, newBox, outline, Stroke, type Box, type LinePoint } from './stroke';
+import { clip, setClip } from './clipboard';
 import { isPen, onTools, tools, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
@@ -53,7 +54,6 @@ export interface SurfaceState { page: number; pages: number; scale: number; fit:
 /** A place where searched words were found. */
 export interface Hit { page: string; boxes: Box[] }
 
-let clipboard: Ink[] = [];
 /** Timings of the pen, kept so a test report can show how writing feels on a real device. */
 export const timings = {
   delay: [] as number[], draw: [] as number[], render: [] as number[], touches: [] as string[],
@@ -261,7 +261,7 @@ export class Surface {
     this.views.forEach((v, i) => { if (v.top <= middle) page = i; });
     const next: SurfaceState = {
       page, pages: this.views.length, scale: Math.round(s / this.fitScale() * 100) / 100, fit: this.fitting,
-      selection: this.selectionState(), words: this.wordsState(), clipboard: clipboard.length > 0,
+      selection: this.selectionState(), words: this.wordsState(), clipboard: clip().length > 0,
     };
     const key = JSON.stringify(next);
     if (key !== this.state) { this.state = key; this.tell(next); }
@@ -889,10 +889,11 @@ export class Surface {
     this.select(null);
     this.doc.change(old, []);
   }
-  copy() { if (this.selected) { clipboard = this.selected.inks; this.report(); } }
+  copy() { if (this.selected) { setClip(this.selected.inks); this.report(); } }
   /** Pastes in the middle of the screen, ready to be dragged into place. */
   paste() {
     const v = this.pageAt(this.H / 2) ?? this.shown()[0];
+    const clipboard = clip();
     if (!clipboard.length || !v) return;
     const box = clipboard.map(i => i.box).reduce(join), w = box.x1 - box.x0, h = box.y1 - box.y0;
     const middle = this.toPage(v)({ x: this.W / 2, y: this.H / 2 });

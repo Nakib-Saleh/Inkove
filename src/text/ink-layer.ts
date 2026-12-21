@@ -6,16 +6,19 @@
 //   on empty space    it becomes a block of handwriting, and the text below moves down.
 //                     With "popup", a small pad opens under the pen, and closing it leaves a picture
 //   on the paper      with "beside", next to the text: it is held to the line it is next to
+//
+// The lasso selects handwriting anywhere on the page. Dropped somewhere else, it goes to what is there.
 import { closeHistory } from 'prosemirror-history';
 import type { Node } from 'prosemirror-model';
 import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { newId, type InkStyle, type Jot, type Pen, type StrokeRec } from '../data/types';
-import { shownColor } from '../ink/draw';
-import { cut, pack, touches, type Swipe } from '../ink/ink';
-import { grow, hits, newBox, outline, Stroke, type Box, type LinePoint } from '../ink/stroke';
-import { keep, pressureOf, timings, watchFrames } from '../ink/surface';
-import { isPen, setTools, tools } from '../ink/tools';
+import { clip, setClip } from '../ink/clipboard';
+import { drawInk, layered, shownColor } from '../ink/draw';
+import { cut, Ink, inside, moved, pack, touches, type Swipe } from '../ink/ink';
+import { grow, hits, join, newBox, outline, Stroke, type Box, type LinePoint } from '../ink/stroke';
+import { keep, pressureOf, timings, watchFrames, type Selection } from '../ink/surface';
+import { isPen, onTools, setTools, tools } from '../ink/tools';
 import { insertBlock } from './commands';
 import { boxOf, inkOf, Piece } from './ink-piece';
 import { jotsOf, JotStep, lineAt } from './jots';
@@ -35,7 +38,7 @@ interface Area { key: string; kind: 'jot' | 'side' | 'block' | 'small' | 'pad'; 
 interface Action { move(events: PointerEvent[]): void; end(cancelled: boolean): void }
 interface InkAttrs { id: string; strokes: StrokeRec[]; h: number; small: boolean }
 export interface PadAt { x: number; y: number; w: number; h: number }
-export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; roomMade: () => void }
+export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; roomMade: () => void; selected?: (s: Selection | null) => void }
 
 /** How a small picture of handwriting is scaled to fit in the text. */
 function smallShape(strokes: StrokeRec[]) {
@@ -80,6 +83,11 @@ export class InkLayer {
   private preview = new Map<string, StrokeRec[]>();   // what an eraser has left, while it is still down
   private stops: (() => void)[] = [];
   private frame = 0;
+  /** Strokes chosen with the lasso: the ids of the chosen strokes of each place. */
+  private chosen = new Map<string, Set<string>>();
+  private lifted = false;
+  private ring = document.createElement('div');
+  private told = 'null';
   /** Called when the page got another size, so that the bars around the text can follow. */
   moved = () => {};
   /** The mouse writes too, for a laptop without a pen. */
@@ -90,7 +98,10 @@ export class InkLayer {
   /** `root` holds everything, `scroller` scrolls, `body` is the page inside it, and `paperBeside` is the paper next to the text, which may be hidden. */
   constructor(public mode: InkStyle, private root: HTMLElement, private scroller: HTMLElement, private body: HTMLElement, private paperBeside: HTMLElement, private outside: InkOutside) {
     this.ink.className = 'ink-layer'; this.under.className = 'ink-layer under'; this.wet.className = 'wet over';
+    this.ring.className = 'selection'; this.ring.hidden = true; this.ring.append(document.createElement('i'));
+    this.ink.append(this.ring);
     body.append(this.under, this.ink); root.append(this.wet);
+    this.stops.push(onTools(() => { if (tools().tool !== 'lasso') this.select(null); }));
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => {
       root.addEventListener(type, f, { capture: true, passive: false }); this.stops.push(() => root.removeEventListener(type, f, { capture: true }));
     };
@@ -98,7 +109,8 @@ export class InkLayer {
     on('pointerup', e => this.up(e, false)); on('pointercancel', e => this.up(e, true));
     on('mousedown', e => { if (this.live) { e.preventDefault(); e.stopPropagation(); } });
     on('touchstart', this.touch);
-    on('touchmove', e => { if (this.live || stylus(e)) e.preventDefault(); });
+    // Only on the page: a pen moves a little while tapping a button, and Safari drops the tap when that move is stopped.
+    on('touchmove', e => { if (this.live || (stylus(e) && !onControl(e.target) && this.inside(e.target))) e.preventDefault(); });
     // A hand that landed before the pen must not count as a tap when it lifts.
     on('touchend', e => { for (const t of e.changedTouches) { const at = this.fingers.get(t.identifier); this.fingers.delete(t.identifier); if (at !== undefined && this.lastPen > at) e.preventDefault(); } });
     on('touchcancel', e => { for (const t of e.changedTouches) this.fingers.delete(t.identifier); });
@@ -133,7 +145,7 @@ export class InkLayer {
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, sel.to + 1 + text.length)).scrollIntoView());
           return true;
         },
-        handleDOMEvents: { focus: () => { this.typed = true; this.session++; this.outside.pen(false); return false; } },
+        handleDOMEvents: { focus: () => { this.typed = true; this.session++; this.select(null); this.outside.pen(false); return false; } },
       },
       // A copied block needs an id of its own, or opening the copy would open the first one.
       appendTransaction: (trs, _, state) => {
@@ -170,8 +182,8 @@ export class InkLayer {
   private toLayer(x: number, y: number): Point { const r = this.ink.getBoundingClientRect(); return { x: this.snap(x) - r.left, y: this.snap(y) - r.top }; }
   /** The place of an area's zero point on the screen. */
   private origin(a: Area): Point { const r = a.on.getBoundingClientRect(); return { x: r.left + a.x, y: r.top + a.y }; }
-  private onScreen(a: Area): Box | null {
-    const b = boxOf(a.strokes), o = this.origin(a);
+  private onScreen(a: Area, strokes = a.strokes): Box | null {
+    const b = boxOf(strokes), o = this.origin(a);
     return b && { x0: o.x + b.x0 * a.k, y0: o.y + b.y0 * a.k, x1: o.x + b.x1 * a.k, y1: o.y + b.y1 * a.k };
   }
   private find(): Area[] {
@@ -217,11 +229,12 @@ export class InkLayer {
     return { x: c.left, y: c.top };
   }
 
-  private soon() { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (!this.live) this.fill(); }); }
+  private soon() { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (!this.live) this.fill(); if (this.chosen.size) this.report(); }); }
   render() {
     if (!this.view || this.view.isDestroyed) return;
     this.areas = this.find();
     this.show();
+    if (this.chosen.size) this.select(this.chosen);   // undo can take chosen strokes away, and the page can move
   }
   private show() {
     const dark = isDark(), stay = new Set<string>();
@@ -270,7 +283,7 @@ export class InkLayer {
   penIn() {
     this.titleFor(true);
     if (this.typable) { this.typable = false; this.view.updateState(this.view.state); }
-    if (['lasso', 'text'].includes(tools().tool)) setTools({ tool: 'ball' });   // those are for notebooks
+    if (tools().tool === 'text') setTools({ tool: 'ball' });   // that is for slides
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
     this.outside.pen(true);
   }
@@ -288,7 +301,11 @@ export class InkLayer {
     this.root.setPointerCapture(e.pointerId);
     this.measure();
     const inPad = !!this.padEl?.contains(target), { tool } = tools(), p = at(e);
-    const action = this.room && !inPad ? this.makeRoom(p) : e.button === 5 || tool === 'eraser' ? this.erase(p, inPad) : this.write(e, isPen(tool) ? tool : 'ball', inPad);
+    let action: Action;
+    if (this.room && !inPad) action = this.makeRoom(p);
+    else if (e.button === 5 || tool === 'eraser') action = this.erase(p, inPad);
+    else if (tool === 'lasso') { const part = this.frameHit(p); if (!part) this.select(null); action = part ? this.drag(part, p) : this.lasso(p, inPad); }
+    else action = this.write(e, isPen(tool) ? tool : 'ball', inPad);
     this.live = { id: e.pointerId, action };
     this.wet.style.pointerEvents = 'auto';   // so the browser doesn't look through the whole page for what is under the pen
   };
@@ -513,8 +530,8 @@ export class InkLayer {
     return { area: this.areas.find(a => a.key === (small ? 'pad' : id))!, first };
   }
 
-  /** Saves new strokes for these places, as one step to undo. */
-  private commit(changes: { area: Area; strokes: StrokeRec[] }[], first?: Transaction, push = false) {
+  /** Saves new strokes for these places, as one step to undo. Blocks at `gone` are taken out. */
+  private commit(changes: { area: Area; strokes: StrokeRec[] }[], first?: Transaction, push = false, gone: number[] = []) {
     const { tr } = this.view.state, drop: Jot[] = [], add: Jot[] = [], now = new Map(jotsOf(this.view.state).map(j => [j.id, j]));
     for (const { area, strokes } of changes) {
       if (area.jot) { const old = now.get(area.jot.id); if (old) drop.push(old); if (strokes.length) add.push({ ...(old ?? area.jot), strokes }); continue; }
@@ -523,6 +540,10 @@ export class InkLayer {
       if (push && area.kind === 'block' && bottom + ROOM > area.h) tr.setNodeAttribute(area.pos, 'h', Math.ceil(bottom + ROOM));
     }
     if (drop.length || add.length) tr.step(new JotStep(drop, add));
+    for (const pos of [...gone].sort((a, b) => b - a)) {
+      const $pos = tr.doc.resolve(pos);
+      if ($pos.parent.childCount > 1) tr.delete(pos, pos + 1); else tr.replaceWith(pos, pos + 1, n.paragraph.create());
+    }
     if (first) tr.setMeta('appendedTransaction', first); else closeHistory(tr);
     this.view.dispatch(tr);
   }
@@ -585,6 +606,219 @@ export class InkLayer {
         view.dispatch(closeHistory(view.state.tr.insert(edge.pos, n.ink.create({ id: newId(), h: Math.round(to - edge.y) }))));
       },
     };
+  }
+
+  /* ---------- the lasso ---------- */
+  private lasso(start: Point, inPad: boolean): Action {
+    const loop = [start], box = newBox();
+    grow(box, start.x, start.y, 3);
+    return {
+      move: events => {
+        for (const e of events) {
+          const p = at(e), l = loop[loop.length - 1];
+          if (Math.hypot(p.x - l.x, p.y - l.y) < 2) continue;
+          loop.push(p); grow(box, p.x, p.y, 3);
+        }
+        this.drawWet(box, ctx => {
+          ctx.beginPath(); loop.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+          ctx.fillStyle = 'rgba(35,131,226,.08)'; ctx.fill();
+          ctx.strokeStyle = '#2383e2'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.stroke();
+        });
+      },
+      end: cancelled => {
+        this.clearWet();
+        if (cancelled || loop.length < 4) return;
+        const picked = new Map<string, Set<string>>();
+        for (const a of this.areas) {
+          if (inPad ? a.kind !== 'pad' : a.kind === 'pad' || a.kind === 'small') continue;
+          const o = this.origin(a), shape = loop.map(p => ({ x: (p.x - o.x) / a.k, y: (p.y - o.y) / a.k }));
+          const ids = a.strokes.filter(s => inside(inkOf(s), shape)).map(s => s.id);
+          if (ids.length) picked.set(a.key, new Set(ids));
+        }
+        this.select(picked);
+      },
+    };
+  }
+  private picked(a: Area) { const ids = this.chosen.get(a.key); return ids ? a.strokes.filter(s => ids.has(s.id)) : []; }
+  private groups() { return this.areas.map(a => ({ a, strokes: this.picked(a) })).filter(g => g.strokes.length); }
+  get hasSelection() { return this.chosen.size > 0; }
+  private chosenBox(): Box | null {
+    let box: Box | null = null;
+    for (const { a, strokes } of this.groups()) { const b = this.onScreen(a, strokes)!; box = box ? join(box, b) : b; }
+    return box;
+  }
+  /** Chooses these strokes, or none. Strokes that are gone are left out. */
+  private select(picked: Map<string, Set<string>> | null) {
+    const next = new Map<string, Set<string>>();
+    for (const a of this.areas) {
+      const ids = picked?.get(a.key), there = ids && a.strokes.filter(s => ids.has(s.id)).map(s => s.id);
+      if (there?.length) next.set(a.key, new Set(there));
+    }
+    this.chosen = next;
+    this.placeRing();
+    this.report();
+  }
+  clearSelection() { this.select(null); }
+  /** The selection on the screen, with room around it. */
+  private ringRect() {
+    const b = this.chosenBox(), pad = 6;
+    return b && { x: b.x0 - pad, y: b.y0 - pad, w: b.x1 - b.x0 + pad * 2, h: b.y1 - b.y0 + pad * 2 };
+  }
+  private placeRing(dx = 0, dy = 0, k = 1) {
+    const r = this.ringRect(), css = this.ring.style, parent = this.chosen.has('pad') && this.padEl ? this.padEl : this.ink;
+    this.ring.hidden = !r;
+    if (!r) return;
+    if (this.ring.parentElement !== parent) parent.append(this.ring);
+    const o = parent.getBoundingClientRect();
+    css.transform = `translate(${r.x - o.left + dx}px, ${r.y - o.top + dy}px)`; css.width = `${r.w * k}px`; css.height = `${r.h * k}px`;
+  }
+  /** Tells the page what is chosen, with its place in `root`. */
+  private report() {
+    const r = this.lifted ? null : this.ringRect(), groups = this.groups(), o = this.root.getBoundingClientRect();
+    const colors = new Set(groups.flatMap(g => g.strokes.map(s => s.color)));
+    const next: Selection | null = r && {
+      count: groups.reduce((sum, g) => sum + g.strokes.length, 0), color: colors.size === 1 ? [...colors][0] : null,
+      rect: { x: Math.round(r.x - o.left), y: Math.round(r.y - o.top), w: Math.round(r.w), h: Math.round(r.h) },
+    };
+    const key = JSON.stringify(next);
+    if (key !== this.told) { this.told = key; this.outside.selected?.(next); }
+  }
+  private frameHit({ x, y }: Point): 'move' | 'resize' | null {
+    const r = this.ringRect();
+    if (!r) return null;
+    if (Math.hypot(x - r.x - r.w, y - r.y - r.h) < 24) return 'resize';
+    return x > r.x - 8 && x < r.x + r.w + 8 && y > r.y - 8 && y < r.y + r.h + 8 ? 'move' : null;
+  }
+
+  /** The chosen strokes as they would be on the screen after moving by (dx, dy) and scaling by k around the corner of the selection. */
+  private onScreenAfter(groups: { a: Area; strokes: StrokeRec[] }[], b: Box, dx: number, dy: number, k: number) {
+    return groups.map(({ a, strokes }) => {
+      const o = this.origin(a), s = a.k * k, tx = b.x0 + (o.x - b.x0) * k + dx, ty = b.y0 + (o.y - b.y0) * k + dy;
+      return { a, strokes: strokes.map(r => ({ ...r, size: r.size * s, pts: moved(r.pts, tx, ty, s) })) };
+    });
+  }
+  /** Strokes on the screen, in the units of a place. */
+  private into(a: Area, strokes: StrokeRec[], fresh = false): StrokeRec[] {
+    const o = this.origin(a);
+    return strokes.map(r => ({ ...r, ...(fresh && { id: newId() }), size: r.size / a.k, pts: moved(r.pts, -o.x / a.k, -o.y / a.k, 1 / a.k) }));
+  }
+  private drag(part: 'move' | 'resize', start: Point): Action {
+    const groups = this.groups(), b = this.chosenBox()!, r = this.ringRect()!, dark = isDark();
+    const shown = groups.map(g => ({ o: this.origin(g.a), k: g.a.k, inks: layered(g.strokes.map(inkOf)) }));
+    let dx = 0, dy = 0, k = 1, started = false;
+    const draw = () => {
+      this.drawWet({ x0: b.x0 + dx - 4, y0: b.y0 + dy - 4, x1: b.x0 + dx + (b.x1 - b.x0) * k + 4, y1: b.y0 + dy + (b.y1 - b.y0) * k + 4 }, ctx => {
+        for (const g of shown) {
+          const s = g.k * k, res = s * this.dpr, tx = b.x0 + (g.o.x - b.x0) * k + dx, ty = b.y0 + (g.o.y - b.y0) * k + dy;
+          ctx.setTransform(res, 0, 0, res, (tx - this.left) * this.dpr, (ty - this.top) * this.dpr);
+          for (const ink of g.inks) drawInk({ ctx, res, x: 0, y: 0 }, ink, dark ? 'dark' : 'white');
+        }
+      });
+      this.placeRing(dx, dy, k);
+    };
+    return {
+      move: events => {
+        const p = at(events[events.length - 1]), mx = p.x - start.x, my = p.y - start.y;
+        if (!started) {
+          if (Math.hypot(mx, my) < 3) return;
+          started = true; this.lifted = true;
+          for (const g of groups) { const ids = this.chosen.get(g.a.key)!; this.preview.set(g.a.key, g.a.strokes.filter(s => !ids.has(s.id))); }
+          this.show(); this.report();
+        }
+        if (part === 'move') { dx = mx; dy = my; }
+        else k = Math.max(0.1, Math.min(12, ((r.w + mx) * r.w + (r.h + my) * r.h) / (r.w * r.w + r.h * r.h)));
+        draw();
+      },
+      end: cancelled => {
+        if (!started) return;
+        this.lifted = false; this.preview.clear(); this.clearWet();
+        if (cancelled) { this.show(); this.select(this.chosen); return; }
+        const screen = this.onScreenAfter(groups, b, dx, dy, k);
+        this.place(screen, this.near(screen, groups), groups);
+      },
+    };
+  }
+  /**
+   * Puts strokes that are on the screen into the page, in groups by the place they came from.
+   * `stay` keeps each group in its place. Otherwise they go together to what is under them now,
+   * and `from` is taken out of where it was.
+   */
+  private place(screen: { a: Area; strokes: StrokeRec[] }[], stay: boolean, from: { a: Area; strokes: StrokeRec[] }[] = [], fresh = false) {
+    const all = screen.flatMap(g => g.strokes), box = boxOf(all);
+    if (!box) return;
+    const picked = new Map<string, Set<string>>(), next = new Map<string, StrokeRec[]>(), ids = new Set(from.flatMap(g => g.strokes.map(s => s.id)));
+    let first: Transaction | undefined, target: Area | undefined;
+    if (stay) {
+      for (const g of screen) {
+        const mine = this.into(g.a, g.strokes, fresh), byId = new Map(mine.map(s => [s.id, s]));
+        next.set(g.a.key, fresh ? [...g.a.strokes, ...mine] : g.a.strokes.map(s => byId.get(s.id) ?? s));
+        picked.set(g.a.key, new Set(mine.map(s => s.id)));
+      }
+    } else {
+      const there = this.dropTarget(box);
+      first = there.first; target = there.area;
+      // Making a block can move everything after it, so the places are looked up again.
+      for (const g of from) { const a = this.areas.find(x => x.key === g.a.key); if (a) next.set(a.key, a.strokes.filter(s => !ids.has(s.id))); }
+      const mine = this.into(target, all, fresh);
+      next.set(target.key, [...(next.get(target.key) ?? target.strokes), ...mine]);
+      picked.set(target.key, new Set(mine.map(s => s.id)));
+    }
+    const changes: { area: Area; strokes: StrokeRec[] }[] = [], gone: number[] = [];
+    for (const [key, strokes] of next) {
+      const area = key === target?.key ? target : this.areas.find(a => a.key === key);
+      if (!area) continue;
+      // A block that was emptied by moving its handwriting away closes up.
+      if (area.kind === 'block' && !strokes.length && area !== target) gone.push(area.pos); else changes.push({ area, strokes });
+    }
+    this.commit(changes, first, true, gone);
+    this.select(picked);
+  }
+  /** Moved only a little: every group still touches where it was. The pop-up has nowhere else to go. */
+  private near(screen: { a: Area; strokes: StrokeRec[] }[], from: { a: Area; strokes: StrokeRec[] }[]) {
+    return screen.every((g, i) => g.a.kind === 'pad' || hits(boxOf(g.strokes)!, around(this.onScreen(from[i].a, from[i].strokes)!, 24, 24)));
+  }
+  /** Where something dropped on the screen belongs. */
+  private dropTarget(box: Box): { area: Area; first?: Transaction } {
+    const c = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, lane = this.lane?.getBoundingClientRect();
+    if (lane && c.x > lane.left - 6) return { area: this.closest(this.areas.filter(a => a.kind === 'side'), box, () => [14, 12]) ?? this.newJot(c, box, true) };
+    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return c.y > y && c.y < y + a.h; });
+    if (block) return { area: block };
+    const spot = this.emptyAt({ x: c.x, y: box.y0 });
+    if (spot instanceof Object) return this.newBlock(spot, false);
+    const above = spot === null ? undefined : this.areas.find(a => a.kind === 'block' && a.pos === spot);
+    if (above) return { area: above };
+    return { area: this.closest(this.areas.filter(a => a.kind === 'jot'), box, () => [12, 10]) ?? this.newJot(c, box, false) };
+  }
+  recolor(color: string) {
+    this.commit(this.groups().map(({ a }) => { const ids = this.chosen.get(a.key)!; return { area: a, strokes: a.strokes.map(s => ids.has(s.id) ? { ...s, color } : s) }; }));
+    this.select(this.chosen);
+  }
+  remove() {
+    const changes: { area: Area; strokes: StrokeRec[] }[] = [], gone: number[] = [];
+    for (const { a } of this.groups()) {
+      const ids = this.chosen.get(a.key)!, left = a.strokes.filter(s => !ids.has(s.id));
+      if (a.kind === 'block' && !left.length) gone.push(a.pos); else changes.push({ area: a, strokes: left });
+    }
+    this.chosen = new Map();
+    this.commit(changes, undefined, false, gone);
+    this.select(null);
+  }
+  duplicate() {
+    const groups = this.groups(), b = this.chosenBox();
+    if (b) this.place(this.onScreenAfter(groups, b, 14, 14, 1), true, [], true);
+  }
+  /** Copies the chosen strokes, at the size they have on the screen. */
+  copy() {
+    const groups = this.groups(), b = this.chosenBox();
+    if (b) setClip(this.onScreenAfter(groups, b, -b.x0, -b.y0, 1).flatMap(g => g.strokes).map(r => new Ink(r)));
+  }
+  /** Pastes in the middle of the screen, ready to be dragged into place. */
+  paste() {
+    const inks = clip(), box = inks.length ? inks.map(i => i.box).reduce(join) : null;
+    if (!box || !this.view) return;
+    const s = this.scroller.getBoundingClientRect(), x = s.left + s.width / 2 - (box.x1 - box.x0) / 2 - box.x0, y = s.top + s.height / 2 - (box.y1 - box.y0) / 2 - box.y0;
+    this.select(null);
+    this.place([{ a: this.areas[0], strokes: inks.map(i => ({ ...i.rec, pts: moved(i.rec.pts, x, y) })) }], false, [], true);
   }
 
   /* ---------- blocks and the pop-up ---------- */
