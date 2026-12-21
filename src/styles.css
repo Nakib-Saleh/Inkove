@@ -104,6 +104,7 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .books { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 20px; }
 .books a { display: block; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line), 0 1px 4px rgba(20, 20, 20, .06); }
 .books canvas { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; background: #fff; }
+.books canvas.wide { object-fit: contain; object-position: center; background: var(--desk); }
 .books li > div { display: flex; align-items: flex-start; margin-top: 6px; }
 .books p { flex: 1; min-width: 0; padding-top: 4px; }
 .books strong { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -145,6 +146,11 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .sheet { position: absolute; box-shadow: 0 0 0 1px rgba(20, 20, 20, .07), 0 1px 5px rgba(20, 20, 20, .08); }
 .sheet canvas { display: block; width: 100%; height: 100%; }
 .detail { position: absolute; pointer-events: none; }
+.marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.marks i { position: absolute; border-radius: 2px; }
+.marks .picked { background: rgba(35, 131, 226, .28); }
+.marks .found { background: rgba(255, 196, 0, .34); }
+.marks .now { background: rgba(255, 140, 0, .45); box-shadow: 0 0 0 2px rgba(255, 120, 0, .8); }
 .wet { position: absolute; left: 0; top: 0; pointer-events: none; }
 .world-end { position: absolute; left: -100px; width: 200px; padding-top: 24px; text-align: center; }
 .add-page { min-height: 42px; padding: 0 20px; border-radius: 21px; background: var(--float); color: var(--soft); font-weight: 500; box-shadow: 0 0 0 1px var(--line); }
@@ -159,6 +165,11 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .selbar { transform: translateX(-50%); }
 .selbar .dot { width: 20px; height: 20px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }
 .selbar .under { position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); padding: 10px; border-radius: 11px; background: var(--float); box-shadow: var(--shadow); }
+.words button { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px; border-radius: 8px; font-weight: 500; }
+.findbar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; width: min(460px, calc(100% - 24px)); padding: 5px; border-radius: 12px; background: var(--float); box-shadow: var(--shadow); }
+.findbar input { flex: 1; min-width: 0; height: 38px; border-color: transparent; background: none; }
+.findbar input::-webkit-search-cancel-button { display: none; }
+.findbar span { flex: none; padding: 0 8px; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .paste { left: 50%; top: 12px; transform: translateX(-50%); min-height: 40px; padding: 0 16px; font-weight: 500; }
 
 /* pages */
@@ -199,6 +210,9 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .patterns .lined { background-image: repeating-linear-gradient(var(--p) 0 9px, var(--r) 9px 10px); }
 .patterns .grid { background-image: repeating-linear-gradient(transparent 0 7px, var(--r) 7px 8px), repeating-linear-gradient(90deg, transparent 0 7px, var(--r) 7px 8px); }
 .patterns .dotted { background-image: radial-gradient(circle at 4px 4px, var(--r) 1.2px, transparent 1.5px); background-size: 8px 8px; }
+.patterns .space { background: linear-gradient(#b9c6da, #b9c6da) no-repeat 0 0 / 100% 100% #fff; }
+.patterns .space.right { background-size: 64% 100%; }
+.patterns .space.below { background-size: 100% 58%; }
 .line input { width: 18px; height: 18px; accent-color: var(--blue); margin: 0; }
 
 dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 0; border-radius: 14px; background: var(--float); color: var(--text); box-shadow: var(--shadow); overflow: auto; }
@@ -221,6 +235,10 @@ dialog::backdrop { background: rgba(15, 15, 15, .32); }
 .picker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker em { margin-left: auto; font-style: normal; font-size: 13px; color: var(--faint); white-space: nowrap; }
 .toast { position: fixed; z-index: 30; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; background: #2f2e2b; color: #fff; box-shadow: var(--shadow); }
+.toast.busy::before { content: ''; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.drop { position: fixed; inset: 10px; z-index: 40; display: grid; place-items: center; border: 2px dashed var(--blue); border-radius: 16px; background: color-mix(in srgb, var(--bg) 82%, transparent); pointer-events: none; }
+.drop p { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
 .toast.problem { background: #9c2a22; }
 .toast button { flex: none; min-height: 32px; padding: 0 10px; border-radius: 6px; font-weight: 600; background: rgba(255, 255, 255, .16); }
 

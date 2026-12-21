@@ -6,6 +6,14 @@ import { pagesOf, save, strokesOf } from './db';
 import { getItem, rememberPaper, update } from './library';
 import { A4, newId, type PageRec, type Paper } from './types';
 
+/** Where a slide has room for notes. */
+export type Space = 'none' | 'right' | 'below';
+export function spaceOf({ w, h, slide }: PageRec): Space {
+  return !slide || (w <= slide.w && h <= slide.h) ? 'none' : w > slide.w ? 'right' : 'below';
+}
+// Slides are light, so the paper around them is too. Otherwise dark ink would be shown lightened on both.
+const besideSlide = (paper: Paper): Paper => paper.color === 'dark' ? { ...paper, color: 'white' } : paper;
+
 /** What changed on a page. `added` is set when ink was only put on top of what was there. */
 export interface InkChange { page: string; box: Box; added?: Ink[] }
 /** A place on a page, so the screen can go there. */
@@ -142,7 +150,7 @@ export class Notebook {
   }
   addPage(after = this.pages.length - 1): PageRec {
     const base = this.pages[after] ?? this.pages[this.pages.length - 1];
-    const page: PageRec = { id: newId(), notebook: this.id, order: this.orderAfter(after), w: base?.w ?? A4.w, h: base?.h ?? A4.h, paper: base?.paper ?? this.paper };
+    const page: PageRec = { id: newId(), notebook: this.id, order: this.orderAfter(after), w: base?.w ?? A4.w, h: base?.h ?? A4.h, paper: base && !base.slide ? base.paper : this.paper };
     this.insert(page, []);
     return page;
   }
@@ -165,7 +173,7 @@ export class Notebook {
     const page = this.page(id);
     if (!page) return;
     const inks = await this.load(id);
-    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId() } : null;
+    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined } : null;
     const remove = () => {
       if (spare) this.inks.set(spare.id, []);
       const rest = this.pages.filter(p => p.id !== id);
@@ -193,9 +201,26 @@ export class Notebook {
   setPaper(ids: string[], paper: Paper) {
     const old = new Map(this.pages.filter(p => ids.includes(p.id)).map(p => [p.id, p.paper]));
     const apply = (of: (p: PageRec) => Paper) => this.setPages(this.pages.map(p => old.has(p.id) ? { ...p, paper: of(p) } : p));
-    apply(() => paper);
+    const next = (p: PageRec) => p.slide ? besideSlide(paper) : paper;
+    apply(next);
     rememberPaper(paper);
     update(this.id, { paper });
-    this.remember({ undo: () => apply(p => old.get(p.id)!), redo: () => apply(() => paper) });
+    this.remember({ undo: () => apply(p => old.get(p.id)!), redo: () => apply(next) });
+  }
+  /** Adds paper beside or below slides, half a slide wide. The slide and its ink stay where they are. */
+  setSpace(ids: string[], space: Space) {
+    const old = new Map(this.pages.filter(p => p.slide && ids.includes(p.id)).map(p => [p.id, { w: p.w, h: p.h }]));
+    const apply = (of: (p: PageRec) => { w: number; h: number }) => this.setPages(this.pages.map(p => old.has(p.id) ? { ...p, ...of(p) } : p));
+    const next = ({ slide }: PageRec) => ({ w: slide!.w * (space === 'right' ? 1.5 : 1), h: slide!.h + (space === 'below' ? slide!.w * 0.5 : 0) });
+    apply(next);
+    this.remember({ undo: () => apply(p => old.get(p.id)!), redo: () => apply(next), at: { page: ids[0] } });
+  }
+  /** Whether any of these pages has ink that is outside the paper, and so is hidden. */
+  async hidesInk(ids: string[]) {
+    for (const p of this.pages) if (ids.includes(p.id)) {
+      const inks = this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r));
+      if (inks.some(i => i.box.x0 > p.w || i.box.y0 > p.h)) return true;
+    }
+    return false;
   }
 }

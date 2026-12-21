@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Send, Upload } from 'lucide-react';
 import { makeBackup, restoreBackup } from '../data/backup';
 import { Dialog, count, notify } from './bits';
+import { handOver, size } from './files';
 import { sendReport } from '../report';
 
 export type Theme = 'system' | 'light' | 'dark';
@@ -11,21 +12,6 @@ export function applyTheme(theme: Theme) {
   const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#202020' : '#ffffff');
-}
-
-const size = (bytes: number) => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
-
-/** Hands a file to the person: the share sheet on iPad ("Save to Files"), a download elsewhere. */
-async function handOver(blob: Blob, name: string) {
-  const file = new File([blob], name, { type: blob.type });
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return true; }
-    catch (e) { if (e instanceof DOMException && e.name === 'AbortError') return false; }   // closed the share sheet
-  }
-  const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement('a'), { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return true;
 }
 
 export function Settings({ onClose }: { onClose: () => void }) {
@@ -64,7 +50,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       </section>
       <section>
         <h3>Backup</h3>
-        <p>Your notes are stored only on this device{used ? ` (${size(used)})` : ''}. A backup is one file with everything in it. Keep a copy somewhere else, such as iCloud Drive or your laptop.</p>
+        <p>Your notes are stored only on this device{used ? ` (${size(used)})` : ''}. A backup is one file with everything in it, including your PDFs. Keep a copy somewhere else, such as iCloud Drive or your laptop.</p>
         <p className="quiet">{last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}` : 'No backup made yet.'}</p>
         <div className="row">
           {ready ? <button className="solid" onClick={() => void keep()}><Download size={17} strokeWidth={1.75} />Save the file ({size(ready.size)})</button>

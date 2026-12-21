@@ -1,14 +1,35 @@
 import { useEffect, useState } from 'react';
-import { PanelLeft } from 'lucide-react';
-import { useRoute } from './route';
+import { FileUp, PanelLeft } from 'lucide-react';
+import { getItem } from './data/library';
+import { useRoute, type Route } from './route';
 import { IconButton, Overlays } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { NotebookView } from './ui/NotebookView';
+import { addPdfs } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Settings } from './ui/Settings';
 import { Sidebar } from './ui/Sidebar';
 
 const narrow = () => innerWidth < 1000;
+
+/** Lets PDFs be dropped anywhere in the window. */
+function DropZone({ route }: { route: Route }) {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const drag = (e: DragEvent) => { if (files(e)) { e.preventDefault(); setOver(true); } };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault(); setOver(false);
+      const here = route.at === 'trash' ? undefined : getItem(route.id);
+      void addPdfs([...e.dataTransfer!.files], here ? here.kind === 'folder' ? here.id : here.parent : null);
+    };
+    addEventListener('dragover', drag); addEventListener('dragleave', leave); addEventListener('drop', drop);
+    return () => { removeEventListener('dragover', drag); removeEventListener('dragleave', leave); removeEventListener('drop', drop); };
+  }, [route]);
+  return over ? <div className="drop"><p><FileUp size={22} strokeWidth={1.75} />Drop to add as a notebook</p></div> : null;
+}
 
 export function App() {
   const route = useRoute(), [side, setSide] = useState(() => !narrow() && localStorage.getItem('sidebar') !== 'hidden');
@@ -39,6 +60,7 @@ export function App() {
       </main>
       {search && <SearchBox onClose={() => setSearch(false)} />}
       {settings && <Settings onClose={() => setSettings(false)} />}
+      <DropZone route={route} />
       <Overlays />
     </div>
   );

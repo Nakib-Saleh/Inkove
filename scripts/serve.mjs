@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const home = join(dirname(fileURLToPath(import.meta.url)), '..'), app = join(home, 'dist');
 const port = Number(process.env.PORT) || 8444, reports = process.env.REPORTS ?? join(home, 'test-reports.json');
 const MAX_BODY = 300_000;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.pfb': 'application/octet-stream', '.icc': 'application/octet-stream', '.bcmap': 'application/octet-stream' };
 
 function wifiAddress() {
   const found = Object.entries(networkInterfaces()).flatMap(([name, list]) =>

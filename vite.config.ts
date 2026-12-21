@@ -3,12 +3,24 @@ import { readdirSync, readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
-/** Lists every file of the app for the offline copy. A new list means a new version. */
+const PDFJS = 'node_modules/pdfjs-dist', version = (JSON.parse(readFileSync(`${PDFJS}/package.json`, 'utf8')) as { version: string }).version;
+
+/**
+ * Copies the fonts and image decoders that some PDFs need, and lists every file of the app for the
+ * offline copy. A new list means a new version. The tables for Chinese, Japanese and Korean fonts
+ * are copied too, but devices only fetch them when a PDF needs them.
+ */
 function offline(): Plugin {
   return {
-    name: 'offline', apply: 'build',
+    name: 'offline', apply: 'build', enforce: 'post',
     generateBundle(_, bundle) {
       const extra = readdirSync('public'), files = ['./', ...extra.map(f => `./${f}`), ...Object.keys(bundle).filter(f => f !== 'index.html').map(f => `./${f}`)];
+      for (const folder of ['standard_fonts', 'wasm', 'iccs', 'cmaps']) for (const f of readdirSync(`${PDFJS}/${folder}`)) {
+        if (/quickjs|nowasm/i.test(f)) continue;   // for scripts inside PDFs and for old browsers
+        const fileName = `pdf/${version}/${folder}/${f}`;
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(`${PDFJS}/${folder}/${f}`) });
+        if (folder !== 'cmaps' && !f.startsWith('LICENSE')) files.push(`./${fileName}`);
+      }
       const hash = createHash('sha256').update(files.join());
       for (const f of extra) hash.update(readFileSync(`public/${f}`));
       hash.update(readFileSync('index.html'));
@@ -18,5 +30,13 @@ function offline(): Plugin {
   };
 }
 
-// Relative addresses, so the app works from any folder on any host.
-export default defineConfig({ base: './', plugins: [react(), offline()], build: { target: 'safari17' } });
+export default defineConfig({
+  base: './',   // relative addresses, so the app works from any folder on any host
+  define: { __PDFJS__: JSON.stringify(version) },
+  plugins: [react(), offline()],
+  build: {
+    target: 'safari17', chunkSizeWarningLimit: 700,
+    // Some hosts do not know that .mjs files are scripts.
+    rollupOptions: { output: { assetFileNames: a => a.names[0]?.endsWith('.mjs') ? `assets/${a.names[0].slice(0, -4)}-[hash].js` : 'assets/[name]-[hash][extname]' } },
+  },
+});

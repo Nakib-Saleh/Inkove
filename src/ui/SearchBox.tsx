@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Folder, Notebook } from 'lucide-react';
+import { FileText, Folder, Notebook } from 'lucide-react';
 import { inTrash, trail, useItems } from '../data/library';
 import { go } from '../route';
 import { Dialog } from './bits';
@@ -21,7 +21,7 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
       <div className="picker">
         {found.map((item, i) => (
           <button key={item.id} className={i === on ? 'on' : ''} onClick={() => open(i)}>
-            {item.kind === 'folder' ? <Folder size={17} strokeWidth={1.75} /> : <Notebook size={17} strokeWidth={1.75} />}
+            {item.kind === 'folder' ? <Folder size={17} strokeWidth={1.75} /> : item.pdf ? <FileText size={17} strokeWidth={1.75} /> : <Notebook size={17} strokeWidth={1.75} />}
             <span>{nameOf(item)}</span><em>{trail(item).map(nameOf).join(' / ')}</em>
           </button>
         ))}

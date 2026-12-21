@@ -8,5 +8,9 @@ const run = name => new Promise(done => {
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)`); done(code !== 0); });
 });
-const failed = (await Promise.all((only.length ? only : ['writing', 'moving', 'crowded', 'long', 'library', 'backup', 'offline', 'newcomer']).map(run))).some(Boolean);
+const all = ['writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'pdf', 'slidetext', 'export', 'upgrade'], timed = ['crowded', 'long', 'slides'];
+const names = only.length ? only : [...all, ...timed];
+// The ones that measure speed run after the others, so that they do not measure each other's work.
+let failed = (await Promise.all(names.filter(n => !timed.includes(n)).map(run))).some(Boolean);
+for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;
 server.stop(); process.exit(failed ? 1 : 0);

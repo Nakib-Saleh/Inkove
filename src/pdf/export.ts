@@ -1,0 +1,164 @@
+// Turns a notebook into a PDF. Slides are copied from the original file, so their text can still
+// be selected and searched, and ink is written as shapes, so it stays sharp at any zoom.
+import { PDFDocument, PDFName, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { database, pagesOf, strokesOf } from '../data/db';
+import { getItem } from '../data/library';
+import type { PageRec, Paper } from '../data/types';
+import { EDGE, layered, PAPER, RULE_GAP, shownColor } from '../ink/draw';
+import { Ink, unpack } from '../ink/ink';
+import { simplify, trace, type Box, type Path } from '../ink/stroke';
+import { engine, scaleOf, withPdf } from './pdf';
+
+type Matrix = [number, number, number, number, number, number];
+const POINT = 72 / 96;   // PDF points per page unit, on plain paper
+const n = (v: number) => (Math.round(v * 100) / 100).toString();
+const rgb = (color: string) => {
+  const c = color.startsWith('#') ? [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255) : fromHsl(color);
+  return `${c.map(v => (Math.round(v * 1000) / 1000).toString()).join(' ')} rg\n`;
+};
+function fromHsl(color: string) {
+  const [h, s, l] = color.match(/[\d.]+/g)!.map(Number), a = s / 100 * Math.min(l / 100, 1 - l / 100);
+  return [0, 8, 4].map(k => { const t = (k + h / 30) % 12; return l / 100 - a * Math.max(-1, Math.min(t - 3, 9 - t, 1)); });
+}
+
+/** Writes an outline in the language of PDF pages. */
+class Shape implements Path {
+  out: string[] = [];
+  private open = false;
+  moveTo(x: number, y: number) { this.out.push(`${n(x)} ${n(y)} m`); this.open = true; }
+  lineTo(x: number, y: number) { this.out.push(`${n(x)} ${n(y)} l`); }
+  arc(x: number, y: number, r: number, from: number, to: number) {
+    const parts = Math.max(1, Math.ceil(Math.abs(to - from) / (Math.PI / 2) - 1e-6)), step = (to - from) / parts, k = 4 / 3 * Math.tan(step / 4) * r;
+    const at = (a: number) => [Math.cos(a), Math.sin(a)];
+    let [c, s] = at(from);
+    if (this.open) this.lineTo(x + r * c, y + r * s); else this.moveTo(x + r * c, y + r * s);
+    for (let i = 1; i <= parts; i++) {
+      const [c2, s2] = at(from + step * i);
+      this.out.push(`${n(x + r * c - k * s)} ${n(y + r * s + k * c)} ${n(x + r * c2 + k * s2)} ${n(y + r * s2 - k * c2)} ${n(x + r * c2)} ${n(y + r * s2)} c`);
+      c = c2; s = s2;
+    }
+  }
+  closePath() { this.out.push('h'); this.open = false; }
+}
+
+function paperShapes(paper: Paper, box: Box) {
+  const look = PAPER[paper.color], gap = RULE_GAP[paper.pattern], w = box.x1 - box.x0, h = box.y1 - box.y0;
+  const area = `${n(box.x0)} ${n(box.y0)} ${n(w)} ${n(h)} re\n`, out = [`q\n${area}W n\n${rgb(look.page)}${area}f\n`];
+  if (gap) {
+    out.push(rgb(look.rule));
+    const first = (v: number) => Math.max(1, Math.ceil(v / gap)) * gap;
+    if (paper.pattern === 'dotted') {
+      for (let y = first(box.y0); y < box.y1; y += gap) for (let x = first(box.x0); x < box.x1; x += gap) out.push(`${n(x - 0.8)} ${n(y - 0.8)} 1.6 1.6 re\n`);
+    } else {
+      for (let y = first(box.y0); y < box.y1; y += gap) out.push(`${n(box.x0)} ${n(y)} ${n(w)} 0.9 re\n`);
+      if (paper.pattern === 'grid') for (let x = first(box.x0); x < box.x1; x += gap) out.push(`${n(x)} ${n(box.y0)} 0.9 ${n(h)} re\n`);
+    }
+    out.push('f\n');
+  }
+  return `${out.join('')}Q\n`;
+}
+function inkShapes(inks: Ink[], page: PageRec) {
+  const out = [`q\n0 0 ${n(page.w)} ${n(page.h)} re\nW n\n`];
+  let marker = false, color = '';
+  for (const { rec } of layered(inks)) {
+    if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
+    if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
+    if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
+    const shape = new Shape();
+    trace(simplify(unpack(rec.pts), 0.06), 3, shape);
+    out.push(shape.out.join('\n'), '\nf\n');
+  }
+  return `${out.join('')}${marker ? 'Q\n' : ''}Q\n`;
+}
+
+export interface Exported { file: Blob; pictures: number }
+/** Makes the PDF. `pictures` counts slides that could only be added as a picture. */
+export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal): Promise<Exported> {
+  const pages = await pagesOf(notebook), db = await database(), { Util } = await engine();
+  const out = await PDFDocument.create(), { context } = out;
+  out.setTitle(getItem(notebook)?.title || 'Untitled'); out.setCreator('Inkove'); out.setProducer('Inkove');
+  const looks: [string, PDFRef][] = [
+    ['InkoveMarker', context.register(context.obj({ Type: 'ExtGState', BM: 'Multiply' }))],
+    ['InkoveSoft', context.register(context.obj({ Type: 'ExtGState', ca: 0.35 }))],
+  ];
+
+  // Copy all slides of one file together, so that fonts and pictures they share are added once.
+  // A slide that is used twice is copied on its own, because the two copies get different ink.
+  const copies = new Map<string, PDFPage>(), seen = new Set<string>();
+  for (const file of new Set(pages.flatMap(p => p.slide?.file ?? []))) {
+    const mine = pages.filter(p => p.slide?.file === file);
+    const once = mine.filter(p => { const k = `${file}:${p.slide!.page}`, fresh = !seen.has(k); seen.add(k); return fresh; }), again = mine.filter(p => !once.includes(p));
+    try {
+      const rec = await db.get('files', file);
+      if (!rec) continue;
+      // The empty password opens files that anyone may read but that forbid changes.
+      const source = await PDFDocument.load(rec.data, { password: rec.password ?? '', updateMetadata: false });
+      if (await withPdf(file, doc => doc.getPermissions())) await sameSteps(source, file, once.map(p => p.slide!.page));
+      for (const group of [once, ...again.map(p => [p])]) (await out.copyPages(source, group.map(p => p.slide!.page - 1))).forEach((copy, i) => copies.set(group[i].id, copy));
+    } catch (error) { console.warn('Adding slides as pictures instead:', error); }
+  }
+
+  let pictures = 0;
+  for (const [i, page] of pages.entries()) {
+    stop.throwIfAborted();
+    progress(i, pages.length);
+    const inks = (await strokesOf(page.id)).map(r => new Ink(r)), { slide, w, h } = page;
+    let sheet = copies.get(page.id), place: Matrix = [POINT, 0, 0, -POINT, 0, h * POINT];   // page units to PDF points
+    let shapes = '';
+    if (slide && sheet) {
+      place = await withPdf(slide.file, async doc => {
+        const p = await doc.getPage(slide.page);
+        return Util.inverseTransform(p.getViewport({ scale: scaleOf(p, slide, 1) }).transform) as Matrix;
+      });
+      out.addPage(sheet);
+      if (w > slide.w || h > slide.h) {   // make the page larger, whichever way up it is stored
+        const at = (x: number, y: number) => [place[0] * x + place[2] * y + place[4], place[1] * x + place[3] * y + place[5]];
+        const [ax, ay] = at(0, 0), [bx, by] = at(w, h), box = [Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)] as const;
+        sheet.setMediaBox(...box); sheet.setCropBox(...box);
+      }
+    } else {
+      sheet = out.addPage([w * POINT, h * POINT]);
+      if (slide) {
+        pictures++;
+        const jpeg = await picture(page);
+        if (jpeg) sheet.drawImage(await out.embedJpg(jpeg), { x: 0, y: (h - slide.h) * POINT, width: slide.w * POINT, height: slide.h * POINT });
+      }
+    }
+    if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: 0, x1: w, y1: h });
+    else if (w > slide.w) shapes += `${paperShapes(page.paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n`;
+    else if (h > slide.h) shapes += `${paperShapes(page.paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n`;
+    if (inks.length) shapes += inkShapes(inks, page);
+    if (shapes) {
+      const { ExtGState } = sheet.node.normalizedEntries();
+      for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
+      sheet.node.addContentStream(context.register(context.flateStream(`q\n${place.map(v => v.toFixed(6)).join(' ')} cm\n${shapes}Q\n`)));
+    }
+    if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update
+  }
+  progress(pages.length, pages.length);
+  const bytes = await out.save({ objectsPerTick: 200 });
+  return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures };
+}
+
+/** A slide as a picture, for files that can be shown but not copied from. */
+function picture({ slide }: PageRec) {
+  return withPdf(slide!.file, async doc => {
+    const page = await doc.getPage(slide!.page), canvas = document.createElement('canvas');
+    const res = Math.min(2.2, Math.sqrt(8e6 / (slide!.w * slide!.h)));
+    canvas.width = Math.round(slide!.w * res); canvas.height = Math.round(slide!.h * res);
+    await page.render({ canvas, viewport: page.getViewport({ scale: scaleOf(page, slide!, res) }) }).promise;
+    const jpeg = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.88));
+    canvas.width = canvas.height = 0;
+    return jpeg?.arrayBuffer() ?? null;
+  }).catch((error: unknown) => { console.error(error); return null; });
+}
+
+/** Unlocking a few unusual files gives empty pages and no error, so the result is compared with the original. */
+async function sameSteps(unlocked: PDFDocument, file: string, pages: number[]) {
+  const { read } = await engine(), copy = await read((await unlocked.save()).slice().buffer).promise;
+  const steps = async (doc: PDFDocumentProxy, page: number) => (await (await doc.getPage(page)).getOperatorList()).fnArray.length;
+  try {
+    for (const page of pages) if (await steps(copy, page) !== await withPdf(file, doc => steps(doc, page))) throw new Error(`Page ${page} was not unlocked correctly.`);
+  } finally { void copy.loadingTask.destroy(); }
+}

@@ -16,10 +16,20 @@ export interface Item {
   trashed: number | null;
   /** Paper used for new pages. Notebooks only. */
   paper?: Paper;
+  /** True for a notebook that was made from a PDF. */
+  pdf?: boolean;
 }
 
+/** A PDF page shown on a sheet. It fills the sheet from the top left corner; any room left over is paper for notes. */
+export interface Slide { file: string; page: number; w: number; h: number }
+
 /** One sheet of a notebook. Sizes are in page units: 96 to the inch, so A4 is 794 x 1123. */
-export interface PageRec { id: string; notebook: string; order: number; w: number; h: number; paper: Paper }
+export interface PageRec { id: string; notebook: string; order: number; w: number; h: number; paper: Paper; slide?: Slide }
+
+/** An imported PDF, exactly as it was. Its id is made from its contents, so the same file is stored only once. */
+export interface FileRec { id: string; name: string; data: ArrayBuffer; password?: string }
+/** A small JPEG of a slide. It can always be made again. */
+export interface ThumbRec { id: string; data: ArrayBuffer }
 
 /** One pen stroke. `pts` holds x, y and width for every point, in page units. */
 export interface StrokeRec {

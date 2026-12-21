@@ -1,7 +1,7 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
 import { database, pagesOf, save } from './db';
-import { A4, newId, type Item, type PageRec, type Paper } from './types';
+import { A4, newId, type FileRec, type Item, type PageRec, type Paper, type ThumbRec } from './types';
 
 let items = new Map<string, Item>();
 let list: Item[] = [];
@@ -35,7 +35,7 @@ export function trail(item: Item): Item[] {
 export const inTrash = (item: Item) => !!item.trashed || trail(item).some(f => f.trashed);
 
 export const DEFAULT_PAPER: Paper = { pattern: 'lined', color: 'white' };
-const lastPaper = (): Paper => {
+export const lastPaper = (): Paper => {
   try { return JSON.parse(localStorage.getItem('paper') ?? '') as Paper; } catch { return DEFAULT_PAPER; }
 };
 export const rememberPaper = (paper: Paper) => localStorage.setItem('paper', JSON.stringify(paper));
@@ -53,6 +53,22 @@ export function create(kind: Item['kind'], parent: string | null): Item {
     void tx.objectStore('items').put(item);
     if (first) void tx.objectStore('pages').put(first);
   });
+  return item;
+}
+
+/** Adds a notebook made from a PDF. Either all of it is saved, or nothing. */
+export async function addPdfNotebook(title: string, parent: string | null, file: FileRec, pages: Omit<PageRec, 'id' | 'notebook' | 'order'>[], cover: ThumbRec | null) {
+  const now = Date.now();
+  const item: Item = { id: newId(), kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper: lastPaper(), pdf: true };
+  const ok = await save(['items', 'pages', 'files', 'thumbs'], tx => {
+    void tx.objectStore('files').put(file);
+    if (cover) void tx.objectStore('thumbs').put(cover);
+    void tx.objectStore('items').put(item);
+    pages.forEach((p, i) => void tx.objectStore('pages').put({ ...p, id: newId(), notebook: item.id, order: i + 1 }));
+  });
+  if (!ok) return null;
+  items.set(item.id, item);
+  changed();
   return item;
 }
 
@@ -91,10 +107,18 @@ export async function destroy(ids: string[]) {
   const db = await database();
   const pages = (await Promise.all(gone.map(pagesOf))).flat();
   const strokes = (await Promise.all(pages.map(p => db.getAllKeysFromIndex('strokes', 'page', p.id)))).flat();
-  const ok = await save(['items', 'pages', 'strokes'], tx => {
+  const ok = await save(['items', 'pages', 'strokes', 'files', 'thumbs'], tx => {
     for (const id of gone) void tx.objectStore('items').delete(id);
     for (const p of pages) void tx.objectStore('pages').delete(p.id);
     for (const s of strokes) void tx.objectStore('strokes').delete(s);
+    // PDFs go too, once no page of any notebook shows them.
+    void tx.objectStore('pages').getAll().then(async left => {
+      const used = new Set(left.map(p => p.slide?.file));
+      for (const id of await tx.objectStore('files').getAllKeys()) if (!used.has(id)) {
+        void tx.objectStore('files').delete(id);
+        void tx.objectStore('thumbs').delete(IDBKeyRange.bound(`${id}:`, `${id};`));
+      }
+    }).catch(() => {});   // `save` reports it
   });
   if (!ok) return;
   for (const id of gone) items.delete(id);

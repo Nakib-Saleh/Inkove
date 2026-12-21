@@ -47,6 +47,7 @@ t.ok('a palm that slid is put back when the pen lands', Math.abs(after.ty - befo
 t.ok('the stroke is kept with a palm on the screen', await inks() === 2);
 await c.touchAt('touchMove', [900, 560]); await c.touchAt('touchMove', [900, 500]);
 t.ok('the resting palm cannot scroll afterwards', Math.abs((await view()).ty - before.ty) < 0.6); await c.touchAt('touchEnd');
+await c.js('surface.lastPen = performance.now()');   // as if the pen lifted this moment
 await c.fingers([c.line(900, 700, 900, 640)], 60, { steps: 8 });
 t.ok('a hand that lands just after writing is ignored', Math.abs((await view()).ty - before.ty) < 0.6);
 await sleep(400);

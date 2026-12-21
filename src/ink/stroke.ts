@@ -182,11 +182,17 @@ export class Stroke {
 // One closed shape around the line. Filling it once gives clean, soft edges.
 // `step` is the longest straight piece allowed; use a smaller one when drawing zoomed in.
 export function outline(line: LinePoint[], step = 1.2) {
-  const path = new Path2D(), n = line.length;
-  if (!n) return path;
+  const path = new Path2D();
+  trace(line, step, path);
+  return path;
+}
+/** Where an outline is drawn: a canvas path, or a page of an exported PDF. */
+export type Path = Pick<Path2D, 'moveTo' | 'lineTo' | 'arc' | 'closePath'>;
+export function trace(line: LinePoint[], step: number, path: Path) {
+  if (!line.length) return;
   const circle = (p: LinePoint) => { path.moveTo(p.x + p.w / 2, p.y); path.arc(p.x, p.y, p.w / 2, 0, Math.PI * 2); };
   const pts = refine(line, step);
-  if (pts.length < 2) { circle(line[0]); return path; }
+  if (pts.length < 2) { circle(line[0]); return; }
   const left: number[] = [], right: number[] = [], last = pts.length - 1;
   let px = 0, py = 0;
   for (let i = 0; i <= last; i++) {
@@ -208,7 +214,6 @@ export function outline(line: LinePoint[], step = 1.2) {
   const b = pts[0], ba = Math.atan2(right[1] - b.y, right[0] - b.x);
   path.arc(b.x, b.y, b.w / 2, ba, ba + Math.PI);
   path.closePath();
-  return path;
 }
 
 /** Adds points along a Catmull-Rom curve where the line's points are far apart. */
@@ -225,4 +230,22 @@ export function refine(line: LinePoint[], step: number): LinePoint[] {
   }
   if (line.length) out.push(line[line.length - 1]);
   return out;
+}
+
+/** Leaves out points that make no visible difference, so that exported files stay small. */
+export function simplify(line: LinePoint[], tolerance: number): LinePoint[] {
+  if (line.length < 3) return line;
+  const keep = new Uint8Array(line.length), parts = [[0, line.length - 1]];
+  keep[0] = keep[line.length - 1] = 1;
+  for (let part = parts.pop(); part; part = parts.pop()) {
+    const [from, to] = part, a = line[from], b = line[to], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+    let worst = tolerance, at = 0;
+    for (let i = from + 1; i < to; i++) {
+      const p = line[i], t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+      const off = Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) + Math.abs(p.w - a.w - t * (b.w - a.w)) / 2;
+      if (off > worst) { worst = off; at = i; }
+    }
+    if (at) { keep[at] = 1; parts.push([from, at], [at, to]); }
+  }
+  return line.filter((_, i) => keep[i]);
 }

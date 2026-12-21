@@ -1,0 +1,41 @@
+// Finding, selecting, copying and highlighting the text on slides.
+import { checks, open, sleep } from './chrome.mjs';
+import { deck } from './deck.mjs';
+const c = await open(process.argv[2]), t = checks('slidetext');
+const at = (page, x, y) => c.js(`(() => { const v = surface.views[${page}], { tx, ty } = surface.view; return [tx + v.x + ${x} * surface.S + surface.left, ty + v.y + ${y} * surface.S + surface.topEdge]; })()`);
+const status = () => c.js(`document.querySelector('.findbar [role=status]').textContent`);
+await c.pick('Add a PDF', [await deck('Lecture.pdf', 30, { odd: true })]);
+await c.until('window.doc && surface.views[0].canvas', 'the slides', 15000);
+
+await c.click('Find in the slides'); await c.type('KINETIC  energy'); await sleep(200);
+await c.until(`/ of /.test(document.querySelector('.findbar [role=status]').textContent)`, 'results'); await c.until(`document.querySelector('.findbar [role=status]').textContent === '1 of 32'`, 'all results', 9000);
+t.ok('finds words on every slide, whatever the capitals and spaces', true);
+const box = await c.js(`(() => { const r = document.querySelector('.marks .now').getBoundingClientRect(), v = surface.views[0], p = v.el.getBoundingClientRect(); return [r.left - p.left, r.top - p.top, r.width, r.height].map(n => n / surface.view.s); })()`);
+t.ok('the mark is on the words', Math.abs(box[0] - 60) < 4 && box[1] > 185 && box[1] < 205 && box[2] > 140 && box[2] < 190 && box[3] > 20 && box[3] < 36, box.map(Math.round).join());
+await c.key('Enter'); await c.key('Enter'); await sleep(500);
+t.ok('Enter goes to the next one', await status() === '3 of 32' && await c.js(`(() => { const r = document.querySelector('.marks .now').getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight; })()`), await status());
+await c.click('Previous'); await c.click('Previous'); await c.click('Previous'); await sleep(500); t.ok('and it goes round from the first to the last', await status() === '32 of 32', await status());
+await c.js(`document.querySelector('.findbar input').select()`); await c.type('photosynthesis'); await c.until(`document.querySelector('.findbar [role=status]').textContent === 'Not found'`, 'the answer');
+await c.click('Close find'); t.ok('closing takes the marks away', await c.js(`!document.querySelector('.marks i')`));
+
+await c.js('surface.goTo(0)'); await sleep(500);
+await c.click('Select text on slides'); await sleep(400);
+let [x, y] = await at(0, 62, 165), [x2, y2] = await at(0, 300, 210);
+await c.draw(c.line(x, y, x2, y2), 200); await sleep(150);
+const words = await c.js(`surface.wordsText()`);
+t.ok('dragging selects across lines', /^The work done by a force\s+Kinetic energy is/.test(words), JSON.stringify(words));
+await c.shot('37-text.png');
+await c.js(`navigator.clipboard.writeText = async s => { window.copied = s; }`); await c.click('Copy');
+t.ok('and copies it', await c.js('window.copied') === words);
+await c.click('Highlight'); await sleep(150);
+t.ok('highlighting adds one highlighter stroke for each line', await c.js(`doc.ink(doc.pages[0].id).map(i => i.rec.pen).join()`) === 'marker,marker');
+await c.click('Undo'); t.ok('and one undo takes them away', await c.js('doc.ink(doc.pages[0].id).length') === 0);
+[x, y] = await at(0, 110, 210); await c.pen('mousePressed', x, y); await c.pen('mouseReleased', x, y); await sleep(100);
+t.ok('a tap selects one word', await c.js('surface.wordsText()') === 'Kinetic', await c.js('surface.wordsText()'));
+[x, y] = await at(0, 500, 480); await c.pen('mousePressed', x, y); await c.pen('mouseReleased', x, y); await sleep(100);
+t.ok('a tap away from the text selects nothing', await c.js('surface.wordsText()') === null);
+await c.js('surface.goTo(30)'); await sleep(900);
+[x, y] = await at(30, 90, 90); await c.pen('mousePressed', x, y); await c.pen('mouseReleased', x, y); await sleep(200);
+t.ok('works on a turned page', await c.js('surface.wordsText()') === 'Turned', JSON.stringify(await c.js('surface.wordsText()')));
+t.ok('an ordinary notebook has no text tool', await (async () => { await c.click('New notebook'); await c.until('!doc.pages[0].slide'); await sleep(150); return c.js(`!document.querySelector('[aria-label="Select text on slides"]') && !document.querySelector('[aria-label="Find in the slides"]') && JSON.parse(localStorage.tools).tool !== 'text'`); })());
+const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

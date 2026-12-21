@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { onSaveProblem } from './data/db';
+import { onSaveProblem, otherTab } from './data/db';
 import { loadLibrary } from './data/library';
 import { watchErrors } from './report';
 import { applyTheme, readTheme } from './ui/Settings';
@@ -19,10 +19,13 @@ onSaveProblem(error => {
   console.error(error);
   const full = error instanceof DOMException && error.name === 'QuotaExceededError';
   notify(full ? 'This device is out of storage, so your last change was not saved. Free some space, then make a backup.'
-    : 'Your last change could not be saved. Make a backup from Settings, then reopen the app.', undefined, true);
+    : 'Your last change could not be saved. Make a backup from Settings, then reopen the app.', undefined, 'problem');
 });
+// After an update, only one version of the app can use the notes at a time.
+otherTab.isNewer = () => notify('Inkove was updated in another tab. Reload this one to continue.', { label: 'Reload', run: () => location.reload() }, 'problem');
 
 const root = createRoot(document.getElementById('root')!);
+otherTab.mustClose = () => root.render(<div className="page"><div className="empty"><p>Inkove has been updated. Close your other Inkove tabs, and it will open here.</p></div></div>);
 loadLibrary().then(() => root.render(<App />), error => {
   console.error(error);
   root.render(<div className="page"><div className="empty"><p>Inkove could not open its storage. Private browsing can cause this. Your notes have not been changed.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>);

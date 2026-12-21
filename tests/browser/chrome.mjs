@@ -19,13 +19,16 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
   const target = (await (await fetch(`http://${address}/json`)).json()).find(t => t.type === 'page');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise(r => { ws.onopen = r; });
-  let id = 0; const wait = new Map(), errors = [];
+  let id = 0; const wait = new Map(), errors = [], heard = new Map();
   ws.onmessage = m => {
     const d = JSON.parse(m.data);
     if (d.id) { wait.get(d.id)?.(d); wait.delete(d.id); }
+    heard.get(d.method)?.(d.params);
+    if (d.method === 'Page.fileChooserOpened') chooser?.(d.params.backendNodeId);
     if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
     if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push(d.params.args.map(a => a.description ?? a.value).join(' '));
   };
+  let chooser = null;
   const send = (method, params = {}) => new Promise(r => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   const js = async code => {
     const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
@@ -71,11 +74,20 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     const [x, y] = await center(byLabel(label));
     await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60);
   };
+  /** Clicks something that opens a file picker, and picks these files. */
+  const pick = async (label, files) => {
+    await send('Page.setInterceptFileChooserDialog', { enabled: true });
+    const opened = new Promise(r => { chooser = r; });
+    await click(label);
+    const node = await Promise.race([opened, sleep(3000)]);
+    if (!node) throw new Error(`"${label}" did not open a file picker`);
+    await send('DOM.setFileInputFiles', { files, backendNodeId: node });
+  };
   const type = text => send('Input.insertText', { text });
   const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
   const shot = async name => { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, name), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')); };
   const close = async () => { await Promise.race([send('Browser.close'), sleep(1500)]); chrome.kill(); };
-  return { send, js, until, mouse, pen, draw, line, fingers, touchAt, click, byLabel, center, type, key, shot, close, errors };
+  return { send, on: (event, f) => heard.set(event, f), js, until, mouse, pen, draw, line, fingers, touchAt, click, pick, byLabel, center, type, key, shot, close, errors };
 }
 
 /** Starts the server that the iPad uses, on its own port and with its own report file. */

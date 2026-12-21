@@ -1,5 +1,5 @@
-// Draws paper and ink onto a canvas.
-import type { PageRec, Paper, PaperColor } from '../data/types';
+// Draws paper, slides and ink onto a canvas.
+import type { PageRec, Paper, PaperColor, Slide } from '../data/types';
 import type { Ink } from './ink';
 import { hits, type Box } from './stroke';
 
@@ -8,12 +8,17 @@ export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
   cream: { page: '#fbf6ea', rule: '#e5dcc6' },
   dark: { page: '#202124', rule: '#3b3d42' },
 };
-const RULE_GAP = { lined: 28, grid: 19, dotted: 19, blank: 0 };
+export const EDGE = '#c9ced6';
+export const RULE_GAP = { lined: 28, grid: 19, dotted: 19, blank: 0 };
 
 /** Where a page sits on a canvas: `res` canvas pixels per page unit, starting at (x, y). */
-export interface Target { ctx: CanvasRenderingContext2D; res: number; x: number; y: number }
-export const targetOf = (canvas: HTMLCanvasElement, res: number): Target =>
-  ({ ctx: canvas.getContext('2d')!, res, x: 0, y: 0 });
+export interface Target {
+  ctx: CanvasRenderingContext2D; res: number; x: number; y: number;
+  /** A picture of the slides alone, with exactly the same pixels as this canvas. */
+  base?: HTMLCanvasElement | null;
+}
+export const targetOf = (canvas: HTMLCanvasElement, res: number, base?: HTMLCanvasElement | null): Target =>
+  ({ ctx: canvas.getContext('2d')!, res, x: 0, y: 0, base });
 
 /** Dark ink would vanish on dark paper, so it is shown lighter there. The saved colour stays. */
 const lightened = new Map<string, string>();
@@ -52,6 +57,26 @@ export function drawPaper(t: Target, paper: Paper, box: Box) {
     for (let x = first(box.x0); x < box.x1 + gap; x += gap) ctx.fillRect(snap(x), box.y0, thick, box.y1 - box.y0);
 }
 
+/** Paper, and the slide on top of it. */
+export function drawSheet(t: Target, page: PageRec, box: Box) {
+  drawPaper(t, page.paper, box);
+  if (!page.slide) return;
+  if (t.base) drawSlide(t, t.base, page.slide, box);
+  const { w, h } = page.slide, thin = Math.max(1, Math.round(t.res)) / t.res;   // a line where the slide ends and the room for notes begins
+  t.ctx.fillStyle = EDGE;
+  if (page.w > w) t.ctx.fillRect(Math.round(w * t.res) / t.res, 0, thin, page.h);
+  else if (page.h > h) t.ctx.fillRect(0, Math.round(h * t.res) / t.res, page.w, thin);
+}
+function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: Slide, box: Box) {
+  const x0 = Math.max(0, Math.round(x + Math.max(0, box.x0) * res)), x1 = Math.min(base.width, Math.round(x + Math.min(slide.w, box.x1) * res));
+  const y0 = Math.max(0, Math.round(y + Math.max(0, box.y0) * res)), y1 = Math.min(base.height, Math.round(y + Math.min(slide.h, box.y1) * res));
+  if (x1 <= x0 || y1 <= y0) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);   // pixel for pixel, so text stays sharp
+  ctx.drawImage(base, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  ctx.restore();
+}
+
 /** Highlighter goes under the ink, so writing stays crisp. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
   const under = inks.filter(i => i.rec.pen === 'marker');
@@ -87,15 +112,24 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
   t.ctx.save();
   const area = clipTo(t, page, box);
   if (area) {
-    drawPaper(t, page.paper, area);
+    drawSheet(t, page, area);
     for (const ink of layered(inks)) if (hits(ink.box, area) && !skip?.has(ink)) drawInk(t, ink, page.paper.color);
   }
   t.ctx.restore();
 }
 
 /** A small picture of a page, `width` CSS pixels wide. */
-export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number) {
+export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), res = width * dpr / page.w;
+  let base: HTMLCanvasElement | null = null;
+  if (page.slide && picture) {
+    base = document.createElement('canvas');
+    base.width = Math.round(page.slide.w * res); base.height = Math.round(page.slide.h * res);
+    const ctx = base.getContext('2d')!;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(picture, 0, 0, base.width, base.height);
+  }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(page.h * res);
-  paint(targetOf(canvas, res), page, inks);
+  paint(targetOf(canvas, res, base), page, inks);
+  if (base) base.width = base.height = 0;
 }

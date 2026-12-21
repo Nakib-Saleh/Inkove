@@ -66,33 +66,37 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
 }
 
 /* ---------- messages and questions that any code can show ---------- */
-interface Note { id: number; text: string; action?: { label: string; run: () => void }; sticky?: boolean }
-interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; done: (answer: string | null) => void }
+/** `busy` stays until the next message, `problem` stays until it is closed. */
+type Kind = 'busy' | 'problem';
+interface Note { id: number; text: string; action?: { label: string; run: () => void }; kind?: Kind }
+interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; inputType?: string; done: (answer: string | null) => void }
 let shown: { note: Note | null; ask: Ask | null } = { note: null, ask: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<typeof shown>) => { shown = { ...shown, ...next }; listeners.forEach(f => f()); };
 let timer = 0;
 
-export function notify(text: string, action?: Note['action'], sticky = false) {
+/** Shows a short message. Null takes the current one away. */
+export function notify(text: string | null, action?: Note['action'], kind?: Kind) {
   clearTimeout(timer);
+  if (text === null) { set({ note: null }); return; }
   const id = Date.now() + Math.random();
-  set({ note: { id, text, action, sticky } });
-  if (!sticky) timer = window.setTimeout(() => { if (shown.note?.id === id) set({ note: null }); }, action ? 7000 : 4000);
+  set({ note: { id, text, action, kind } });
+  if (!kind) timer = window.setTimeout(() => { if (shown.note?.id === id) set({ note: null }); }, action ? 7000 : 4000);
 }
 const ask = (a: Omit<Ask, 'done'>) => new Promise<string | null>(done => set({ ask: { ...a, done: v => { set({ ask: null }); done(v); } } }));
 /** Asks a yes/no question. */
 export const confirm = async (title: string, body: string, action: string) => (await ask({ title, body, action, danger: true })) !== null;
 /** Asks for a line of text. Gives null when cancelled. */
-export const prompt = (title: string, value: string, action = 'Save') => ask({ title, action, input: value });
+export const prompt = (title: string, value: string, action = 'Save', inputType = 'text') => ask({ title, action, input: value, inputType });
 
 export function Overlays() {
   const { note, ask: a } = useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => shown);
   return <>
     {note && createPortal(
-      <div className={`toast ${note.sticky ? 'problem' : ''}`} role="status">
+      <div className={`toast ${note.kind ?? ''}`} role="status">
         <span>{note.text}</span>
         {note.action && <button onClick={() => { note.action!.run(); set({ note: null }); }}>{note.action.label}</button>}
-        {note.sticky && <button onClick={() => set({ note: null })}>Close</button>}
+        {note.kind === 'problem' && <button onClick={() => set({ note: null })}>Close</button>}
       </div>, document.body)}
     {a && <Question key={a.title} ask={a} />}
   </>;
@@ -103,7 +107,7 @@ function Question({ ask: a }: { ask: Ask }) {
     <Dialog title={a.title} onClose={() => a.done(null)} className="small">
       <form onSubmit={e => { e.preventDefault(); a.done(value); }}>
         {a.body && <p>{a.body}</p>}
-        {a.input !== undefined && <input autoFocus value={value} placeholder="Untitled" aria-label={a.title} onFocus={e => e.target.select()} onChange={e => setValue(e.target.value)} />}
+        {a.input !== undefined && <input autoFocus type={a.inputType} autoComplete="off" value={value} placeholder={a.inputType === 'password' ? 'Password' : 'Untitled'} aria-label={a.title} onFocus={e => e.target.select()} onChange={e => setValue(e.target.value)} />}
         <div className="row end">
           <button type="button" className="plain" onClick={() => a.done(null)}>Cancel</button>
           <button type="submit" className={a.danger ? 'danger solid' : 'solid'}>{a.action}</button>

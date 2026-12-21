@@ -1,28 +1,67 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
-import { strFromU8, strToU8, unzip, zip, type AsyncZippable } from 'fflate';
+import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { database, pagesOf, save, saved, strokesOf } from './db';
 import { allItems, loadLibrary } from './library';
-import { newId, type Item, type PageRec, type StrokeRec } from './types';
+import { newId, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
-const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 1;
+const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 2;   // 2 added PDFs
 type PlainStroke = Omit<StrokeRec, 'pts' | 'page'> & { pts: number[] };
-interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[] }
+interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[] }
 
 const plain = ({ page: _, pts, ...rest }: StrokeRec): PlainStroke => ({ ...rest, pts: Array.from(pts, v => Math.round(v * 1000) / 1000) });
 
 export async function makeBackup(): Promise<Blob> {
   await saved();
   const items = allItems(), pages = (await Promise.all(items.filter(i => i.kind === 'notebook').map(i => pagesOf(i.id)))).flat();
-  const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages };
-  const files: AsyncZippable = { 'library.json': strToU8(JSON.stringify(head, null, 1)) };
-  for (const p of pages) {
-    const strokes = await strokesOf(p.id);
-    if (strokes.length) files[`ink/${p.id}.json`] = strToU8(JSON.stringify(strokes.map(plain)));
+  const db = await database(), files: Omit<FileRec, 'data'>[] = [];
+  // Finished parts are handed to the browser as blobs, so a library full of PDFs never has to fit in memory at once.
+  let parts: Uint8Array<ArrayBuffer>[] = [], problem: Error | null = null;
+  const blobs: Blob[] = [], seal = () => { if (parts.length) blobs.push(new Blob(parts)); parts = []; };
+  const zip = new Zip((error, part) => { if (error) problem = error; else parts.push(part as Uint8Array<ArrayBuffer>); });
+  const add = (name: string, data: Uint8Array, squeeze = true) => {
+    const entry = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
+    zip.add(entry); entry.push(data, true);
+  };
+  for (const id of new Set(pages.flatMap(p => p.slide?.file ?? []))) {
+    const rec = await db.get('files', id);
+    if (!rec) continue;
+    const { data, ...about } = rec;
+    files.push(about);
+    add(`pdf/${id}.pdf`, new Uint8Array(data), false);
+    seal();
   }
-  const data = await new Promise<Uint8Array>((ok, fail) => zip(files, { level: 6 }, (e, d) => e ? fail(e) : ok(d)));
-  return new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/zip' });
+  const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files };
+  add('library.json', strToU8(JSON.stringify(head, null, 1)));
+  for (const [i, p] of pages.entries()) {
+    const strokes = await strokesOf(p.id);
+    if (strokes.length) add(`ink/${p.id}.json`, strToU8(JSON.stringify(strokes.map(plain))));
+    if (i % 20 === 19) { seal(); await new Promise(r => setTimeout(r)); }   // let the screen update
+  }
+  zip.end(); seal();
+  if (problem) throw problem as Error;
+  return new Blob(blobs, { type: 'application/zip' });
+}
+
+/** Lists the files in a .zip. Each is read only when asked for, so large backups do not fill the memory. */
+async function readZip(zip: Blob) {
+  const view = async (from: number, to: number) => new DataView(await zip.slice(from, to).arrayBuffer());
+  const start = Math.max(0, zip.size - 65_557), tail = await view(start, zip.size), out = new Map<string, () => Promise<Uint8Array>>();
+  let end = tail.byteLength - 22;
+  while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('No list of files');
+  const size = tail.getUint32(end + 12, true), at = tail.getUint32(end + 16, true), list = await view(at, at + size);
+  for (let i = 0; i + 46 <= list.byteLength && list.getUint32(i, true) === 0x02014b50; ) {
+    const method = list.getUint16(i + 10, true), packed = list.getUint32(i + 20, true), full = list.getUint32(i + 24, true), name = list.getUint16(i + 28, true), offset = list.getUint32(i + 42, true);
+    out.set(strFromU8(new Uint8Array(list.buffer, i + 46, name)), async () => {
+      const local = await view(offset, offset + 30), from = offset + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+      const data = new Uint8Array(await zip.slice(from, from + packed).arrayBuffer());
+      return method ? inflateSync(data, { out: new Uint8Array(full) }) : data;
+    });
+    i += 46 + name + list.getUint16(i + 30, true) + list.getUint16(i + 32, true);
+  }
+  return out;
 }
 
 export interface Restored { added: number; copies: number; same: number }
@@ -32,11 +71,10 @@ export interface Restored { added: number; copies: number; same: number }
  * exists on this device but differs from the backup is added as a separate copy.
  */
 export async function restoreBackup(file: Blob): Promise<Restored> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const files = await new Promise<Record<string, Uint8Array>>((ok, fail) => unzip(bytes, (e, d) => e ? fail(e) : ok(d)))
-    .catch(() => { throw new Error('This file is not an Inkove backup.'); });
-  if (!files['library.json']) throw new Error('This file is not an Inkove backup.');
-  const head = JSON.parse(strFromU8(files['library.json'])) as Contents;
+  const files = await readZip(file).catch(() => { throw new Error('This file is not an Inkove backup.'); });
+  const list = files.get('library.json');
+  if (!list) throw new Error('This file is not an Inkove backup.');
+  const head = JSON.parse(strFromU8(await list())) as Contents;
   if (head.format !== FORMAT && head.format !== OLD_FORMAT) throw new Error('This file is not an Inkove backup.');
   if (head.version > VERSION) throw new Error('This backup comes from a newer version of Inkove. Update the app first.');
 
@@ -52,10 +90,11 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       continue;
     }
     const itsPages = head.pages.filter(p => p.notebook === item.id);
-    const ink = new Map(itsPages.map(p => {
-      const f = files[`ink/${p.id}.json`];
-      return [p.id, f ? JSON.parse(strFromU8(f)) as PlainStroke[] : []];
-    }));
+    const ink = new Map<string, PlainStroke[]>();
+    for (const p of itsPages) {
+      const f = files.get(`ink/${p.id}.json`);
+      ink.set(p.id, f ? JSON.parse(strFromU8(await f())) as PlainStroke[] : []);
+    }
     if (existing && await sameInk(item.id, itsPages, ink)) { result.same++; continue; }
     if (!existing) {
       items.push({ ...item, parent });
@@ -73,6 +112,14 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.copies++;
     }
   }
+  // PDFs first, one by one. If something fails later, they are only extra files that no page shows.
+  const about = new Map(head.files?.map(f => [f.id, f]));
+  for (const id of new Set(pages.flatMap(p => p.slide?.file ?? []))) {
+    const f = files.get(`pdf/${id}.pdf`);
+    if (!f || await db.getKey('files', id)) continue;
+    const rec: FileRec = { name: 'PDF', ...about.get(id), id, data: (await f()).slice().buffer as ArrayBuffer };
+    if (!await save(['files'], tx => { void tx.objectStore('files').put(rec); })) throw new Error('The backup could not be saved on this device. Nothing was changed.');
+  }
   const ok = await save(['items', 'pages', 'strokes'], tx => {
     for (const i of items) void tx.objectStore('items').put(i);
     for (const p of pages) void tx.objectStore('pages').put(p);
@@ -86,7 +133,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
 // Strokes never change once written, so the same ids in the same places mean the same notebook.
 async function sameInk(notebook: string, pages: PageRec[], ink: Map<string, PlainStroke[]>) {
   const mine = await pagesOf(notebook);
-  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => p.id + p.paper.pattern + p.paper.color).join();
+  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => [p.id, p.paper.pattern, p.paper.color, p.w, p.h, p.slide?.file, p.slide?.page].join(':')).join();
   if (key(mine) !== key(pages)) return false;
   for (const p of mine) {
     const ids = new Set((await strokesOf(p.id)).map(s => s.id)), theirs = ink.get(p.id)!;

@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import type { Pen } from '../data/types';
 
-export type Tool = Pen | 'eraser' | 'lasso';
+/** `text` selects words on a slide. */
+export type Tool = Pen | 'eraser' | 'lasso' | 'text';
 export interface PenLook { color: string; size: number }
 export interface Favourite extends PenLook { pen: Pen }
 export interface Tools {

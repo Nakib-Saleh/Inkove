@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, type LucideIcon } from 'lucide-react';
+import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { INK_COLORS, isPen, MARKER_COLORS, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, Popover, type Anchor } from './bits';
@@ -7,6 +7,7 @@ import { anchorOf, Popover, type Anchor } from './bits';
 const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
   { tool: 'ball', label: 'Ballpoint', icon: PenLine }, { tool: 'fountain', label: 'Fountain pen', icon: PenTool },
   { tool: 'marker', label: 'Highlighter', icon: Highlighter }, { tool: 'eraser', label: 'Eraser', icon: Eraser }, { tool: 'lasso', label: 'Select with lasso', icon: Lasso },
+  { tool: 'text', label: 'Select text on slides', icon: TextSelect },
 ];
 const labelOf = (pen: Pen) => TOOLS.find(t => t.tool === pen)!.label;
 
@@ -35,17 +36,17 @@ function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPic
   );
 }
 
-export function Toolbar() {
+export function Toolbar({ slides }: { slides: boolean }) {
   const t = useTools(), [open, setOpen] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
     if (tool !== t.tool) { setTools({ tool }); setOpen(null); return; }
-    setOpen(tool === 'lasso' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
+    setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
   const now: Favourite | null = isPen(t.tool) ? { pen: t.tool, ...t.pens[t.tool] } : null;
   const starred = !!now && t.favourites.some(f => sameLook(f, now));
   return (
     <div className="tools" role="toolbar" aria-label="Pens and tools">
-      {TOOLS.map(({ tool, label, icon: Icon }) => (
+      {TOOLS.filter(({ tool }) => slides || tool !== 'text').map(({ tool, label, icon: Icon }) => (
         <button key={tool} className="icon tool" aria-label={label} title={label} aria-pressed={tool === t.tool} onClick={e => pick(tool, e.currentTarget)}>
           <Icon size={20} strokeWidth={1.75} />{isPen(tool) && <i style={{ background: t.pens[tool].color }} />}
         </button>

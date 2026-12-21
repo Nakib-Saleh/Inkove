@@ -1,25 +1,37 @@
 // Everything is stored on the device, one record per folder, page and stroke. Saving a stroke
 // writes only that stroke, so a full notebook saves as fast as an empty one.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
-import type { Item, PageRec, StrokeRec } from './types';
+import type { FileRec, Item, PageRec, StrokeRec, ThumbRec } from './types';
 
 interface Schema extends DBSchema {
   items: { key: string; value: Item };
   pages: { key: string; value: PageRec; indexes: { notebook: string } };
   strokes: { key: string; value: StrokeRec; indexes: { page: string } };
+  files: { key: string; value: FileRec };
+  thumbs: { key: string; value: ThumbRec };
 }
-type Store = 'items' | 'pages' | 'strokes';
+type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs';
 export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
 
 // The app's first name. Never change it: notes that are already saved would seem to disappear.
 const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
-export const database = () => opened ??= openDB<Schema>(NAME, 1, {
-  upgrade(db) {
-    db.createObjectStore('items', { keyPath: 'id' });
-    db.createObjectStore('pages', { keyPath: 'id' }).createIndex('notebook', 'notebook');
-    db.createObjectStore('strokes', { keyPath: 'id' }).createIndex('page', 'page');
+/** What to do when another tab has a different version of the app open. */
+export const otherTab = { mustClose: () => {}, isNewer: () => {} };
+export const database = () => opened ??= openDB<Schema>(NAME, 2, {
+  upgrade(db, old) {
+    if (old < 1) {
+      db.createObjectStore('items', { keyPath: 'id' });
+      db.createObjectStore('pages', { keyPath: 'id' }).createIndex('notebook', 'notebook');
+      db.createObjectStore('strokes', { keyPath: 'id' }).createIndex('page', 'page');
+    }
+    if (old < 2) {
+      db.createObjectStore('files', { keyPath: 'id' });
+      db.createObjectStore('thumbs', { keyPath: 'id' });
+    }
   },
+  blocked() { otherTab.mustClose(); },
+  blocking(_, __, event) { (event.target as IDBDatabase).close(); otherTab.isNewer(); },
   // Safari can close the database while the app is in the background. Open it again when needed.
   terminated() { opened = undefined; },
 });

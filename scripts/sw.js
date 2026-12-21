@@ -1,13 +1,30 @@
 // Keeps the whole app on the device. __FILES__ and __VERSION__ are filled in by the build.
 // Notes are not handled here: they live in the device's database.
 const CACHE = 'inkove-__VERSION__', FILES = __FILES__;
-self.addEventListener('install', e => e.waitUntil(
-  // Skip the browser's own cache, so files from two versions can never be mixed.
-  caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+// These names change whenever the contents do, so a copy from an older version is still right.
+const lasting = f => /\/(assets|pdf)\//.test(f);
+async function install() {
+  const cache = await caches.open(CACHE);
+  await Promise.all(FILES.map(async f => {
+    const old = lasting(f) && await caches.match(f);
+    if (old) return cache.put(f, old);
+    // Skip the browser's own cache, so files from two versions can never be mixed.
+    const got = await fetch(new Request(f, { cache: 'reload' }));
+    if (!got.ok) throw new Error(`${f}: ${got.status}`);
+    return cache.put(f, got);
+  }));
+}
+self.addEventListener('install', e => e.waitUntil(install().then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('inkove-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   const key = e.request.mode === 'navigate' ? './' : e.request;
-  e.respondWith(caches.open(CACHE).then(c => c.match(key, { ignoreSearch: true })).then(hit => hit ?? fetch(e.request)));
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE), hit = await cache.match(key, { ignoreSearch: true });
+    if (hit) return hit;
+    const got = await fetch(e.request);
+    if (got.ok && /\/pdf\//.test(e.request.url)) e.waitUntil(cache.put(e.request, got.clone()));   // fetched once, then kept
+    return got;
+  })());
 });

@@ -1,11 +1,11 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Ellipsis, FilePlus2, Trash2, X } from 'lucide-react';
+import { Copy, Ellipsis, FileDown, FilePlus2, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
 import { anchorOf, IconButton, Menu, notify, type Anchor } from './bits';
 import { PageThumb } from './Thumb';
 
-export function Pages({ doc, current, onGo, onClose }: { doc: Notebook; current: number; onGo: (index: number) => void; onClose: () => void }) {
+export function Pages({ doc, current, onGo, onExport, onClose }: { doc: Notebook; current: number; onGo: (index: number) => void; onExport: () => void; onClose: () => void }) {
   const list = useRef<HTMLOListElement>(null), [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   const held = useRef<{ id: string; pointer: number; x: number; y: number; timer: number; on: boolean } | null>(null);
@@ -58,7 +58,7 @@ export function Pages({ doc, current, onGo, onClose }: { doc: Notebook; current:
   const index = menu ? doc.pages.findIndex(p => p.id === menu.id) : -1;
   return (
     <aside className="overview" aria-label="Pages">
-      <header><h2>Pages</h2><IconButton icon={FilePlus2} label="Add page at the end" onClick={() => { doc.addPage(); onGo(doc.pages.length - 1); }} /><IconButton icon={X} label="Close pages" onClick={onClose} /></header>
+      <header><h2>Pages</h2><IconButton icon={FilePlus2} label="Add page at the end" onClick={() => { doc.addPage(); onGo(doc.pages.length - 1); }} /><IconButton icon={FileDown} label="Export as PDF" onClick={onExport} /><IconButton icon={X} label="Close pages" onClick={onClose} /></header>
       <ol ref={list} onPointerMove={move} onPointerUp={() => up(false)} onPointerCancel={() => up(true)}>
         {pages.map((p, i) => (
           <li key={p.id} className={`${i === current && !drag ? 'on' : ''} ${drag?.id === p.id ? 'dragged' : ''}`}>
@@ -69,7 +69,7 @@ export function Pages({ doc, current, onGo, onClose }: { doc: Notebook; current:
       </ol>
       {doc.pages.length > 1 && <p className="hint">Hold and drag a page to move it.</p>}
       {menu && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} items={[
-        { label: 'Add page after', icon: FilePlus2, run: () => { doc.addPage(index); onGo(index + 1); } },
+        { label: 'Add blank page after', icon: FilePlus2, run: () => { doc.addPage(index); onGo(index + 1); } },
         { label: 'Duplicate', icon: Copy, run: () => void doc.duplicatePage(menu.id) },
         null,
         { label: 'Delete page', icon: Trash2, danger: true, run: () => void doc.deletePage(menu.id).then(() => notify('Page deleted', { label: 'Undo', run: () => doc.undo() })) },

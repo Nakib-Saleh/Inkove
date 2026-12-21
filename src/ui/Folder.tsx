@@ -1,10 +1,11 @@
-import { Ellipsis, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, Trash2 } from 'lucide-react';
+import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, Trash2 } from 'lucide-react';
 import { childrenOf, destroy, getItem, inTrash, restore, trail, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { link } from '../route';
 import { anchorOf, confirm, count, IconButton, notify, when } from './bits';
 import { HomeScreenNote } from './HomeScreenNote';
 import { nameOf, newItem, routeOf, useItemMenu } from './items';
+import { pickPdf } from './pdf';
 import { Cover } from './Thumb';
 
 export function Trail({ item }: { item: Item }) {
@@ -24,6 +25,7 @@ export function Folder({ id }: { id: string | null }) {
         {folder && <IconButton icon={Ellipsis} label="Folder actions" onClick={e => menu.open(folder, anchorOf(e.currentTarget))} />}
         <span className="grow" />
         <button className="plain" onClick={() => void newItem('folder', id)}><FolderPlus size={17} strokeWidth={1.75} />New folder</button>
+        <button className="plain" onClick={() => pickPdf(id)}><FileUp size={17} strokeWidth={1.75} />Add a PDF</button>
         <button className="solid" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
       </div>
       {!folder && <HomeScreenNote hasNotes={all.length > 0} />}

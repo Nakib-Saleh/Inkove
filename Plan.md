@@ -2,13 +2,13 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phase 1 is built and being tried on the iPad, at https://nakib-saleh.github.io/Inkove/
+**Now:** Phases 1 and 2 are done and online at https://nakib-saleh.github.io/Inkove/. Phase 3 is next.
 
 | Phase | What you get | Status |
 |---|---|---|
 | 0. Pen test | Proof that writing feels good in the browser | Done |
-| 1. Notebooks | Handwritten notebooks in folders | Trying on the iPad |
-| 2. PDFs and slides | Write on your teacher's slides | |
+| 1. Notebooks | Handwritten notebooks in folders | Done |
+| 2. PDFs and slides | Write on your teacher's slides | Done |
 | 3. Typed pages | Notion-style pages and `.md` import | |
 | 4. Typing and handwriting together | One page where you type and write freely, quick sketch | |
 | 5. Sync | The same notes on iPad and laptop | |
@@ -42,14 +42,12 @@ All handwriting is the same thing at different sizes. A quick sketch, a diagram 
 - [x] Wobbly and pixelated lines fixed
 - [x] Decision: build a web app, not an App Store app
 
-## Phase 1: Notebooks
-
-Ticked items are built and tested on the laptop with a simulated pen. They still need your verdict on the iPad.
+## Phase 1: Notebooks (done)
 
 **The app itself**
 - [x] Notion-style layout with a sidebar
 - [x] Folders inside folders; rename, move and delete, with a trash to restore from
-- [ ] Opens from the iPad Home Screen and works offline (works on the laptop; on the iPad it needs the permanent web address)
+- [x] Opens from the iPad Home Screen and works offline
 - [x] Automatic saving, plus backup export and import
 
 **Writing**
@@ -64,14 +62,17 @@ Ticked items are built and tested on the laptop with a simulated pen. They still
 
 **Done when:** you can take a full lecture of handwritten notes on the iPad, close the app, reopen it offline and find everything there. A crowded page must write as smoothly as an empty one.
 
-## Phase 2: PDFs and slides
+## Phase 2: PDFs and slides (done)
 
-- [ ] Import a PDF as a notebook
-- [ ] Write and highlight on it with all the Phase 1 tools
-- [ ] Add blank pages between slides, and extra writing space beside a slide
-- [ ] Page overview to jump around long slide decks
-- [ ] Search and copy the text in a PDF
-- [ ] Export any notebook or marked-up PDF as a PDF
+- [x] Import a PDF as a notebook, also when it needs a password
+- [x] Write and highlight on it with all the Phase 1 tools
+- [x] Add blank pages between slides, and extra writing space beside or below a slide
+- [x] Page overview to jump around long slide decks
+- [x] Search, copy and highlight the text in a PDF
+- [x] Export any notebook or marked-up PDF as a PDF
+- [x] Backups include the PDFs
+
+Slides are drawn in the background and wait while the pen is down, so writing on them is as smooth as on paper. A scanned PDF is only pictures, so its text can't be searched.
 
 PowerPoint files need to be saved as PDF first. Browsers have no reliable free way to show them.
 
