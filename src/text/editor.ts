@@ -97,6 +97,8 @@ export class PageEditor {
       handleClick: (_, pos, e) => this.click(pos, e),
       handleDOMEvents: {
         pointerdown: () => { this.held = true; return false; },
+        // On the press, not the click: a second quick tap there would count as a double click and do nothing.
+        mousedown: (view, e) => { if (e.button || this.outside.ink.reading || !lineInToggle(view, e.target, e.clientY)) return false; e.preventDefault(); return true; },
         focus: () => { this.tell(); return false; }, blur: () => { setTimeout(() => this.tell()); return false; },
       },
       handlePaste: (view, e) => this.paste(view, e),

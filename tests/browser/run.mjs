@@ -1,4 +1,4 @@
-// Runs the browser tests at the same time, each in its own Chrome. Needs a build: npm run test:browser
+// Runs the browser tests side by side, each in its own Chrome. Needs a build: npm run test:browser
 import { spawn } from 'node:child_process';
 import { serve } from './chrome.mjs';
 const server = await serve(8455), only = process.argv.slice(2);
@@ -8,12 +8,20 @@ const run = name => new Promise(done => {
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)`); done(code !== 0); });
 });
-const all = ['writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'pdf', 'slidetext', 'export', 'upgrade', 'text', 'pages', 'handwriting', 'figures', 'lasso', 'pictures', 'reading', 'toggles'], timed = ['crowded', 'long', 'slides'];
+/** Runs these, at most `limit` at a time, starting the next as soon as one ends. With all at once, the Chromes start so slowly that waits run out. */
+const pool = async (list, limit) => {
+  let next = 0, failed = false;
+  const worker = async () => { while (next < list.length) failed = await run(list[next++]) || failed; };
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  return failed;
+};
+// The slow ones are first, so that they don't start last.
+const all = ['handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
 const pairs = ['sync', 'cloud'];
 const names = only.length ? only : [...all, ...pairs, ...timed];
 // The ones that measure speed run after the others, so that they do not measure each other's work.
-let failed = (await Promise.all(names.filter(n => !timed.includes(n) && !pairs.includes(n)).map(run))).some(Boolean);
+let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n)), 8);
 failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some(Boolean) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close
 for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;
