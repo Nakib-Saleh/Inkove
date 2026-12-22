@@ -17,4 +17,12 @@ await c.pick('Import', [await deck('Offline.pdf', 2)]); await c.until('doc.pages
 const blue = await c.js(`(() => { const v = surface.views[0]; return [...v.canvas.getContext('2d').getImageData(830 * v.res, 420 * v.res, 1, 1).data].join(); })()`);
 t.ok('PDFs can be added and shown offline', blue === '33,117,201,255', blue);
 t.ok('nothing is loaded from other websites', await c.js(`performance.getEntriesByType('resource').every(r => r.name.startsWith(location.origin))`));
+await c.js(`location.href = './privacy.html'`); await sleep(500);
+await c.until(`document.title.startsWith('Privacy')`, 'the privacy page offline');
+t.ok('the privacy page opens offline, and not the app', await c.js(`!!document.querySelector('h1') && document.querySelector('h1').textContent === 'Privacy'`));
+for (const to of ['./index.html', './']) {
+  await c.js(`location.href = '${to}'`); await sleep(500);
+  await c.until('document.querySelector(".app")', `the app again, from ${to}`);
+}
+t.ok('the app itself still opens offline, from either address', true);
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

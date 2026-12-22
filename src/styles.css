@@ -41,6 +41,7 @@ main { flex: 1; min-width: 0; height: 100%; }
 .grow { flex: 1; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; margin-top: 18px; }
+.privacy-link { margin-right: auto; align-self: center; text-decoration: underline; text-underline-offset: 3px; }
 .quiet, .hint { color: var(--soft); font-size: 14px; }
 
 .icon {

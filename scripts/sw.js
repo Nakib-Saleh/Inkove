@@ -19,7 +19,9 @@ self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('inkove-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  const key = e.request.mode === 'navigate' ? './' : e.request;
+  // Every address in the app opens the app, except its own other pages, such as privacy.html.
+  const page = e.request.mode === 'navigate' && new URL(e.request.url).pathname.match(/[^/]+\.html$/)?.[0];
+  const key = e.request.mode !== 'navigate' ? e.request : page && page !== 'index.html' ? `./${page}` : './';
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), hit = await cache.match(key, { ignoreSearch: true });
     if (hit) return hit;

@@ -67,7 +67,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <p>Sends writing speed and any errors to the laptop. It does not include your notes.</p>
         <button className="plain" onClick={() => void sendReport().then(notify)}><Send size={17} strokeWidth={1.75} />Send to laptop</button>
       </section>}
-      <div className="row end"><button className="plain" onClick={onClose}>Done</button></div>
+      <div className="row end">
+        <a className="quiet privacy-link" href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
+        <button className="plain" onClick={onClose}>Done</button>
+      </div>
     </Dialog>
   );
 }
