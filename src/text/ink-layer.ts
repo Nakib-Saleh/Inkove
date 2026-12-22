@@ -8,6 +8,7 @@
 //   on the paper      with "beside", next to the text: it is held to the line it is next to
 //
 // The lasso selects handwriting anywhere on the page. Dropped somewhere else, it goes to what is there.
+import { setPenDown } from '../ink/pen';
 import { closeHistory } from 'prosemirror-history';
 import type { Node } from 'prosemirror-model';
 import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
@@ -165,7 +166,7 @@ export class InkLayer {
   }
   start(view: EditorView) { this.view = view; this.sized.observe(view.dom); this.measure(); this.render(); }
   destroy() {
-    this.live?.action.end(true); this.live = null;
+    this.live?.action.end(true); this.live = null; setPenDown(false);
     cancelAnimationFrame(this.frame);
     this.stops.forEach(f => f());
     this.pieces.forEach(p => p.remove());
@@ -317,6 +318,7 @@ export class InkLayer {
       else action = this.write(e, isPen(tool) ? tool : 'ball', inPad);
     }
     this.live = { id: e.pointerId, action };
+    setPenDown(true);
     this.wet.style.pointerEvents = 'auto';   // so the browser doesn't look through the whole page for what is under the pen
   };
   private move = (e: PointerEvent) => {
@@ -334,6 +336,7 @@ export class InkLayer {
     this.lastPen = e.timeStamp;
     const { action } = this.live;
     this.live = null;
+    setPenDown(false);
     this.wet.style.pointerEvents = '';
     action.end(cancelled);
     this.soon();

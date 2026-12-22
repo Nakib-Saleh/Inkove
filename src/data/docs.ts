@@ -41,11 +41,14 @@ export const readDoc = async (id: string): Promise<DocJson | null> => (await rea
 /** A page or its handwriting as JSON, with the ink as plain numbers. */
 export const toJson = (what: DocJson | Jot[]) => JSON.stringify(what, (_, v: unknown) => ArrayBuffer.isView(v) ? Array.from(v as Float32Array, n => Math.round(n * 100) / 100) : v);
 const inked = (s: StrokeRec): StrokeRec => ({ ...s, pts: Float32Array.from(s.pts) });
-export const jotsFrom = (json: string) => (JSON.parse(json) as Jot[]).map(j => ({ ...j, strokes: j.strokes.map(inked) }));
-export function docFrom(json: string): DocJson {
+/** Handwriting read from JSON, with its points as numbers again. */
+export const jotsWithInk = (jots: Jot[]) => jots.map(j => ({ ...j, strokes: j.strokes.map(inked) }));
+export function docWithInk(doc: DocJson): DocJson {
   const walk = (n: DocJson): DocJson => n.type === 'ink' ? { ...n, attrs: { ...n.attrs, strokes: (n.attrs!.strokes as StrokeRec[]).map(inked) } } : n.content ? { ...n, content: n.content.map(walk) } : n;
-  return walk(JSON.parse(json) as DocJson);
+  return walk(doc);
 }
+export const jotsFrom = (json: string) => jotsWithInk(JSON.parse(json) as Jot[]);
+export const docFrom = (json: string) => docWithInk(JSON.parse(json) as DocJson);
 
 // Another tab may have the same page open. It is told, so that it doesn't write an older version over this one.
 const other = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('inkove-pages');

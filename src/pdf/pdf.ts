@@ -2,6 +2,7 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { database } from '../data/db';
 import type { Slide } from '../data/types';
+import { penIsDown, setPenDown, sinceLifted } from '../ink/pen';
 
 let loading: Promise<typeof import('./engine')> | undefined;
 export const engine = () => loading ??= import('./engine').catch((error: unknown) => {
@@ -13,15 +14,21 @@ export const engine = () => loading ??= import('./engine').catch((error: unknown
 /* ---------- open documents ---------- */
 interface Open { doc: Promise<PDFDocumentProxy>; users: number; timer: number }
 const opened = new Map<string, Open>();
+/** A PDF that is not on this device, for example because it is still coming from another device. */
+export class MissingPdf extends Error {}
 async function openStored(file: string) {
   const [rec, { read }] = await Promise.all([database().then(db => db.get('files', file)), engine()]);
-  if (!rec) throw new Error('The PDF for this page is missing from this device.');
+  if (!rec) throw new MissingPdf('The PDF for this page is missing from this device.');
   return read(rec.data, rec.password).promise;
 }
 /** Runs `work` with a stored PDF. It stays open for a moment afterwards, since it is often needed again. */
 export async function withPdf<T>(file: string, work: (doc: PDFDocumentProxy) => Promise<T>): Promise<T> {
   let o = opened.get(file);
-  if (!o) opened.set(file, o = { doc: openStored(file), users: 0, timer: 0 });
+  if (!o) {
+    const made: Open = o = { doc: openStored(file), users: 0, timer: 0 };
+    opened.set(file, made);
+    made.doc.catch(() => { if (opened.get(file) === made) opened.delete(file); });   // try again next time
+  }
   const mine = o;
   clearTimeout(mine.timer);
   mine.users++;
@@ -39,13 +46,8 @@ export const scaleOf = (page: PDFPageProxy, slide: Slide, res: number) => slide.
 // Slides are drawn in the background, but still share the graphics chip with the pen. So drawing waits
 // while the pen is down, and what is not on the screen also waits for a break in the writing.
 const BREAK = 600;   // milliseconds
-let penDown = false, lifted = -BREAK;
-export function setPenDown(on: boolean) {
-  if (penDown && !on) lifted = performance.now();
-  penDown = on;
-}
 async function turn(later: () => boolean) {
-  while (penDown || (later() && performance.now() < lifted + BREAK)) await new Promise(r => setTimeout(r, 30));
+  while (penIsDown() || (later() && sinceLifted() < BREAK)) await new Promise(r => setTimeout(r, 30));
 }
 
 /* ---------- pictures for the writing surface ---------- */
@@ -115,7 +117,7 @@ export class Slides {
       await task.promise;
     }).catch((error: unknown) => {
       if (stopped) return;
-      console.error(error);   // show that something is wrong, but keep the page usable
+      if (!(error instanceof MissingPdf)) console.error(error);   // show that something is wrong, but keep the page usable
       sorry(canvas, canvas.width / (crop ? slide.w : slide.w * res), error);
     }).then(() => {
       this.active = null;
@@ -158,7 +160,7 @@ export async function thumbOf(slide: Slide, needed = () => true): Promise<ImageB
   if (!data) {
     const made = queue.then(() => turn(needed)).then(() => needed() ? withPdf(slide.file, doc => makeThumb(doc, slide.page)) : null);
     queue = made.catch(() => {});
-    data = await made.catch((error: unknown) => { console.error(error); return null; }) ?? undefined;
+    data = await made.catch((error: unknown) => { if (!(error instanceof MissingPdf)) console.error(error); return null; }) ?? undefined;
     if (!data) return null;
     await db.put('thumbs', { id, data }).catch(() => {});   // no room to keep it: it can be made again
   }

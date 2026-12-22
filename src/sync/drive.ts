@@ -1,0 +1,55 @@
+// The few Google Drive calls that syncing needs, all inside Inkove's hidden folder.
+import { accessToken, cloudBase, SignInAgain } from './google';
+
+export interface DriveFile { id: string; name: string; modifiedTime: string; size?: string }
+const FIELDS = 'id,name,modifiedTime,size';
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+export class Drive {
+  private base = cloudBase();
+
+  private async call(path: string, init: RequestInit = {}): Promise<Response> {
+    for (let attempt = 0; ; attempt++) {
+      const url = path.startsWith('http') ? path : `${this.base}${path}`;
+      const r = await fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, Authorization: `Bearer ${await accessToken(attempt > 0)}` } });
+      if (r.ok) return r;
+      // An old key: get a new one and try again once. Busy: wait a little.
+      if (r.status === 401 && attempt === 0) continue;
+      if ((r.status === 429 || r.status >= 500 || r.status === 403 && /rate|quota/i.test(await r.clone().text())) && attempt < 3) { await sleep(1000 * 2 ** attempt + Math.random() * 500); continue; }
+      if (r.status === 401) throw new SignInAgain('Sign in to Google again.');
+      throw new Error(`Google Drive said ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    }
+  }
+
+  /** The files in Inkove's folder, or only those whose names start with `start`. */
+  async list(start = ''): Promise<DriveFile[]> {
+    const out: DriveFile[] = [];
+    let page = '';
+    do {
+      const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '1000', fields: `nextPageToken,files(${FIELDS})`, ...(start && { q: `name contains '${start}'` }), ...(page && { pageToken: page }) });
+      const data = await (await this.call(`/drive/v3/files?${q}`)).json() as { files: DriveFile[]; nextPageToken?: string };
+      out.push(...data.files);
+      page = data.nextPageToken ?? '';
+    } while (page);
+    return out;
+  }
+  async read(id: string): Promise<ArrayBuffer> { return (await this.call(`/drive/v3/files/${id}?alt=media`)).arrayBuffer(); }
+  /** Adds a file. Large ones go up in one piece too, through Drive's way for big files. */
+  async create(name: string, data: Uint8Array | ArrayBuffer, type = 'application/octet-stream'): Promise<DriveFile> {
+    const start = await this.call(`/upload/drive/v3/files?uploadType=resumable&fields=${FIELDS}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type },
+      body: JSON.stringify({ name, parents: ['appDataFolder'], mimeType: type }),
+    });
+    const at = start.headers.get('Location');
+    if (!at) throw new Error('Google Drive did not take the file');
+    return (await this.call(at, { method: 'PUT', headers: { 'Content-Type': type }, body: data as BodyInit })).json() as Promise<DriveFile>;
+  }
+  async write(id: string, data: Uint8Array | string, type = 'application/json'): Promise<DriveFile> {
+    return (await this.call(`/upload/drive/v3/files/${id}?uploadType=media&fields=${FIELDS}`, { method: 'PATCH', headers: { 'Content-Type': type }, body: data as BodyInit })).json() as Promise<DriveFile>;
+  }
+  async remove(id: string) { await this.call(`/drive/v3/files/${id}`, { method: 'DELETE' }).catch(e => { if (!String(e).includes(' 404')) throw e; }); }
+  async account(): Promise<string> {
+    const data = await (await this.call('/drive/v3/about?fields=user(emailAddress,displayName)')).json() as { user?: { emailAddress?: string; displayName?: string } };
+    return data.user?.emailAddress ?? data.user?.displayName ?? '';
+  }
+}

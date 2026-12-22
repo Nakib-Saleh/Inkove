@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronsLeft, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
+import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
 import { childrenOf, folderOf, trail, getItem, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { link, useRoute } from '../route';
 import { anchorOf, IconButton } from './bits';
 import { ItemIcon, nameOf, newItem, routeOf, useItemMenu } from './items';
 import { pickFiles } from './pdf';
+import { useSyncLine } from './SyncSettings';
 
 function readOpen(): string[] { try { return JSON.parse(localStorage.getItem('open') ?? '[]') as string[]; } catch { return []; } }
 
@@ -39,7 +40,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
       </li>
     );
   });
-  const list = rows(null, 0) as React.ReactNode[];
+  const list = rows(null, 0) as React.ReactNode[], sync = useSyncLine();
   return (
     <nav className="sidebar" aria-label="Library">
       <header><strong>Inkove</strong><IconButton icon={ChevronsLeft} label="Hide sidebar" onClick={onClose} /></header>
@@ -53,6 +54,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
       <ul className="tree">{list.length ? list : <li className="hint">Your pages, notebooks and folders appear here.</li>}</ul>
       <footer>
         <a className={`side ${route.at === 'trash' ? 'on' : ''}`} href="#/trash" onClick={onPick}><Trash2 size={17} strokeWidth={1.75} />Trash</a>
+        {sync && <button className={`side sync-state ${sync.on ? '' : 'off'}`} onClick={onSettings}>{sync.on ? <Cloud size={17} strokeWidth={1.75} /> : <CloudOff size={17} strokeWidth={1.75} />}<span>{sync.text}</span></button>}
         <button className="side" onClick={onSettings}><Settings size={17} strokeWidth={1.75} />Settings and backup</button>
       </footer>
       {menu.element}

@@ -1,0 +1,258 @@
+// Runs syncing: direct connections to the other devices nearby, and the cloud for when they are apart.
+//
+// When two devices connect, they compare short summaries of everything they have and swap only what
+// differs. After that, every change is sent the moment it is saved. Only one tab per device syncs;
+// the others tell it what they changed.
+import { onLocalChange } from '../data/db';
+import { penPause } from '../ink/pen';
+import { picturesArrived } from '../ink/pictures';
+import { device, deviceName } from './clock';
+import { CloudSync } from './cloud';
+import { tellRemote } from './events';
+import { DriveFinder, TrialFinder, type Finder, type Seen, type Signal } from './finder';
+import { cloudKind, googleConfig, setGoogleConfig, signedIn, SignInAgain } from './google';
+import { Link } from './link';
+import { fastSyncOn, setSyncStatus, syncStatus } from './status';
+import { allMeta, apply, bucketOf, collect, compare, digest, hasFile, keepFile, noteSent, nothing, readFile, type Applied, type Rec } from './store';
+
+/** Devices with a different number cannot sync with each other, and say so. */
+const VERSION = 1;
+const me = (): Seen => ({ device, name: deviceName() });
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+interface Peer { device: string; name: string; link: Link; live: boolean; offer?: string; since: number }
+const peers = new Map<string, Peer>();
+let finders: Finder[] = [];
+let cloud: CloudSync | null = null;
+let started = false;
+
+function showPeers() {
+  setSyncStatus({ peers: [...peers.values()].filter(p => p.live).map(p => ({ device: p.device, name: p.name, live: true })), looking: finders.length > 0 });
+}
+/** On a direct connection, the device with the smaller id merges pages changed on both, so they agree. */
+const merges = (other: string) => device < other;
+
+/* ---------- what came from elsewhere ---------- */
+async function take(recs: Rec[], from: Peer | null): Promise<Applied> {
+  const applied = await apply(recs, from ? merges(from.device) : true);
+  shown(applied);
+  if (applied.made.length) void push(applied.made);
+  if (from && applied.missing.length) void from.link.send({ t: 'want', f: applied.missing }).catch(() => {});
+  return applied;
+}
+function shown(a: Applied) {
+  if (a.files.length) picturesArrived(a.files);
+  const any = a.items.length + a.itemsGone.length + a.pages.length + a.pagesGone.length + a.strokes.length + a.strokesGone.length + a.docs.length + a.docsGone.length + a.files.length;
+  if (any) tellRemote(a);
+}
+
+/* ---------- sending changes made here ---------- */
+const waiting = new Set<string>();
+let timer = 0;
+function changedHere(keys: string[]) {
+  keys.forEach(k => waiting.add(k));
+  clearTimeout(timer);
+  timer = window.setTimeout(() => void push([]), 120);
+  cloudSoon();
+}
+async function push(keys: string[]) {
+  keys.forEach(k => waiting.add(k));
+  const live = [...peers.values()].filter(p => p.live);
+  if (!waiting.size || !live.length) { if (!live.length) waiting.clear(); return; }
+  // Typed pages are sent whole, which takes a moment: wait for a pause in the writing, so the pen never waits.
+  if ([...waiting].some(k => k.startsWith('d/'))) await penPause(500, 4000);
+  const all = [...waiting];
+  waiting.clear();
+  if (!all.length) return;
+  for (let i = 0; i < all.length; i += 300) {
+    const recs = await collect(all.slice(i, i + 300));
+    if (!recs.length) continue;
+    await Promise.all(live.map(p => p.link.send({ t: 'recs', recs }).catch(() => {})));
+    void noteSent(recs);
+  }
+}
+
+/* ---------- direct connections ---------- */
+function connect(link: Link, who: Seen, offer?: string): Peer {
+  peers.get(who.device)?.link.close();
+  const peer: Peer = { device: who.device, name: who.name, link, live: false, offer, since: Date.now() };
+  peers.set(who.device, peer);
+  link.onOpen = () => void hello(peer);
+  link.onClose = () => {
+    if (peers.get(peer.device) === peer) peers.delete(peer.device);
+    showPeers();
+    finders.forEach(f => f.hurry());
+  };
+  link.onMessage = (msg, file) => void heard(peer, msg, file).catch(console.error);
+  setTimeout(() => { if (!link.open) link.close(); }, 30_000);
+  return peer;
+}
+async function hello(peer: Peer) {
+  await peer.link.send({ t: 'hello', v: VERSION, device, name: deviceName(), digest: digest(await allMeta()), google: !!googleConfig() });
+}
+async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffer) {
+  switch (msg.t) {
+    case 'hello': {
+      if (msg.v !== VERSION) {
+        setSyncStatus({ problem: `${String(msg.name)} has a different version of Inkove. Open Inkove on both devices again so they update.` });
+        peer.link.close(); return;
+      }
+      peer.name = String(msg.name || peer.name); peer.live = true; showPeers();
+      // Share the Google project with a device that does not have it yet, so it can sign in too.
+      const config = googleConfig();
+      if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
+      const metas = await allMeta(), mine = digest(metas), theirs = msg.digest as number[], differ = new Set(mine.flatMap((h, b) => h === theirs[b] ? [] : [b]));
+      await peer.link.send({ t: 'list', b: [...differ], m: metas.filter(m => differ.has(bucketOf(m.k))).map(m => [m.k, m.c, m.v ?? 0]) });
+      return;
+    }
+    case 'list': {
+      // Send what is newer here, or what the other device does not have.
+      const theirs = new Map((msg.m as [string, string, Record<string, number> | 0][]).map(([k, c, v]) => [k, { c, v: v || undefined }]));
+      const differ = new Set(msg.b as number[]), send: string[] = [];
+      for (const m of await allMeta()) {
+        if (!differ.has(bucketOf(m.k))) continue;
+        const t = theirs.get(m.k);
+        if (!t) { send.push(m.k); continue; }
+        if (t.c === m.c) continue;
+        if (m.k.startsWith('d/') && !m.d && m.v && t.v) { const how = compare(m.v, t.v); if (how === 'newer' || how === 'apart') send.push(m.k); }
+        else if (m.c > t.c) send.push(m.k);
+      }
+      for (let i = 0; i < send.length; i += 300) { const recs = await collect(send.slice(i, i + 300)); await peer.link.send({ t: 'recs', recs }); void noteSent(recs); }
+      return;
+    }
+    case 'recs': await take(msg.recs as Rec[], peer); return;
+    case 'want':
+      for (const id of msg.f as string[]) {
+        const rec = await readFile(id);
+        if (rec) await peer.link.send({ t: 'file', id, name: rec.name, type: rec.type, password: rec.password }, rec.data);
+      }
+      return;
+    case 'file':
+      if (file && !await hasFile(String(msg.id)) && await keepFile({ id: String(msg.id), name: String(msg.name || 'File'), data: file, ...(msg.type ? { type: String(msg.type) } : {}), ...(msg.password ? { password: String(msg.password) } : {}) })) {
+        const a = nothing(); a.files = [String(msg.id)]; shown(a);
+      }
+      return;
+    case 'google':
+      if (!googleConfig() && msg.id) { setGoogleConfig({ id: String(msg.id), secret: String(msg.secret ?? '') }); setSyncStatus({}); }
+      return;
+  }
+}
+
+/** A device is there: the one with the smaller id offers to connect. */
+function present(list: Seen[], finder: Finder) {
+  for (const p of list) {
+    if (p.device === device || !merges(p.device)) continue;
+    const there = peers.get(p.device);
+    if (there && (there.live || Date.now() - there.since < 25_000)) continue;
+    void offer(p, finder);
+  }
+}
+async function offer(who: Seen, finder: Finder) {
+  const link = new Link(), id = crypto.randomUUID(), peer = connect(link, who, id);
+  try {
+    const sdp = await link.offer();
+    if (peers.get(who.device) === peer) await finder.send({ from: device, to: who.device, name: deviceName(), kind: 'offer', id, sdp });
+  } catch (e) { console.warn('Could not offer a connection', e); link.close(); }
+}
+async function signal(s: Signal, finder: Finder) {
+  if (s.to !== device) return;
+  if (s.kind === 'offer') {
+    const there = peers.get(s.from);
+    if (there?.live && Date.now() - there.since < 5000) return;
+    const link = new Link();
+    connect(link, { device: s.from, name: s.name });
+    try { await finder.send({ from: device, to: s.from, name: deviceName(), kind: 'answer', id: s.id, sdp: await link.answer(s.sdp) }); }
+    catch (e) { console.warn('Could not answer', e); link.close(); }
+  } else {
+    const there = peers.get(s.from);
+    if (there && there.offer === s.id && !there.live) await there.link.accept(s.sdp).catch(e => { console.warn(e); there.link.close(); });
+  }
+}
+
+function useFinders() {
+  finders.forEach(f => f.stop());
+  finders = [];
+  peers.forEach(p => p.link.close());
+  if (fastSyncOn() && typeof RTCPeerConnection !== 'undefined') {
+    const only = localStorage.getItem('sync-find');
+    if (import.meta.env.MODE === 'lan' && only !== 'drive') finders.push(new TrialFinder(me));
+    if (signedIn() && only !== 'trial') { const d = new DriveFinder(me); d.onProblem = cloudProblem; finders.push(d); }
+  }
+  for (const f of finders) { f.onPeers = list => present(list, f); f.onSignal = s => void signal(s, f).catch(console.warn); f.start(); }
+  showPeers();
+}
+
+/* ---------- the cloud ---------- */
+let rounding: Promise<void> | null = null, again = false, lastRound = 0, soon = 0;
+function cloudProblem(e: unknown) {
+  if (e instanceof SignInAgain) setSyncStatus({ cloud: 'signin', problem: '' });
+  else if (navigator.onLine === false) setSyncStatus({ cloud: 'idle', problem: '' });
+  else { console.warn(e); setSyncStatus({ cloud: 'problem', problem: e instanceof Error ? e.message : String(e) }); }
+}
+/** Syncs with the cloud now, or right after the round that is running. */
+export function cloudNow(): Promise<void> {
+  if (!cloud) return Promise.resolve();
+  if (rounding) { again = true; return rounding; }
+  return rounding = (async () => {
+    do {
+      again = false;
+      setSyncStatus({ cloud: 'busy' });
+      try {
+        await cloud.round();
+        setSyncStatus({ cloud: 'idle', cloudAt: Date.now(), problem: '' });
+        try { localStorage.setItem('cloud-at', String(Date.now())); } catch { /* shown until the app closes */ }
+      } catch (e) { cloudProblem(e); break; }
+      lastRound = Date.now();
+    } while (again);
+  })().finally(() => { rounding = null; });
+}
+/** A few seconds after a change, but not more than every 20 seconds. */
+function cloudSoon() {
+  if (!cloud || soon) return;
+  soon = window.setTimeout(() => { soon = 0; void cloudNow(); }, Math.max(6000, 20_000 - (Date.now() - lastRound)));
+}
+function useCloud() {
+  cloud = signedIn() ? new CloudSync() : null;
+  if (!cloud) { setSyncStatus({ cloud: 'off', account: '' }); return; }
+  cloud.onApplied = shown;
+  setSyncStatus({ cloud: 'idle', cloudAt: Number(localStorage.getItem('cloud-at')) || null, account: localStorage.getItem('drive-account') ?? (cloudKind() === 'trial' ? 'Test Drive on the laptop' : '') });
+  void cloudNow();
+  if (cloudKind() === 'google' && !localStorage.getItem('drive-account')) void cloud.account().then(a => { if (a) { localStorage.setItem('drive-account', a); setSyncStatus({ account: a }); } }).catch(() => {});
+}
+
+/* ---------- starting ---------- */
+/** Starts syncing in this tab, once no other tab of this device does. */
+export function startSync() {
+  if (started) return;
+  started = true;
+  const begin = () => {
+    useCloud();
+    useFinders();
+    onLocalChange(changedHere);
+    tabs?.addEventListener('message', (e: MessageEvent<string[]>) => changedHere(e.data));
+    setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) void cloudNow(); }, 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') { void cloudNow(); return; }
+      finders.forEach(f => f.hurry());
+      if (Date.now() - lastRound > 15_000) void cloudNow();
+    });
+    addEventListener('online', () => { finders.forEach(f => f.hurry()); void cloudNow(); });
+  };
+  const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('inkove-sync-local');
+  if (navigator.locks?.request) {
+    // Other tabs pass on what they change, for the tab that syncs to send.
+    onLocalChange(keys => { if (!leader) tabs?.postMessage(keys); });
+    void navigator.locks.request('inkove-sync', () => { leader = true; begin(); return new Promise(() => {}); });
+  } else { leader = true; begin(); }
+}
+let leader = false;
+
+/** Starts again after a setting changed: signed in or out, or fast sync turned on or off. */
+export function restartSync() {
+  if (!leader) return;
+  useCloud();
+  useFinders();
+}
+/** For tests: waits until nothing is waiting to be sent. */
+export async function settled() { for (let i = 0; i < 50 && (waiting.size || rounding); i++) await sleep(100); }
+export { syncStatus };

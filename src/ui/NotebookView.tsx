@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { onRemote } from '../sync/events';
 import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
@@ -17,7 +18,9 @@ import { Toolbar } from './Toolbar';
 
 export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
   useItems();
-  const item = getItem(id), [doc, setDoc] = useState<Notebook | null>(null), [failed, setFailed] = useState(false);
+  const item = getItem(id), [doc, setDoc] = useState<Notebook | null>(null), [failed, setFailed] = useState(false), [round, setRound] = useState(0);
+  // A PDF that came from another device after the notebook was opened: draw its slides now.
+  useEffect(() => onRemote(a => { if (a.files.some(f => doc?.pages.some(p => p.slide?.file === f))) setRound(r => r + 1); }), [doc]);
   useEffect(() => {
     let gone = false;
     setDoc(null); setFailed(false);
@@ -26,7 +29,7 @@ export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }
   }, [id]);
   if (!item || inTrash(item)) return <Missing />;
   if (failed) return <div className="page"><div className="empty"><p>This notebook could not be opened. Your notes are still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
-  return doc?.id === id ? <Open key={id} doc={doc} item={item} lead={lead} /> : <div className="desk" />;
+  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} /> : <div className="desk" />;
 }
 
 function readPlace(id: string): { page: string; offset: number } | null {
@@ -48,6 +51,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     add.textContent = 'Add page';
     add.onclick = () => { doc.addPage(); s.goTo(doc.pages.length - 1); };
     doc.onChange.add(refresh);
+    const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
@@ -80,7 +84,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
-      doc.onChange.delete(refresh);
+      doc.onChange.delete(refresh); stopRemote();
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);

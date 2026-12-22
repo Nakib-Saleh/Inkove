@@ -19,6 +19,12 @@ export function loadPicture(id: string) {
   })).then(img => { loaded.set(id, img); listeners.forEach(f => f()); return img; }));
   return p;
 }
+/** Pictures that were missing and have now come from another device. */
+export function picturesArrived(ids: string[]) {
+  let any = false;
+  for (const id of ids) if (loaded.get(id) === null) { loading.delete(id); loaded.delete(id); any = true; }
+  if (any) listeners.forEach(f => f());
+}
 /** The picture if it is loaded: undefined while it is still loading, null when it is missing. */
 export function pictureOf(id: string) {
   if (!loading.has(id)) void loadPicture(id);

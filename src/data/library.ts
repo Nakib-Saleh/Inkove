@@ -1,6 +1,7 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
 import { database, pagesOf, save, saved } from './db';
+import { onRemote } from '../sync/events';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
 let items = new Map<string, Item>();
@@ -12,6 +13,14 @@ function changed() {
 }
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useItems = () => useSyncExternalStore(subscribe, () => list);
+
+// Folders, notebooks and pages changed on another device.
+onRemote(a => {
+  if (!a.items.length && !a.itemsGone.length) return;
+  for (const i of a.items) items.set(i.id, i);
+  for (const id of a.itemsGone) items.delete(id);
+  changed();
+});
 
 export async function loadLibrary() {
   items = new Map((await (await database()).getAll('items')).map(i => [i.id, i]));

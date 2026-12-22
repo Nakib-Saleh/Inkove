@@ -10,10 +10,12 @@ import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
 import { addPicture, onOtherTab, readPage, saveDoc } from '../data/docs';
 import { pasted } from '../ink/clipboard';
+import { onRemote } from '../sync/events';
+import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
 import type { DocJson, Jot } from '../data/types';
 import { around, goToEnd, insertBlock, insertMath, keys, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
-import { jotPlugin, jotsOf } from './jots';
+import { jotPlugin, jotsOf, JotStep } from './jots';
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
@@ -52,6 +54,10 @@ export class PageEditor {
   private dirty = false;
   private since = 0;
   private held = false;
+  private saving = 0;
+  /** The version that is saved on this device, to merge changes from another device with. */
+  private known: PageVersion;
+  private later_remote: PageVersion | null = null;
   private stops: (() => void)[] = [];
   /** Set by the / menu while it is open. True means the key was used. */
   slashKey: ((key: string) => boolean) | null = null;
@@ -63,6 +69,7 @@ export class PageEditor {
     return new PageEditor(host, id, doc, rec?.jots ?? [], outside);
   }
   private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], private outside: Outside) {
+    this.known = { doc: doc.toJSON() as DocJson, jots };
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
@@ -72,7 +79,7 @@ export class PageEditor {
       dispatchTransaction: tr => {
         this.view.updateState(this.view.state.apply(tr));
         if (this.mathAt !== null && tr.docChanged) { const r = tr.mapping.mapResult(this.mathAt); this.mathAt = r.deleted ? null : r.pos; }
-        if (tr.docChanged) this.later();
+        if (tr.docChanged && !tr.getMeta('remote')) this.later();
         this.tell();
       },
       handleTextInput: (view, from, _, text) => {
@@ -115,7 +122,8 @@ export class PageEditor {
     const up = () => { this.held = false; this.tell(); }, hidden = () => { if (document.visibilityState === 'hidden') flush(); };
     addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('pagehide', flush); document.addEventListener('visibilitychange', hidden);
     waiting.add(flush);
-    this.stops.push(() => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); waiting.delete(flush); }, onOtherTab(id => { if (id === this.id) this.reload(); }));
+    this.stops.push(() => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); waiting.delete(flush); }, onOtherTab(id => { if (id === this.id) this.reload(); }),
+      onRemote(a => { const mine = a.docs.find(d => d.id === this.id); if (mine) this.remote(mine); }));
     this.tell();
   }
 
@@ -345,7 +353,53 @@ export class PageEditor {
     if (!this.dirty) return;
     clearTimeout(this.timer);
     this.dirty = false;
-    void saveDoc(this.id, this.view.state.doc.toJSON() as DocJson, jotsOf(this.view.state)).then(ok => { if (!ok && !this.view.isDestroyed) this.dirty = true; });
+    const version: PageVersion = { doc: this.view.state.doc.toJSON() as DocJson, jots: jotsOf(this.view.state) };
+    this.saving++;
+    void saveDoc(this.id, version.doc, version.jots).then(ok => {
+      this.saving--;
+      if (ok) this.known = version;
+      else if (!this.view.isDestroyed) this.dirty = true;
+    });
+  }
+
+  /* ---------- changes from another device ---------- */
+  /**
+   * Shows a version of this page that came from another device. What was typed here since the
+   * last save is merged into it, and undo keeps working for what was done here.
+   */
+  remote(theirs: PageVersion) {
+    if (this.view.isDestroyed) return;
+    // Never while the pen is writing: the page must not move under it.
+    if (this.outside.ink.busy) { this.later_remote = theirs; setTimeout(() => { const v = this.later_remote; this.later_remote = null; if (v) this.remote(v); }, 300); return; }
+    const { state } = this.view, ahead = this.dirty || this.saving > 0;
+    const mine: PageVersion = { doc: state.doc.toJSON() as DocJson, jots: jotsOf(state) };
+    const target = ahead ? mergePage(this.known, mine, theirs) : theirs;
+    this.known = theirs;
+    this.showVersion(target);
+    // The merged version has to be saved, so that the other device gets what was typed here too.
+    if (ahead) this.later();
+  }
+  private showVersion(target: PageVersion) {
+    let doc: Node;
+    try { doc = schema.nodeFromJSON(target.doc); doc.check(); } catch (error) { console.error(error); return; }
+    const { state } = this.view, tr = state.tr, before: Node[] = [], after: Node[] = [], starts: number[] = [];
+    state.doc.forEach((c, at) => { before.push(c); starts.push(at); });
+    starts.push(state.doc.content.size);
+    doc.forEach(c => after.push(c));
+    const pairs = [...common(before, after, nodeKey), [before.length, after.length] as [number, number]], gaps: number[][] = [];
+    let a = 0, b = 0;
+    for (const [x, y] of pairs) { if (x > a || y > b) gaps.push([a, x, b, y]); a = x + 1; b = y + 1; }
+    for (const [a0, a1, b0, b1] of gaps.reverse()) tr.replaceWith(starts[a0], starts[a1], after.slice(b0, b1));
+    // Handwriting on the text: new and changed notes come from the other version.
+    const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
+    const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });
+    const add = target.jots.filter(j => { const o = now.get(j.id); return !o || drop.includes(o); }).filter(j => j.pos <= tr.doc.content.size);
+    if (drop.length || add.length) {
+      if (drop.length) tr.step(new JotStep(drop, []));
+      if (add.length) tr.step(new JotStep([], add));
+    }
+    if (!tr.steps.length) return;
+    this.view.dispatch(tr.setMeta('addToHistory', false).setMeta('remote', true));
   }
   /** The page was changed in another tab. Shows that version, unless something here is still being written. */
   private reload() { if (!this.dirty) this.outside.stale(); }
@@ -355,6 +409,14 @@ export class PageEditor {
     this.stops.forEach(f => f());
     this.view.destroy();
   }
+}
+
+const keysOfNodes = new WeakMap<Node, string>();
+/** The same text for blocks with the same contents. Blocks never change, so it is worked out once. */
+function nodeKey(node: Node) {
+  let k = keysOfNodes.get(node);
+  if (k === undefined) keysOfNodes.set(node, k = keyOf(node.toJSON() as object));
+  return k;
 }
 
 /** What to paste for a whole page: its first and last lines join the text around them. */

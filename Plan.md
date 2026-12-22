@@ -2,7 +2,7 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page, and the lasso works on them too. Pasted pictures can be moved and resized anywhere, on typed pages and in notebooks.
+**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page, and the lasso works on them too. Pasted pictures can be moved and resized anywhere, on typed pages and in notebooks. Sync (Phase 5) is built and being tried on the Wi-Fi address before it goes online.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -11,7 +11,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 2. PDFs and slides | Write on your teacher's slides | Done |
 | 3. Typed pages | Notion-style pages and `.md` import | Done |
 | 4. Typing and handwriting together | One page where you type and write freely, quick sketch | Started |
-| 5. Sync | The same notes on iPad and laptop | |
+| 5. Sync | The same notes on iPad and laptop | Built, to try |
 | 6. Extras | Databases, pencil shading and more | |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
@@ -138,12 +138,17 @@ Underlines and circles on typed words are not in the `.md` file, because it has 
 
 ## Phase 5: Sync
 
-- [ ] The same notes on iPad and laptop
-- [ ] Changes made offline on both devices are combined, not overwritten
-- [ ] Each person signs in to storage they own, so notes and `.md` files stay separate and private
-- [ ] Signing in is optional. Without it, Inkove keeps working on one device
+Two ways, used together. How to set it up is in [SYNC.md](SYNC.md).
 
-Until then, each device keeps its own notes, and you can move them with a backup file.
+- [x] **Fast, on the same Wi-Fi:** devices connect directly (WebRTC) and every change goes across as it is saved: strokes, pages, pictures, PDFs, folders and the trash
+- [x] **Slow, through Google Drive:** for devices that are apart. Each device writes only its own files in Inkove's hidden Drive folder (`drive.appdata`), so two devices never overwrite each other's files
+- [x] Devices find each other through the same Drive, so only your own devices connect. On the Wi-Fi trial, the laptop's trial server stands in for Drive
+- [x] Changes made apart on both devices are combined, not overwritten: strokes and folders by their latest change, typed pages merged paragraph by paragraph and letter by letter, with handwriting stroke by stroke. A page open on screen takes in changes from the other device while you type, and undo still undoes only your own
+- [x] Each person signs in to their own Google Drive, so notes stay separate and private
+- [x] Signing in is optional. Without it, Inkove keeps working on one device
+- [x] Sending never makes the pen wait: whole typed pages go across in a pause in the writing
+
+Every change is stored with a time, and typed pages also count their versions on each device. That tells whether one version already includes another, or whether both changed and need merging. On a direct connection only one of the two devices merges, so they always end up the same.
 
 **Done when:** you can write on the iPad, continue on the laptop, edit on both while offline and lose nothing.
 

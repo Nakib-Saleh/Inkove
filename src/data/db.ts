@@ -2,6 +2,19 @@
 // writes only that stroke, so a full notebook saves as fast as an empty one.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
 import type { DocRec, FileRec, Item, PageRec, StrokeRec, TextRec, ThumbRec } from './types';
+import { device, tick } from '../sync/clock';
+
+/**
+ * When each record was last changed, for syncing. `c` is the change's time, `d` marks a deleted
+ * record and `p` one that still has to go to the cloud. Typed pages also count their versions on
+ * each device in `v`, which tells whether one version already includes another.
+ */
+export interface Meta { k: string; c: string; d?: 1; p?: 1; v?: Versions; f?: Fields; s?: Record<string, unknown> }
+/** For folders, notebooks and pages in the library: when each detail last changed, and what they were then (`s`). */
+export type Fields = Record<string, string>;
+export type Versions = Record<string, number>;
+/** Earlier versions of a typed page that other devices also have, to merge changes made on two devices. */
+export interface Base { id: string; list: { v: Versions; doc: DocRec['doc']; jots: DocRec['jots'] }[] }
 
 interface Schema extends DBSchema {
   items: { key: string; value: Item };
@@ -11,17 +24,23 @@ interface Schema extends DBSchema {
   thumbs: { key: string; value: ThumbRec };
   docs: { key: string; value: DocRec };
   texts: { key: string; value: TextRec };
+  meta: { key: string; value: Meta; indexes: { pending: number } };
+  bases: { key: string; value: Base };
 }
-type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts';
+export type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts' | 'meta' | 'bases';
 export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
+/** The kinds of records that are synced, and the short names used for them. */
+export const SYNCED = { items: 'i', pages: 'p', strokes: 's', docs: 'd' } as const;
+export type Synced = keyof typeof SYNCED;
+export const isSynced = (store: string): store is Synced => store in SYNCED;
 
 // The app's first name. Never change it: notes that are already saved would seem to disappear.
 const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
 /** What to do when another tab has a different version of the app open. */
 export const otherTab = { mustClose: () => {}, isNewer: () => {} };
-export const database = () => opened ??= openDB<Schema>(NAME, 4, {
-  upgrade(db, old) {
+export const database = () => opened ??= openDB<Schema>(NAME, 5, {
+  async upgrade(db, old, _, tx) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
       db.createObjectStore('pages', { keyPath: 'id' }).createIndex('notebook', 'notebook');
@@ -36,6 +55,15 @@ export const database = () => opened ??= openDB<Schema>(NAME, 4, {
       db.createObjectStore('texts', { keyPath: 'id' });
     }
     // 4 only added handwriting to typed pages. The number keeps older versions of the app from opening them, since they would lose it.
+    if (old < 5) {
+      db.createObjectStore('meta', { keyPath: 'k' }).createIndex('pending', 'p');
+      db.createObjectStore('bases', { keyPath: 'id' });
+      // Everything already here is new to the other devices.
+      if (old) for (const [store, short] of Object.entries(SYNCED) as [Synced, string][]) {
+        const meta = tx.objectStore('meta');
+        for (const key of await tx.objectStore(store).getAllKeys()) void meta.put({ k: `${short}/${key}`, c: tick(), p: 1, ...(store === 'docs' && { v: { [device]: 1 } }) });
+      }
+    }
   },
   blocked() { otherTab.mustClose(); },
   blocking(_, __, event) { (event.target as IDBDatabase).close(); otherTab.isNewer(); },
@@ -50,17 +78,69 @@ export const onSaveProblem = (f: Problem) => { onProblem = f; };
 
 let unsaved = 0;
 const idle: (() => void)[] = [];
-/** Runs all changes in `work` together: either every one is saved or none. */
-export async function save(stores: Store[], work: (tx: Tx) => void): Promise<boolean> {
+const local = new Set<(keys: string[]) => void>();
+/** Runs `f` with the records changed on this device, once they are saved. */
+export const onLocalChange = (f: (keys: string[]) => void) => { local.add(f); return () => { local.delete(f); }; };
+
+/**
+ * Notes the time of every change to a synced record, in the same transaction, so that the time
+ * and the change are always saved together.
+ */
+function tracked(tx: Tx, changed: string[]): Tx {
+  const meta = tx.objectStore('meta'), wrap = new Map<string, unknown>();
+  const note = (store: Synced, key: string, gone: boolean, value?: Record<string, unknown>) => {
+    const k = `${SYNCED[store]}/${key}`, c = tick();
+    changed.push(k);
+    if (store === 'items' && !gone && value) {
+      // Each detail gets its own time, so a new name on one device and a change on another both stay.
+      void meta.get(k).then(old => {
+        const f: Fields = { ...old?.f }, was = old?.s ?? {};
+        for (const [field, v] of Object.entries(value)) if (JSON.stringify(v) !== JSON.stringify(was[field])) f[field] = c;
+        void meta.put({ k, c, p: 1, f, s: value });
+      });
+      return;
+    }
+    if (store !== 'docs') { void meta.put({ k, c, p: 1, ...(gone && { d: 1 as const }) }); return; }
+    void meta.get(k).then(old => meta.put({ k, c, p: 1, ...(gone ? { d: 1 as const } : { v: { ...old?.v, [device]: (old?.v?.[device] ?? 0) + 1 } }) }));
+  };
+  return new Proxy(tx, {
+    get(target, prop) {
+      if (prop !== 'objectStore') { const v = Reflect.get(target, prop, target) as unknown; return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v; }
+      return (name: Store) => {
+        const store = target.objectStore(name);
+        if (!isSynced(name)) return store;
+        let w = wrap.get(name);
+        if (!w) wrap.set(name, w = new Proxy(store, {
+          get(s, p) {
+            if (p === 'put') return (value: { id: string }) => { note(name, value.id, false, value); return s.put(value as never); };
+            if (p === 'delete') return (key: string) => { note(name, key, true); return s.delete(key); };
+            const v = Reflect.get(s, p, s) as unknown;
+            return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(s) : v;
+          },
+        }));
+        return w;
+      };
+    },
+  });
+}
+
+/**
+ * Runs all changes in `work` together: either every one is saved or none. `raw` is for changes
+ * that came from another device, which keep their own times.
+ */
+export async function save(stores: Store[], work: (tx: Tx) => void, raw = false): Promise<boolean> {
   unsaved++;
+  const track = !raw && stores.some(isSynced), changed: string[] = [];
   try {
     for (let attempt = 0; ; attempt++) {
       try {
-        const tx = (await database()).transaction(stores, 'readwrite') as Tx;
+        const tx = (await database()).transaction(track ? [...new Set([...stores, 'meta' as const])] : stores, 'readwrite') as Tx;
         // Single writes can reject on their own; `done` reports the same failure once.
         tx.done.catch(() => {});
-        try { work(tx); } catch (error) { tx.abort(); throw error; }
+        changed.length = 0;
+        try { work(track ? tracked(tx, changed) : tx); } catch (error) { tx.abort(); throw error; }
         await tx.done;
+        if (changed.length) { const keys = [...new Set(changed)]; local.forEach(f => f(keys)); }
         return true;
       } catch (error) {
         const closed = error instanceof DOMException && error.name === 'InvalidStateError';

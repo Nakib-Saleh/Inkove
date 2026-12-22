@@ -2,9 +2,11 @@
 // HTTPS is needed because Safari only gives web pages the full set of pen points on secure pages.
 import { createServer as createPlain } from 'node:http';
 import { createServer } from 'node:https';
+import { createSecureContext } from 'node:tls';
 import { createServer as createDoor } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,14 +25,15 @@ function wifiAddress() {
 }
 
 // The certificate is made on this laptop and kept in the temp folder, so its key never lands in the project.
-function certificate(address) {
+// `name` is for the address with a name, which Google sign-in needs: Google does not take bare numbers.
+function certificate(address, name = '') {
   const dir = join(tmpdir(), 'interleaf-lan');
-  const key = join(dir, `${address}.key`), cert = join(dir, `${address}.crt`), config = join(dir, 'openssl.cnf');
+  const key = join(dir, `${name || address}.key`), cert = join(dir, `${name || address}.crt`), config = join(dir, 'openssl.cnf');
   if (!existsSync(cert)) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(config, [
       '[req]', 'distinguished_name=dn', 'x509_extensions=ext', 'prompt=no', '[dn]', 'CN=Inkove on this Wi-Fi',
-      '[ext]', `subjectAltName=IP:${address},IP:127.0.0.1,DNS:localhost`, 'extendedKeyUsage=serverAuth', '',
+      '[ext]', `subjectAltName=${name ? `DNS:${name}` : `IP:${address},IP:127.0.0.1,DNS:localhost`}`, 'extendedKeyUsage=serverAuth', '',
     ].join('\n'));
     const args = ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '365', '-config', config, '-keyout', key, '-out', cert];
     const made = ['openssl', 'C:/Program Files/Git/mingw64/bin/openssl.exe', 'C:/Program Files/Git/usr/bin/openssl.exe'].some(bin => {
@@ -41,10 +44,75 @@ function certificate(address) {
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
-const address = wifiAddress();
-const secure = createServer(certificate(address), (req, res) => {
-  let path;
-  try { path = decodeURIComponent(new URL(req.url, 'https://local').pathname); } catch { return res.writeHead(400).end(); }
+/* ---------- for syncing on the trial ---------- */
+// Devices on the Wi-Fi find each other through this server, the way they use Google Drive online.
+// SIGNAL=off turns it off, so that browser tests running side by side never connect to each other.
+const signalling = process.env.SIGNAL !== 'off', here = new Map(), letters = new Map();
+const readBody = (req, most) => new Promise((ok, fail) => {
+  const parts = []; let size = 0;
+  req.on('data', d => { size += d.length; if (size > most) { req.destroy(); fail(new Error('too big')); } else parts.push(d); });
+  req.on('end', () => ok(Buffer.concat(parts))); req.on('error', fail);
+});
+const json = (res, value, status = 200, headers = {}) => res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(value));
+async function signal(req, res, path) {
+  if (!signalling) return res.writeHead(404).end();
+  const body = JSON.parse((await readBody(req, MAX_BODY)).toString() || '{}');
+  if (path === '/signal/poll') {
+    here.set(body.device, { name: body.name, at: Date.now() });
+    const peers = [...here].filter(([d, p]) => d !== body.device && Date.now() - p.at < 6000).map(([device, p]) => ({ device, name: p.name }));
+    const msgs = letters.get(body.device) ?? []; letters.delete(body.device);
+    return json(res, { peers, msgs });
+  }
+  if (path === '/signal/send') { letters.set(body.to, [...(letters.get(body.to) ?? []), body].slice(-20)); return res.writeHead(204).end(); }
+  res.writeHead(404).end();
+}
+// A stand-in for the few Google Drive calls that Inkove makes, kept in memory, so the slow way of
+// syncing can be tried without a Google account.
+const drive = new Map(), uploads = new Map();
+const about = f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: String(f.data.length) });
+async function fakeDrive(req, res, path, url) {
+  const m = path.match(/^\/fake-drive\/drive\/v3\/files\/([^/]+)$/), u = path.match(/^\/fake-drive\/upload\/drive\/v3\/files\/([^/]+)$/);
+  if (path === '/fake-drive/drive/v3/files' && req.method === 'GET') {
+    const q = url.searchParams.get('q') ?? '', has = q.match(/name contains '([^']*)'/)?.[1];
+    return json(res, { files: [...drive.values()].filter(f => !has || f.name.includes(has)).map(about) });
+  }
+  if (path === '/fake-drive/drive/v3/about') return json(res, { user: { emailAddress: 'Test Drive on the laptop' } });
+  if (m && req.method === 'GET') { const f = drive.get(m[1]); return f ? res.writeHead(200, { 'Content-Type': f.type }).end(f.data) : res.writeHead(404).end(); }
+  if (m && req.method === 'DELETE') { drive.delete(m[1]); return res.writeHead(204).end(); }
+  if (path === '/fake-drive/upload/drive/v3/files' && req.method === 'POST') {
+    const meta = JSON.parse((await readBody(req, MAX_BODY)).toString() || '{}'), id = randomUUID();
+    uploads.set(id, meta);
+    return res.writeHead(200, { Location: `https://${req.headers.host}/fake-drive/upload-session/${id}` }).end();
+  }
+  const session = path.match(/^\/fake-drive\/upload-session\/([^/]+)$/);
+  if (session && req.method === 'PUT') {
+    const meta = uploads.get(session[1]);
+    if (!meta) return res.writeHead(404).end();
+    uploads.delete(session[1]);
+    const f = { id: randomUUID().replace(/-/g, ''), name: meta.name, type: meta.mimeType ?? 'application/octet-stream', data: await readBody(req, 500_000_000), modifiedTime: new Date().toISOString() };
+    drive.set(f.id, f);
+    return json(res, about(f));
+  }
+  if (u && req.method === 'PATCH') {
+    const f = drive.get(u[1]);
+    if (!f) return res.writeHead(404).end();
+    f.data = await readBody(req, 500_000_000); f.modifiedTime = new Date(Math.max(Date.now(), Date.parse(f.modifiedTime) + 1)).toISOString();
+    return json(res, about(f));
+  }
+  res.writeHead(404).end();
+}
+
+const address = wifiAddress(), named = `${address.replace(/\./g, '-')}.nip.io`;
+const own = certificate(address);
+let namedContext = null;
+const secure = createServer({ ...own, SNICallback: (servername, done) => {
+  if (servername !== named) return done(null, null);
+  try { namedContext ??= createSecureContext(certificate(address, named)); done(null, namedContext); } catch (e) { done(e); }
+} }, (req, res) => {
+  let path, url;
+  try { url = new URL(req.url, 'https://local'); path = decodeURIComponent(url.pathname); } catch { return res.writeHead(400).end(); }
+  if (path.startsWith('/signal/') && req.method === 'POST') return void signal(req, res, path).catch(() => res.writeHead(400).end());
+  if (path.startsWith('/fake-drive/')) return void fakeDrive(req, res, path, url).catch(() => { if (!res.headersSent) res.writeHead(400).end(); });
   if (req.method === 'POST' && path === '/report') {
     let body = '';
     req.setEncoding('utf8');
@@ -74,4 +142,4 @@ createDoor(socket => {
     (first[0] === 22 ? secure : plain).emit('connection', socket);   // 22 is how every secure connection begins
     process.nextTick(() => socket.resume());
   });
-}).listen(port, () => console.log(`On your iPad (same Wi-Fi), open: https://${address}:${port}`));
+}).listen(port, () => console.log(`On your iPad (same Wi-Fi), open: https://${address}:${port}\nFor Google Drive on the trial, use: https://${named}:${port}`));

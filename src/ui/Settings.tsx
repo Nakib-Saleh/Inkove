@@ -4,6 +4,7 @@ import { makeBackup, restoreBackup } from '../data/backup';
 import { Dialog, count, notify } from './bits';
 import { handOver, size } from './files';
 import { sendReport } from '../report';
+import { SyncSettings } from './SyncSettings';
 
 export type Theme = 'system' | 'light' | 'dark';
 export const readTheme = () => (localStorage.getItem('theme') ?? 'system') as Theme;
@@ -48,9 +49,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="choice" role="group" aria-label="Appearance">{(['system', 'light', 'dark'] as const).map(t =>
           <button key={t} aria-pressed={theme === t} onClick={() => { setTheme(t); applyTheme(t); }}>{{ system: 'Match device', light: 'Light', dark: 'Dark' }[t]}</button>)}</div>
       </section>
+      <SyncSettings />
       <section>
         <h3>Backup</h3>
-        <p>Your notes are stored only on this device{used ? ` (${size(used)})` : ''}. A backup is one file with everything in it, including your PDFs. Keep a copy somewhere else, such as iCloud Drive or your laptop.</p>
+        <p>Your notes are stored on this device{used ? ` (${size(used)})` : ''}. A backup is one file with everything in it, including your PDFs. Keep a copy somewhere else, such as iCloud Drive or your laptop.</p>
         <p className="quiet">{last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}` : 'No backup made yet.'}</p>
         <div className="row">
           {ready ? <button className="solid" onClick={() => void keep()}><Download size={17} strokeWidth={1.75} />Save the file ({size(ready.size)})</button>

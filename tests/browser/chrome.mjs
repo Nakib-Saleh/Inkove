@@ -71,6 +71,7 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
   /** Clicks something by its visible text or label, with a real click. */
   const click = async label => {
     await until(byLabel(label), `"${label}" on screen`);
+    await js(`${byLabel(label)}.scrollIntoView({ block: 'nearest' })`);   // a person would scroll to it
     const [x, y] = await center(byLabel(label));
     await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60);
   };
@@ -91,8 +92,8 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
 }
 
 /** Starts the server that the iPad uses, on its own port and with its own report file. */
-export async function serve(port) {
-  const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`) }, stdio: ['ignore', 'pipe', 'inherit'] });
+export async function serve(port, { signal = false } = {}) {
+  const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ok, fail) => { p.stdout.once('data', ok); p.once('exit', () => fail(new Error(`The server did not start. Is port ${port} in use?`))); });
   return { url: `https://localhost:${port}/`, stop: () => p.kill() };
 }

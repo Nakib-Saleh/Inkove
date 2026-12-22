@@ -5,6 +5,7 @@ import { loadLibrary } from './data/library';
 import { watchErrors } from './report';
 import { applyTheme, readTheme } from './ui/Settings';
 import { notify } from './ui/bits';
+import { finishSignIn } from './sync/google';
 import './styles.css';
 
 watchErrors();
@@ -29,6 +30,11 @@ otherTab.mustClose = () => root.render(<div className="page"><div className="emp
 loadLibrary().then(() => {
   root.render(<App />);
   if (import.meta.env.MODE === 'lan') void import('./data/from-trial').then(m => m.bringTrialPages()).catch(console.error);
+  // Syncing starts a moment later, so that it never slows down opening the app.
+  void finishSignIn().then(said => {
+    if (said) notify(said, undefined, 'problem'); else if (said === '') notify('Google Drive is connected. Your notes will sync.');
+    setTimeout(() => void import('./sync/engine').then(m => m.startSync()).catch(console.error), said === null ? 1500 : 0);
+  });
 }, error => {
   console.error(error);
   root.render(<div className="page"><div className="empty"><p>Inkove could not open its storage. Private browsing can cause this. Your notes have not been changed.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>);

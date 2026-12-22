@@ -4,7 +4,8 @@ import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
 import { pagesOf, save, strokesOf } from './db';
 import { getItem, rememberPaper, update } from './library';
-import { A4, newId, type PageRec, type Paper } from './types';
+import { A4, newId, type PageRec, type Paper, type StrokeRec } from './types';
+import type { Applied } from '../sync/store';
 
 /** Where a slide has room for notes. */
 export type Space = 'none' | 'right' | 'below';
@@ -128,6 +129,30 @@ export class Notebook {
     if (Date.now() - this.touchedAt < 10_000) return;
     this.touchedAt = Date.now();
     update(this.id, { updated: this.touchedAt });
+  }
+
+  /** Shows changes made on another device. They are not added to undo. */
+  remote(a: Applied) {
+    const puts = a.pages.filter(p => p.notebook === this.id), gone = new Set(a.pagesGone.filter(p => p.notebook === this.id).map(p => p.id));
+    if (puts.length || gone.size) {
+      const all = new Map(this.pages.map(p => [p.id, p]));
+      for (const p of puts) all.set(p.id, p);
+      for (const id of gone) { all.delete(id); this.inks.delete(id); }
+      if (all.size) { this.pages = [...all.values()].sort((x, y) => x.order - y.order); this.changed(); }
+    }
+    const mine = new Set(this.pages.map(p => p.id)), byPage = new Map<string, { put: StrokeRec[]; gone: Set<string> }>();
+    const of = (page: string) => { let e = byPage.get(page); if (!e) byPage.set(page, e = { put: [], gone: new Set() }); return e; };
+    for (const s of a.strokes) if (mine.has(s.page)) of(s.page).put.push(s);
+    for (const s of a.strokesGone) if (mine.has(s.page)) of(s.page).gone.add(s.id);
+    for (const [page, change] of byPage) this.remoteInk(page, change.put, change.gone);
+  }
+  private remoteInk(page: string, put: StrokeRec[], gone: Set<string>) {
+    const list = this.inks.get(page);
+    if (!list) { void this.loading.get(page)?.then(() => this.remoteInk(page, put, gone), () => {}); return; }
+    const ids = new Set(put.map(s => s.id)), removed = list.filter(i => gone.has(i.rec.id) || ids.has(i.rec.id));
+    if (!removed.length && !put.length) return;
+    this.order = Math.max(this.order, ...put.map(s => s.order));
+    this.swap(removed, put.map(s => new Ink(s)));
   }
 
   /* ---------- pages ---------- */

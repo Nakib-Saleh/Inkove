@@ -16,11 +16,12 @@ await c.js(`new Promise((ok, no) => { const gone = indexedDB.deleteDatabase('int
 await c.send('Page.navigate', { url: `${process.argv[2]}#/notebook/n1` }); await c.until('window.doc && doc.ink("p1")', 'the old notebook', 9000);
 t.ok('old notes open after the update', await c.js(`doc.ink('p1').length === 40 && document.querySelector('.name').value === 'Old notes'`));
 await c.draw(c.line(500, 300, 800, 330), 160); await sleep(200);
+t.ok('old notes, and the stroke just added, are ready to sync', await db(`const r = d.transaction('meta').objectStore('meta').getAll(); r.onsuccess = () => { d.close(); ok(r.result.filter(m => m.p).length); };`) === 43);
 t.ok('and can be added to', await db(`const r = d.transaction('strokes').objectStore('strokes').count(); r.onsuccess = () => { d.close(); ok(r.result); };`) === 41);
 await c.pick('Import', [await deck('New.pdf', 2)]); await c.until('doc.pages[0].slide', 'the slides', 15000);
 t.ok('PDFs work next to them', true);
 // A later version in another tab must not hang or lose anything.
-const newer = c.js(`new Promise((ok, no) => { const q = indexedDB.open('interleaf', 5); q.onsuccess = () => { q.result.close(); ok(true); }; q.onblocked = () => no(new Error('blocked')); q.onerror = () => no(q.error); })`);
+const newer = c.js(`new Promise((ok, no) => { const q = indexedDB.open('interleaf', 6); q.onsuccess = () => { q.result.close(); ok(true); }; q.onblocked = () => no(new Error('blocked')); q.onerror = () => no(q.error); })`);
 t.ok('a newer tab is not kept waiting', await newer); await sleep(150);
 t.ok('and this one asks to be reloaded', await c.js(`document.body.innerText.includes('updated in another tab')`));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

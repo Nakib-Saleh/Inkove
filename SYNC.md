@@ -1,0 +1,61 @@
+# Syncing Inkove between your devices
+
+Inkove keeps your notes on each device. Sync keeps them the same on all your devices, in two ways:
+
+- **Fast sync on the same Wi-Fi.** When your iPad and laptop are both open on the same Wi-Fi, every change goes straight across, usually in a fraction of a second. Your notes go directly from one device to the other, encrypted, and never leave your Wi-Fi.
+- **Through Google Drive.** When your devices are apart, each one puts its changes in a hidden Inkove folder in your Google Drive, and picks up the other's from there. This happens every minute or so while Inkove is open, and soon after you change something.
+
+Your devices also use Google Drive to find each other for fast sync. A web page can't look around the Wi-Fi by itself, so each device leaves a small note in your Drive that your other devices read. Only devices signed in to the same Google account find each other. Friends on the same Wi-Fi never see your notes.
+
+If you edit the same page on two devices while they are apart, nothing is lost. Inkove merges the two versions: paragraphs, words and handwriting from both are kept. If the same words were changed on both devices, both versions stay, one after the other, for you to tidy up.
+
+Inkove can only see its own hidden folder in your Drive. It can't see or change any of your other files.
+
+## What it costs
+
+Nothing. Google Drive gives every account 15 GB for free. Inkove uses Google's free developer tools, and Google doesn't charge for them at this size.
+
+## Setting up Google Drive (once, about 10 minutes)
+
+Google only lets an app use Drive if the app has its own ID. You make one for free, and then enter it in Inkove.
+
+1. Go to https://console.cloud.google.com and sign in with your Google account.
+2. At the top, open the project list and choose **New project**. Name it `Inkove` and create it.
+3. In the search bar at the top, search for **Google Drive API**, open it and press **Enable**.
+4. Open the menu (☰), then **Google Auth Platform** (or **APIs & Services → OAuth consent screen**). Press **Get started**:
+   - App name: `Inkove`. Support email: your own address.
+   - Audience: **External**.
+   - Contact email: your own address. Agree and create.
+5. Under **Data access**, press **Add or remove scopes**, search for `drive.appdata` and tick **See, create, and delete its own configuration data in your Google Drive**. Save.
+6. Under **Audience**, press **Publish app** and confirm. This step matters: while an app is only in testing, Google signs you out every 7 days. Inkove asks only for its own folder, so Google shouldn't need to check the app first. If Google still asks for a check, leave the app in testing, add your own address under **Test users**, and sign in again once a week.
+7. Under **Clients**, press **Create client**:
+   - Application type: **Web application**. Name: `Inkove`.
+   - **Authorized JavaScript origins**: add each of these
+     - `https://nakib-saleh.github.io`
+     - `https://localhost:8444`
+     - `https://192-168-0-104.nip.io:8444`
+   - **Authorized redirect URIs**: add each of these, with the slash at the end
+     - `https://nakib-saleh.github.io/Inkove/`
+     - `https://localhost:8444/`
+     - `https://192-168-0-104.nip.io:8444/`
+   - Press **Create**. Google shows a **Client ID** and a **Client secret**. Keep this window open.
+8. In Inkove, open **Settings and backup**, then **Google project**. Paste the Client ID and the Client secret, and press **Save**.
+9. Press **Connect Google Drive**. Google asks you to sign in and to let Inkove use its own folder. Then you're back in Inkove, and it syncs.
+
+On your other devices, do steps 8 and 9 again. If a device is already connected to another one by fast sync, it gets the Google project from there, and you only need step 9.
+
+The two lines with `localhost` and `nip.io` are only for trying Inkove from the laptop. `192-168-0-104` is the laptop's Wi-Fi address written with dashes. If the laptop's address changes, add the new one the same way.
+
+### About the client secret
+
+Google calls it a secret, but an app that runs in the browser can't really keep one: anyone using the app could find it. That is fine here. All it allows is asking people to sign in to *your* Inkove project, and each person still has to agree in Google's own window. It never gives access to anyone's Drive by itself. Still, don't post it publicly.
+
+## Friends
+
+Each friend uses their own Google account, so their notes stay in their own Drive. Friends can use the same Google project. They enter the same Client ID and secret, and Google asks each of them to agree.
+
+## When something seems stuck
+
+- **The sidebar says "Sign in to Google again".** Google has ended the sign-in, for example after you changed your password. Open Settings and press **Sign in to Google**. Nothing written meanwhile is lost: it syncs once you're signed in.
+- **Fast sync doesn't connect.** Both devices need Inkove open and on screen, on the same Wi-Fi, and connected to the same Google Drive. Finding each other takes a few seconds. An iPad stops fast sync when Inkove is in the background, and reconnects when you come back.
+- **Turning sync off.** In Settings, **Disconnect** stops Google Drive sync on that device. Your notes stay on the device.
