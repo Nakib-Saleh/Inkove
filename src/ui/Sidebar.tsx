@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
+import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Trash2, Zap } from 'lucide-react';
 import { childrenOf, folderOf, trail, getItem, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { link, useRoute } from '../route';
@@ -54,7 +54,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
       <ul className="tree">{list.length ? list : <li className="hint">Your pages, notebooks and folders appear here.</li>}</ul>
       <footer>
         <a className={`side ${route.at === 'trash' ? 'on' : ''}`} href="#/trash" onClick={onPick}><Trash2 size={17} strokeWidth={1.75} />Trash</a>
-        {sync && <button className={`side sync-state ${sync.on ? '' : 'off'}`} onClick={onSettings}>{sync.on ? <Cloud size={17} strokeWidth={1.75} /> : <CloudOff size={17} strokeWidth={1.75} />}<span>{sync.text}</span></button>}
+        {sync && <button className={`side sync-state ${sync.on ? '' : 'off'}`} onClick={onSettings}>{sync.on ? <Cloud size={17} strokeWidth={1.75} /> : <CloudOff size={17} strokeWidth={1.75} />}<span>{sync.text}</span>{sync.fast && <Zap size={14} strokeWidth={2} className={`fast-mark ${sync.fast.live ? 'live' : ''}`} role="img" aria-label={sync.fast.label}><title>{sync.fast.label}</title></Zap>}</button>}
         <button className="side" onClick={onSettings}><Settings size={17} strokeWidth={1.75} />Settings and backup</button>
       </footer>
       {menu.element}

@@ -10,6 +10,12 @@ await name(a, 'Laptop'); await name(b, 'iPad');
 const connected = (c, to) => c.until(`document.querySelector('.sync-state')?.textContent.includes(${JSON.stringify(`Connected to ${to}`)})`, `connected to ${to}`, 20000);
 await Promise.all([connected(a, 'iPad'), connected(b, 'Laptop')]);
 t.ok('the two devices find each other and connect', true);
+t.ok('a green mark in the sidebar shows fast sync is connected', await a.js(`document.querySelector('.sync-state .fast-mark.live')?.getAttribute('aria-label')`) === 'Fast sync: connected to iPad');
+await a.shot('fast-sync-mark.png');
+await a.click('Hide sidebar'); await sleep(150);
+t.ok('with the sidebar hidden, a green dot on its button shows it', await a.js(`(() => { const d = document.querySelector('.lead .fast-dot'); return !!d && d.getBoundingClientRect().width > 4 && getComputedStyle(d).backgroundColor !== 'rgba(0, 0, 0, 0)'; })()`));
+await a.shot('fast-sync-dot.png');
+await a.js(`document.querySelector('.lead button').click()`); await a.until(`document.querySelector('.sync-state')`, 'the sidebar again');
 
 /* ---------- notebooks ---------- */
 await a.click('New notebook'); await a.until('window.doc && doc.ink(doc.pages[0].id)', 'the notebook');
@@ -74,7 +80,8 @@ await sleep(1200);
 /* ---------- apart, then together again ---------- */
 const toggleFast = async c => { await c.click('Settings and backup'); await c.until(`document.querySelector('label.check input')`, 'the fast sync switch').catch(async e => { await c.shot('sync-switch.png'); console.log(await c.js('document.body.innerText.slice(0, 600)')); throw e; }); await c.js(`document.querySelector('label.check input').click()`); await sleep(100); await c.click('Done'); };
 await toggleFast(b);
-await a.until(`!document.querySelector('.sync-state')`, 'the devices apart', 6000);
+await a.until(`document.querySelector('.sync-state span')?.textContent === 'Fast sync is on' && document.querySelector('.fast-mark') && !document.querySelector('.fast-mark.live')`, 'the devices apart', 6000).catch(async e => { console.log('row:', await a.js(`document.querySelector('.sync-state')?.outerHTML`)); throw e; });
+t.ok('apart, the mark turns grey, and with fast sync off there is none', await b.js(`!document.querySelector('.fast-mark') && !document.querySelector('.fast-dot')`));
 await a.js(`(() => { const s = page.view.state, S = s.selection.constructor; page.view.dispatch(s.tr.setSelection(S.atEnd(s.doc))); page.focus(); })()`);
 await a.key('Enter'); await a.type('Written on the laptop while apart.');
 await b.js(`(() => { const s = page.view.state, S = s.selection.constructor; page.view.dispatch(s.tr.setSelection(S.atEnd(s.doc))); page.focus(); })()`);

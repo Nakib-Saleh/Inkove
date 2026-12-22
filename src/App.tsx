@@ -9,6 +9,7 @@ import { addFiles } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Settings } from './ui/Settings';
 import { Sidebar } from './ui/Sidebar';
+import { useFastSync } from './ui/SyncSettings';
 
 const narrow = () => innerWidth < 1000;
 // The text editor is loaded on its own, a moment after the start, so that notebooks open as fast as before.
@@ -56,7 +57,10 @@ export function App() {
     return () => query.removeEventListener('change', turned);
   }, []);
   useEffect(() => { const t = setTimeout(() => void loadPage().catch(() => {}), 2500); return () => clearTimeout(t); }, []);
-  const lead = !side && <IconButton icon={PanelLeft} label="Show sidebar" onClick={() => show(true)} />;
+  const fast = useFastSync(), lead = !side && <span className="lead">
+    <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />
+    {fast?.live && <i className="fast-dot" aria-hidden />}
+  </span>;
   return (
     <div className={`app ${side ? 'with-side' : ''}`}>
       {side && <><Sidebar onClose={() => show(false)} onSearch={() => setSearch(true)} onSettings={() => setSettings(true)} onPick={picked} /><div className="shade" onClick={() => setSide(false)} /></>}

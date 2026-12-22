@@ -1,14 +1,14 @@
 :root {
   --bg: #ffffff; --side: #f8f7f5; --desk: #efeeeb; --text: #32302c; --soft: #6f6c66; --faint: #8d8a84;
   --line: rgba(50, 48, 44, .11); --hover: rgba(50, 48, 44, .065); --on: rgba(50, 48, 44, .1);
-  --blue: #2077c9; --blue-text: #fff; --red: #c4342b; --float: #ffffff;
+  --blue: #2077c9; --blue-text: #fff; --red: #c4342b; --green: #2f8f4e; --float: #ffffff;
   --shadow: 0 0 0 1px rgba(20, 20, 20, .06), 0 4px 10px rgba(20, 20, 20, .07), 0 12px 32px rgba(20, 20, 20, .1);
   color-scheme: light;
 }
 [data-theme=dark] {
   --bg: #1b1b1b; --side: #212121; --desk: #121212; --text: #e4e2de; --soft: #a9a6a0; --faint: #8f8c86;
   --line: rgba(255, 255, 255, .1); --hover: rgba(255, 255, 255, .065); --on: rgba(255, 255, 255, .12);
-  --blue: #3b8fdd; --red: #f0776e; --float: #292929;
+  --blue: #3b8fdd; --red: #f0776e; --green: #5cc27f; --float: #292929;
   --shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 8px 28px rgba(0, 0, 0, .5);
   color-scheme: dark;
 }
@@ -287,3 +287,8 @@ label.check input { width: 18px; height: 18px; accent-color: var(--blue); }
 .project { margin-top: 8px; }
 .side.sync-state span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side.sync-state.off { color: var(--red); }
+/* Fast sync: green while another device is connected, grey while it is on and waiting for one. */
+.fast-mark { flex: none; margin-left: auto; color: var(--faint); }
+.fast-mark.live { color: var(--green); }
+.lead { position: relative; display: inline-flex; flex: none; }
+.fast-dot { position: absolute; top: 7px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }

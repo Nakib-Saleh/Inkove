@@ -68,4 +68,19 @@ t.ok('and it is open, with the cursor still in that line', await c.js(`page.view
 await c.key('z', 2); await sleep(60);
 await is('undo puts it back', 'doc(toggle(toggle_title("H"), paragraph("in"), paragraph("ne!xt")), paragraph("last"))');
 
+// A tall letter (b, d, l) after a word begins above it: it belongs to that word, and the word doesn't move.
+await c.js(`(() => { const v = page.view, s = v.state.schema, n = s.nodes;
+  const d = n.doc.create(null, [n.toggle.create({ open: true }, [n.toggle_title.create({ level: 2 }, s.text('Concept Hierarchy Generation')), n.paragraph.create(), n.paragraph.create()])]);
+  v.updateState(v.state.constructor.create({ doc: d, plugins: v.state.plugins })); v.dom.blur(); })()`); await sleep(150);
+const p = await c.js(`(() => { const r = document.querySelectorAll('.toggle .inside > p')[1].getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+await c.draw(u => [p.x + 10 + u * 150, p.y + Math.sin(u * 40) * 4], 300); await sleep(250);
+const word = () => c.js(`(() => { const r = document.querySelector('.ink-block').getBoundingClientRect(); return Math.round(r.top); })()`), at = await word();
+await c.draw(u => u < .7 ? [p.x + 168, p.y - 32 + u / .7 * 36] : [p.x + 168 + Math.sin((u - .7) / .3 * Math.PI) * 6, p.y + 4 - Math.sin((u - .7) / .3 * Math.PI) * 6], 200); await sleep(300);
+await is('a tall letter goes with the word before it', 'doc(toggle(toggle_title("Concept Hierarchy Generation"), paragraph, ink))');
+t.ok('and the word stays where it is', await word() === at && await c.js(`layer.areas.length === 1 && layer.areas[0].strokes.length === 2`), JSON.stringify([at, await word()]));
+await sleep(1600);
+const line = await c.js(`(() => { const r = document.querySelector('.toggle .inside > p').getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+await c.draw(u => [line.x + 10 + u * 120, line.y + Math.sin(u * 30) * 3], 250); await sleep(300);
+await is('a word on the empty line above still starts handwriting there', 'doc(toggle(toggle_title("Concept Hierarchy Generation"), ink, ink))');
+
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

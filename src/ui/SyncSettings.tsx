@@ -12,15 +12,23 @@ const ago = (t: number) => {
   return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' });
 };
 
+/** Fast sync, for a small mark: connected to another device, or on and waiting for one. Null when it is off. */
+export function useFastSync() {
+  const s = useSyncStatus(), live = s.peers.map(p => p.name).join(', ');
+  if (live) return { live: true, label: `Fast sync: connected to ${live}` };
+  return s.looking ? { live: false, label: 'Fast sync is on. No other device is connected now.' } : null;
+}
+
 /** What syncing is doing, in a few words, for the sidebar. Empty when syncing is not set up. */
 export function useSyncLine() {
-  const s = useSyncStatus(), live = s.peers.map(p => p.name).join(', ');
-  if (live) return { text: `Connected to ${live}`, on: true };
-  if (s.cloud === 'busy') return { text: 'Syncing…', on: true };
-  if (s.cloud === 'signin') return { text: 'Sign in to Google again', on: false };
-  if (s.cloud === 'problem') return { text: 'Sync is waiting', on: false };
-  if (s.cloud === 'idle') return { text: s.cloudAt ? `Synced ${ago(s.cloudAt)}` : 'Sync is on', on: true };
-  return null;
+  const s = useSyncStatus(), live = s.peers.map(p => p.name).join(', '), fast = useFastSync();
+  const line = (text: string, on: boolean) => ({ text, on, fast });
+  if (live) return line(`Connected to ${live}`, true);
+  if (s.cloud === 'busy') return line('Syncing…', true);
+  if (s.cloud === 'signin') return line('Sign in to Google again', false);
+  if (s.cloud === 'problem') return line('Sync is waiting', false);
+  if (s.cloud === 'idle') return line(s.cloudAt ? `Synced ${ago(s.cloudAt)}` : 'Sync is on', true);
+  return fast ? line('Fast sync is on', true) : null;
 }
 
 export function SyncSettings() {

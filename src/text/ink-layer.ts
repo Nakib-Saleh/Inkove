@@ -466,6 +466,14 @@ export class InkLayer {
 
     const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return start.y > y - 8 && start.y < y + a.h + 2; }), drawn = block && this.onScreen(block);
     if (block && (!drawn || hits({ x0: start.x, y0: start.y, x1: start.x, y1: start.y }, around(drawn, 8, 8)))) return { area: block };
+    // A tall letter (b, d, h, k, l, t) begins above the handwriting it belongs to. It comes down beside it, so it goes with it,
+    // and doesn't start a new block on the line above, which would push that handwriting down.
+    const tall = this.areas.find(a => {
+      if (a.kind !== 'block') return false;
+      const d = this.onScreen(a), { y } = this.origin(a);
+      return !!d && start.y <= y - 8 && start.y > y - 60 && box.y1 > d.y0 + 4 && hits(box, around(d, 60, 0));
+    });
+    if (tall) return { area: tall };
     // A figure beside the text is one thing, although it is next to several lines or reaches below them.
     const free = (b: Box | null) => !!b && !this.textIn(b.y0, b.y1).some(r => hits(r, b));
     const figure = free(box) ? this.closest(this.areas.filter(a => a.kind === 'jot' && free(this.onScreen(a))), box, a => this.going(a) ? [36, 30] : [12, 10]) : undefined;
