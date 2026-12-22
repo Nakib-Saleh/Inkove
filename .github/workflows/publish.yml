@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+      url: ${{ steps.pages.outputs.page_url || steps.again.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -31,5 +31,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+      # GitHub sometimes doesn't list a just-uploaded site for a few seconds, and the deploy then
+      # fails with "No artifacts named github-pages" (actions/deploy-pages#451). Wait, and try twice.
+      - run: sleep 10
       - id: pages
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.pages.outcome == 'failure'
+        run: sleep 30
+      - id: again
+        if: steps.pages.outcome == 'failure'
         uses: actions/deploy-pages@v5
