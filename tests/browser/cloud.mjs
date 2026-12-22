@@ -52,6 +52,22 @@ await Promise.all([fastOn(a), fastOn(c)]);
 await Promise.all([a.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to iPad')`, 'connected through Drive', 30000), c.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to Laptop')`, 'connected through Drive', 30000)]);
 const found = Date.now() - began;
 t.ok('devices find each other through Drive, within about 15 seconds', found < 15000, `${found} ms`);
+// A Wi-Fi hiccup drops the connection: they find each other again by themselves, quickly.
+const both = (ms, what) => Promise.all([a.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to iPad')`, what, ms), c.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to Laptop')`, what, ms)]);
+let dropped = Date.now();
+await a.js('syncTest.drop()');
+await a.until(`!document.querySelector('.sync-state')?.textContent.includes('Connected to')`, 'the connection gone', 5000);
+await both(20000, 'connected again after a drop');
+t.ok('after a drop they connect again by themselves, within about 15 seconds', Date.now() - dropped < 15000, `${Date.now() - dropped} ms`);
+// The lightning mark connects at once, from either device.
+for (const [x, y] of [[a, c], [c, a]]) {
+  dropped = Date.now();
+  await x.js('syncTest.drop()'); await y.js('syncTest.drop()');
+  await x.until(`document.querySelector('.fast-mark') && !document.querySelector('.fast-mark.live')`, 'the grey mark', 5000);
+  await x.js(`document.querySelector('.fast-mark').click()`);
+  await both(15000, 'connected again with the button');
+  t.ok(`the lightning mark on ${x === a ? 'the laptop' : 'the iPad'} connects again quickly`, Date.now() - dropped < 10000, `${Date.now() - dropped} ms`);
+}
 await at(a, 1); await a.type(' Live again.');
 await c.until(`page.view.state.doc.textContent.includes('Live again.')`, 'live typing after finding each other', 5000);
 t.ok('and then changes go straight across', true);

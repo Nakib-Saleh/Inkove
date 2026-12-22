@@ -1,12 +1,20 @@
 import { useState } from 'react';
-import { Cloud, CloudOff, RefreshCw } from 'lucide-react';
+import { Cloud, CloudOff, RefreshCw, Zap } from 'lucide-react';
 import { deviceName, setDeviceName } from '../sync/clock';
 import { cloudKind, googleConfig, setGoogleConfig, signIn, signOut, useTrialCloud } from '../sync/google';
-import { fastSyncOn, setSyncStatus, useSyncStatus } from '../sync/status';
+import { fastSyncOn, setSyncStatus, syncStatus, useSyncStatus, type SyncStatus } from '../sync/status';
 import { notify } from './bits';
 
 const engine = () => import('../sync/engine');
 const restart = () => void engine().then(e => e.restartSync());
+/** Connects to the devices nearby now, and syncs through the cloud. */
+export function connectNow() {
+  const live = liveNames();
+  notify(live ? `Connected to ${live}. Syncing now.` : 'Connecting to your other devices…');
+  void engine().then(e => e.connectNow());
+}
+const liveNames = () => syncStatus().peers.map(p => p.name).join(', ');
+const nearText = (s: SyncStatus) => s.near.join(', ');
 const ago = (t: number) => {
   const s = Math.round((Date.now() - t) / 1000);
   return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' });
@@ -15,8 +23,9 @@ const ago = (t: number) => {
 /** Fast sync, for a small mark: connected to another device, or on and waiting for one. Null when it is off. */
 export function useFastSync() {
   const s = useSyncStatus(), live = s.peers.map(p => p.name).join(', ');
-  if (live) return { live: true, label: `Fast sync: connected to ${live}` };
-  return s.looking ? { live: false, label: 'Fast sync is on. No other device is connected now.' } : null;
+  if (live) return { live: true, label: `Fast sync: connected to ${live}. Tap to sync now.` };
+  if (!s.looking) return null;
+  return { live: false, label: s.near.length ? `Fast sync: found ${nearText(s)}, connecting. Tap to try again now.` : 'Fast sync is on, but no other device is connected. Tap to connect now.' };
 }
 
 /** What syncing is doing, in a few words, for the sidebar. Empty when syncing is not set up. */
@@ -75,7 +84,15 @@ export function SyncSettings() {
         <input type="checkbox" checked={fast} onChange={e => { setFast(e.target.checked); localStorage.setItem('sync-fast', e.target.checked ? 'on' : 'off'); restart(); }} />
         <span>Fast sync on the same Wi-Fi</span>
       </label>
-      <p className="quiet" role="status">{!fast ? 'Off. Changes still sync through Google Drive.' : live ? `Connected to ${live}. Changes appear there straight away.` : s.looking ? 'Looking for your other devices. Open Inkove on them too.' : trial ? 'Starting…' : 'Connect Google Drive, so your devices can find each other.'}</p>
+      <p className="quiet" role="status">{
+        !fast ? 'Off. Changes still sync through Google Drive.' :
+        live ? `Connected to ${live}. Changes appear there straight away.` :
+        s.stuck ? `Found ${nearText(s)}, but they couldn’t connect directly. Check that both are on the same Wi-Fi (the same name, as some routers have two), then tap Connect now.` :
+        s.near.length ? `Found ${nearText(s)}. Connecting…` :
+        s.looking ? 'Looking for your other devices. Open Inkove on them too.' :
+        trial ? 'Starting…' : 'Connect Google Drive, so your devices can find each other.'
+      }</p>
+      {fast && s.looking && !live && <div className="row"><button className="plain" onClick={connectNow}><Zap size={16} strokeWidth={1.75} />Connect now</button></div>}
 
       <button className="link" aria-expanded={project} onClick={() => setProject(!project)}>Google project</button>
       {project && <div className="project">

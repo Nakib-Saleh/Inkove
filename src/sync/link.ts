@@ -37,9 +37,16 @@ export class Link {
   onClose = () => {};
   onMessage: (msg: Record<string, unknown>, file?: ArrayBuffer) => void = () => {};
   private closed = false;
+  private grace = 0;
 
   constructor() {
-    this.pc.onconnectionstatechange = () => { if (['failed', 'closed', 'disconnected'].includes(this.pc.connectionState)) this.close(); };
+    // A connection that drops for a moment (the Wi-Fi, or the iPad busy) often comes back by itself: give it a few seconds.
+    this.pc.onconnectionstatechange = () => {
+      const state = this.pc.connectionState;
+      clearTimeout(this.grace);
+      if (state === 'failed' || state === 'closed') this.close();
+      else if (state === 'disconnected') this.grace = window.setTimeout(() => { if (this.pc.connectionState !== 'connected') this.close(); }, 6000);
+    };
     this.pc.ondatachannel = e => this.use(e.channel);
   }
   private use(dc: RTCDataChannel) {
@@ -102,6 +109,7 @@ export class Link {
   close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.grace);
     try { this.dc?.close(); } catch { /* already */ }
     try { this.pc.close(); } catch { /* already */ }
     this.onClose();

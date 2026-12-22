@@ -3,14 +3,16 @@
 // Google Drive, or on the trial laptop. Only devices signed in to the same Drive see each other.
 import { Drive, type DriveFile } from './drive';
 
-export interface Signal { from: string; to: string; name: string; kind: 'offer' | 'answer'; id: string; sdp: string }
-export interface Seen { device: string; name: string }
+/** A knock asks the other device to offer a connection again now. */
+export interface Signal { from: string; to: string; name: string; kind: 'offer' | 'answer' | 'knock'; id: string; sdp: string }
+/** `at`: when the device last said it was there, if known. */
+export interface Seen { device: string; name: string; at?: number }
 export interface Finder {
   start(): void;
   stop(): void;
   send(s: Signal): Promise<void>;
-  /** Looks more often for a while, for example when the app comes back on screen. */
-  hurry(): void;
+  /** Looks more often for a while, for example when the app comes back on screen. Eager: very often, for half a minute. */
+  hurry(eager?: boolean): void;
   onPeers: (peers: Seen[]) => void;
   onSignal: (s: Signal) => void;
 }
@@ -57,6 +59,8 @@ export class DriveFinder implements Finder {
   private quickUntil = 0;
   /** While waiting for an answer, look even more often. */
   private eagerUntil = 0;
+  /** Whether to keep looking every few seconds: on screen, and not connected to anyone. */
+  urgent: () => boolean = () => false;
   private wrote = 0;
   private writing: Promise<unknown> = Promise.resolve();
   onProblem: (e: unknown) => void = () => {};
@@ -64,7 +68,7 @@ export class DriveFinder implements Finder {
   constructor(private me: () => Seen) { const { device, name } = me(); this.note = { device, name, at: 0, msgs: [] }; }
   start() { if (this.on) return; this.on = true; this.quickUntil = Date.now() + FRESH; void this.poll(); }
   stop() { this.on = false; clearTimeout(this.timer); }
-  hurry() { if (!this.on) return; this.quickUntil = Date.now() + FRESH; clearTimeout(this.timer); void this.poll(); }
+  hurry(eager = false) { if (!this.on) return; this.quickUntil = Date.now() + FRESH; if (eager) this.eagerUntil = Date.now() + 30_000; clearTimeout(this.timer); void this.poll(); }
 
   private save() {
     return this.writing = this.writing.then(async () => {
@@ -97,11 +101,13 @@ export class DriveFinder implements Finder {
           }
         }
         if (note) this.names.set(note.device, note.name);
-        if (Date.now() - Date.parse(f.modifiedTime) < FRESH) peers.push({ device: f.name.slice(5), name: this.names.get(f.name.slice(5)) ?? '' });
+        if (Date.now() - Date.parse(f.modifiedTime) < FRESH) peers.push({ device: f.name.slice(5), name: this.names.get(f.name.slice(5)) ?? '', at: Date.parse(f.modifiedTime) });
       }
       this.onPeers(peers);
     } catch (e) { this.onProblem(e); }
-    if (this.on) this.timer = window.setTimeout(() => void this.poll(), Date.now() < this.eagerUntil ? 1200 : Date.now() < this.quickUntil ? 2500 : 30_000);
+    // A device that is not connected keeps looking every few seconds while it is on screen: an offer from the other device
+    // must be answered before it is given up, and that takes under half a minute.
+    if (this.on) this.timer = window.setTimeout(() => void this.poll(), Date.now() < this.eagerUntil ? 1200 : Date.now() < this.quickUntil ? 2500 : this.urgent() ? 5000 : 30_000);
   }
   async send(s: Signal) {
     const { from: _, name: __, ...m } = s;

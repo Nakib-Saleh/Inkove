@@ -26,8 +26,18 @@ let finders: Finder[] = [];
 let cloud: CloudSync | null = null;
 let started = false;
 
+/** Other devices seen lately, connected or not, and how many tries to connect to them failed in a row. */
+const seen = new Map<string, { name: string; at: number; failed: number }>();
+/** What each finder saw last time it looked. */
+const lists = new Map<Finder, Set<string>>();
+const isLive = (other: string) => !!peers.get(other)?.live;
 function showPeers() {
-  setSyncStatus({ peers: [...peers.values()].filter(p => p.live).map(p => ({ device: p.device, name: p.name, live: true })), looking: finders.length > 0 });
+  // There: in the latest list, and said so in the last minute and a half (a device in the background stops saying it).
+  const listed = new Set([...lists.values()].flatMap(l => [...l]));
+  const live = [...peers.values()].filter(p => p.live), near = [...seen].filter(([d, s]) => listed.has(d) && Date.now() - s.at < 90_000 && !isLive(d));
+  const next = { peers: live.map(p => ({ device: p.device, name: p.name, live: true })), looking: finders.length > 0, near: near.map(([, s]) => s.name || 'your other device'), stuck: near.some(([, s]) => s.failed >= 3) };
+  const now = syncStatus();
+  if (JSON.stringify([now.peers, now.looking, now.near, now.stuck]) !== JSON.stringify([next.peers, next.looking, next.near, next.stuck])) setSyncStatus(next);
 }
 /** On a direct connection, the device with the smaller id merges pages changed on both, so they agree. */
 const merges = (other: string) => device < other;
@@ -79,6 +89,8 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
   peers.set(who.device, peer);
   link.onOpen = () => void hello(peer);
   link.onClose = () => {
+    const s = seen.get(peer.device);
+    if (s && !peer.live) s.failed++;   // never got through
     if (peers.get(peer.device) === peer) peers.delete(peer.device);
     showPeers();
     finders.forEach(f => f.hurry());
@@ -97,7 +109,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
         setSyncStatus({ problem: `${String(msg.name)} has a different version of Inkove. Open Inkove on both devices again so they update.` });
         peer.link.close(); return;
       }
-      peer.name = String(msg.name || peer.name); peer.live = true; showPeers();
+      peer.name = String(msg.name || peer.name); peer.live = true; const s = seen.get(peer.device); if (s) s.failed = 0; showPeers();
       // Share the Google project with a device that does not have it yet, so it can sign in too.
       const config = googleConfig();
       if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
@@ -141,6 +153,13 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
 /** A device is there: the one with the smaller id offers to connect. */
 function present(list: Seen[], finder: Finder) {
   for (const p of list) {
+    if (p.device === device) continue;
+    const s = seen.get(p.device);
+    seen.set(p.device, { name: p.name || s?.name || '', at: p.at ?? Date.now(), failed: s?.failed ?? 0 });
+  }
+  lists.set(finder, new Set(list.map(p => p.device)));
+  showPeers();
+  for (const p of list) {
     if (p.device === device || !merges(p.device)) continue;
     const there = peers.get(p.device);
     if (there && (there.live || Date.now() - there.since < 25_000)) continue;
@@ -156,6 +175,13 @@ async function offer(who: Seen, finder: Finder) {
 }
 async function signal(s: Signal, finder: Finder) {
   if (s.to !== device) return;
+  if (s.kind === 'knock') {   // the other device wants to try again now
+    const there = peers.get(s.from);
+    if (there?.live) return;
+    there?.link.close();
+    if (merges(s.from)) void offer({ device: s.from, name: s.name }, finder);
+    return;
+  }
   if (s.kind === 'offer') {
     const there = peers.get(s.from);
     if (there?.live && Date.now() - there.since < 5000) return;
@@ -172,11 +198,17 @@ async function signal(s: Signal, finder: Finder) {
 function useFinders() {
   finders.forEach(f => f.stop());
   finders = [];
+  lists.clear();
   peers.forEach(p => p.link.close());
   if (fastSyncOn() && typeof RTCPeerConnection !== 'undefined') {
     const only = localStorage.getItem('sync-find');
     if (import.meta.env.MODE === 'lan' && only !== 'drive') finders.push(new TrialFinder(me));
-    if (signedIn() && only !== 'trial') { const d = new DriveFinder(me); d.onProblem = cloudProblem; finders.push(d); }
+    if (signedIn() && only !== 'trial') {
+      const d = new DriveFinder(me);
+      d.onProblem = cloudProblem;
+      d.urgent = () => document.visibilityState === 'visible' && ![...peers.values()].some(p => p.live);
+      finders.push(d);
+    }
   }
   for (const f of finders) { f.onPeers = list => present(list, f); f.onSignal = s => void signal(s, f).catch(console.warn); f.start(); }
   showPeers();
@@ -226,6 +258,8 @@ export function startSync() {
   if (started) return;
   started = true;
   const begin = () => {
+    // For tests: drops the direct connections, as a Wi-Fi hiccup would.
+    if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()) } });
     useCloud();
     useFinders();
     onLocalChange(changedHere);
@@ -252,6 +286,22 @@ export function restartSync() {
   if (!leader) return;
   useCloud();
   useFinders();
+}
+/**
+ * Connect now, from a button: drops tries that are still waiting, asks the devices nearby to try again at once, looks very
+ * often for half a minute, and syncs through the cloud too.
+ */
+export function connectNow() {
+  for (const p of [...peers.values()]) if (!p.live) p.link.close();
+  for (const [other, s] of seen) {
+    s.failed = 0;
+    if (isLive(other) || Date.now() - s.at > 5 * 60_000) continue;
+    // The device with the smaller id offers. This one offers by itself on the next look; otherwise it knocks.
+    if (!merges(other)) finders.forEach(f => void f.send({ from: device, to: other, name: deviceName(), kind: 'knock', id: crypto.randomUUID(), sdp: '' }).catch(() => {}));
+  }
+  finders.forEach(f => f.hurry(true));
+  showPeers();
+  void cloudNow();
 }
 /** For tests: waits until nothing is waiting to be sent. */
 export async function settled() { for (let i = 0; i < 50 && (waiting.size || rounding); i++) await sleep(100); }

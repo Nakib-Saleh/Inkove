@@ -288,7 +288,10 @@ label.check input { width: 18px; height: 18px; accent-color: var(--blue); }
 .side.sync-state span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side.sync-state.off { color: var(--red); }
 /* Fast sync: green while another device is connected, grey while it is on and waiting for one. */
-.fast-mark { flex: none; margin-left: auto; color: var(--faint); }
+.sync-row { position: relative; }
+.sync-row .sync-state { padding-right: 44px; }
+.fast-mark { position: absolute; right: 2px; top: 50%; translate: 0 -50%; width: 38px; height: 34px; display: grid; place-items: center; border-radius: 7px; color: var(--faint); }
 .fast-mark.live { color: var(--green); }
+@media (hover: hover) { .fast-mark:hover { background: var(--hover); } }
 .lead { position: relative; display: inline-flex; flex: none; }
 .fast-dot { position: absolute; top: 7px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }

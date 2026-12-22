@@ -14,8 +14,12 @@ export interface SyncStatus {
   peers: PeerState[];
   /** Whether this device is looking for others to connect to. */
   looking: boolean;
+  /** The names of other devices that are there, but not connected yet. */
+  near: string[];
+  /** Connecting to them failed a few times in a row. */
+  stuck: boolean;
 }
-let status: SyncStatus = { cloud: 'off', account: '', cloudAt: null, problem: '', peers: [], looking: false };
+let status: SyncStatus = { cloud: 'off', account: '', cloudAt: null, problem: '', peers: [], looking: false, near: [], stuck: false };
 const listeners = new Set<() => void>();
 export const syncStatus = () => status;
 export function setSyncStatus(change: Partial<SyncStatus>) { status = { ...status, ...change }; listeners.forEach(f => f()); }
