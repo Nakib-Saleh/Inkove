@@ -12,8 +12,9 @@ import { tellRemote } from './events';
 import { DriveFinder, TrialFinder, type Finder, type Seen, type Signal } from './finder';
 import { cloudKind, googleConfig, setGoogleConfig, signedIn, SignInAgain } from './google';
 import { Link } from './link';
+import { live, liveNow } from './live';
 import { fastSyncOn, setSyncStatus, syncStatus } from './status';
-import { allMeta, apply, bucketOf, collect, compare, digest, hasFile, keepFile, noteSent, nothing, readFile, type Applied, type Rec } from './store';
+import { allMeta, apply, bucketOf, collect, compare, digest, hasFile, keepFile, noteSent, nothing, readFile, sharedVersion, versionsOf, type Applied, type Rec } from './store';
 
 /** Devices with a different number cannot sync with each other, and say so. */
 const VERSION = 1;
@@ -44,7 +45,7 @@ const merges = (other: string) => device < other;
 
 /* ---------- what came from elsewhere ---------- */
 async function take(recs: Rec[], from: Peer | null): Promise<Applied> {
-  const applied = await apply(recs, from ? merges(from.device) : true);
+  const applied = await apply(recs, from ? merges(from.device) : true, liveNow);
   shown(applied);
   if (applied.made.length) void push(applied.made);
   if (from && applied.missing.length) void from.link.send({ t: 'want', f: applied.missing }).catch(() => {});
@@ -67,8 +68,8 @@ function changedHere(keys: string[]) {
 }
 async function push(keys: string[]) {
   keys.forEach(k => waiting.add(k));
-  const live = [...peers.values()].filter(p => p.live);
-  if (!waiting.size || !live.length) { if (!live.length) waiting.clear(); return; }
+  const on = [...peers.values()].filter(p => p.live);
+  if (!waiting.size || !on.length) { if (!on.length) waiting.clear(); return; }
   // Typed pages are sent whole, which takes a moment: wait for a pause in the writing, so the pen never waits.
   if ([...waiting].some(k => k.startsWith('d/'))) await penPause(500, 4000);
   const all = [...waiting];
@@ -77,7 +78,9 @@ async function push(keys: string[]) {
   for (let i = 0; i < all.length; i += 300) {
     const recs = await collect(all.slice(i, i + 300));
     if (!recs.length) continue;
-    await Promise.all(live.map(p => p.link.send({ t: 'recs', recs }).catch(() => {})));
+    // A page edited live with a device that puts the steps in order already has everything from here.
+    const forPeer = (p: Peer) => recs.filter(r => { const s = r.k.startsWith('d/') && liveNow(r.k.slice(2)); return !s || s.lead === device || s.lead !== p.device; });
+    await Promise.all(on.map(p => { const list = forPeer(p); return list.length ? p.link.send({ t: 'recs', recs: list }).catch(() => {}) : null; }));
     void noteSent(recs);
   }
 }
@@ -91,7 +94,7 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
   link.onClose = () => {
     const s = seen.get(peer.device);
     if (s && !peer.live) s.failed++;   // never got through
-    if (peers.get(peer.device) === peer) peers.delete(peer.device);
+    if (peers.get(peer.device) === peer) { peers.delete(peer.device); opened.delete(peer.device); sharePages(); }
     showPeers();
     finders.forEach(f => f.hurry());
   };
@@ -115,8 +118,10 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
       if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
       const metas = await allMeta(), mine = digest(metas), theirs = msg.digest as number[], differ = new Set(mine.flatMap((h, b) => h === theirs[b] ? [] : [b]));
       await peer.link.send({ t: 'list', b: [...differ], m: metas.filter(m => differ.has(bucketOf(m.k))).map(m => [m.k, m.c, m.v ?? 0]) });
+      void peer.link.send({ t: 'open', pages: live.pages() }).catch(() => {});
       return;
     }
+    case 'open': opened.set(peer.device, new Set(msg.pages as string[])); sharePages(); return;
     case 'list': {
       // Send what is newer here, or what the other device does not have.
       const theirs = new Map((msg.m as [string, string, Record<string, number> | 0][]).map(([k, c, v]) => [k, { c, v: v || undefined }]));
@@ -144,10 +149,30 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
         const a = nothing(); a.files = [String(msg.id)]; shown(a);
       }
       return;
+    case 'co-join': case 'co-start': case 'co-steps':
+      if (peer.live) live.page(String(msg.page))?.hear(peer.device, msg);
+      return;
     case 'google':
       if (!googleConfig() && msg.id) { setGoogleConfig({ id: String(msg.id), secret: String(msg.secret ?? '') }); setSyncStatus({}); }
       return;
   }
+}
+
+/* ---------- pages open on two devices at once ---------- */
+/** The pages open on each connected device. */
+const opened = new Map<string, Set<string>>();
+/** Tells each page open here which connected devices have it open too. */
+function sharePages() {
+  for (const id of live.pages()) live.page(id)?.others([...peers.values()].filter(p => p.live && opened.get(p.device)?.has(id)).map(p => p.device));
+}
+function useLive() {
+  live.connect({
+    send: (to, msg) => { const p = peers.get(to); if (p?.live) void p.link.send(msg).catch(() => {}); },
+    changed: () => { const pages = live.pages(); for (const p of peers.values()) if (p.live) void p.link.send({ t: 'open', pages }).catch(() => {}); sharePages(); },
+    ended: id => changedHere([`d/${id}`]),
+    versions: versionsOf,
+    shared: (id, other) => sharedVersion(id, other) as never,
+  });
 }
 
 /** A device is there: the one with the smaller id offers to connect. */
@@ -262,6 +287,7 @@ export function startSync() {
     if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()) } });
     useCloud();
     useFinders();
+    useLive();
     onLocalChange(changedHere);
     tabs?.addEventListener('message', (e: MessageEvent<string[]>) => changedHere(e.data));
     setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) void cloudNow(); }, 60_000);

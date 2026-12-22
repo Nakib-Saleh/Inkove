@@ -144,6 +144,7 @@ Two ways, used together. How to set it up is in [SYNC.md](SYNC.md).
 - [x] **Slow, through Google Drive:** for devices that are apart. Each device writes only its own files in Inkove's hidden Drive folder (`drive.appdata`), so two devices never overwrite each other's files
 - [x] Devices find each other through the same Drive, so only your own devices connect. On the Wi-Fi trial, the laptop's trial server stands in for Drive
 - [x] Changes made apart on both devices are combined, not overwritten: strokes and folders by their latest change, typed pages merged paragraph by paragraph and letter by letter, with handwriting stroke by stroke. A page open on screen takes in changes from the other device while you type, and undo still undoes only your own
+- [x] **Both at once:** a typed page open on two connected devices is edited live. Every change goes across as it is made, and the device with the smaller id puts them in order, so typing, deleting and writing on both at the same moment all stay, once, and both show the same page
 - [x] Each person signs in to their own Google Drive, so notes stay separate and private
 - [x] Signing in is optional. Without it, Inkove keeps working on one device
 - [x] Sending never makes the pen wait: whole typed pages go across in a pause in the writing

@@ -8,6 +8,7 @@ import { device } from './clock';
 import { Drive, type DriveFile } from './drive';
 import { wire } from './link';
 import { allMeta, apply, collect, hasFile, keepFile, noteSent, nothing, pendingKeys, readFile, sent, usedFiles, type Applied, type Rec } from './store';
+import { liveNow } from './live';
 
 const zip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gzip(data, { level: 6 }, (e, out) => e ? fail(e) : ok(out)));
 const unzip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gunzip(data, (e, out) => e ? fail(e) : ok(out)));
@@ -51,7 +52,7 @@ export class CloudSync {
     const missing = new Set<string>();
     for (const f of unread) {
       const batch = JSON.parse(strFromU8(await unzip(new Uint8Array(await this.drive.read(f.id))))) as Batch;
-      const applied = await apply(batch.recs, true);
+      const applied = await apply(batch.recs, true, liveNow);
       this.onApplied(applied);
       applied.missing.forEach(m => missing.add(m));
       this.read.add(f.id);

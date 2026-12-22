@@ -1,5 +1,5 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
-import { database, save, saved } from './db';
+import { database, save, saved, stamps } from './db';
 import { getItem, update } from './library';
 import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
 import { plainMath } from '../text/plain';
@@ -57,14 +57,37 @@ export function onOtherTab(f: (id: string) => void) {
   other?.addEventListener('message', hear);
   return () => other?.removeEventListener('message', hear);
 }
-export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = []) {
-  if (!getItem(id)) return false;
+interface Version { doc: DocJson; jots: Jot[] }
+/** For a save that must not write over a version it hasn't seen: the stamp it last saw, that version, and how to merge. */
+export interface Check { w: string; base: Version; merge: (base: Version, mine: Version, theirs: Version) => Version }
+/** What was saved, with its stamp. `found` is the stamp of a version that was there instead of the expected one, and merged in. */
+export interface Saved extends Version { w: string; found: string | null }
+/** The stamp of a page as saved now. It changes whenever what the page says does. */
+export async function pageStamp(id: string) { await saved(); const m = await (await database()).get('meta', `d/${id}`); return m ? m.w ?? m.c : ''; }
+
+export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = [], check?: Check): Promise<Saved | null> {
+  if (!getItem(id)) return null;
+  let out: Saved = { doc, jots, w: '', found: null };
   const ok = await save(['docs', 'texts'], tx => {
-    void tx.objectStore('docs').put(recordFor(id, doc, jots));
-    void tx.objectStore('texts').put(textFor(id, doc));
+    const put = () => {
+      void tx.objectStore('docs').put(recordFor(id, out.doc, out.jots));
+      void tx.objectStore('texts').put(textFor(id, out.doc));
+      out.w = stamps.get(`d/${id}`) ?? '';
+    };
+    if (!check) { put(); return; }
+    void tx.objectStore('meta').get(`d/${id}`).then(async m => {
+      const w = m ? m.w ?? m.c : '';
+      if (m && !m.d && w !== check.w) {
+        // Another device or tab saved this page since: what was saved there stays.
+        const rec = await tx.objectStore('docs').get(id);
+        if (rec) out = { ...check.merge(check.base, { doc, jots }, { doc: rec.doc, jots: rec.jots ?? [] }), w: '', found: w };
+      }
+      put();
+    });
   });
-  if (ok) { update(id, { updated: Date.now() }); other?.postMessage(id); }
-  return ok;
+  if (!ok) return null;
+  update(id, { updated: Date.now() }); other?.postMessage(id);
+  return out;
 }
 
 export async function textOf(id: string) { return (await (await database()).get('texts', id))?.text ?? ''; }

@@ -122,13 +122,53 @@ function mergeNode(o: DocJson | undefined, a: DocJson, b: DocJson): DocJson | nu
   }
   if (isTextblock(a)) {
     const parts = diff3(o ? tokens(o) : [], tokens(a), tokens(b), tokenKey);
-    const merged = parts.flatMap(p => 'same' in p ? p.same : [...p.clash.a, ...p.clash.b]);
+    const merged = parts.flatMap(p => 'same' in p ? p.same : both(p.clash.base, p.clash.a, p.clash.b, tokenKey));
     const content = fromTokens(merged);
     return { ...a, attrs: attrsOf(o, a, b), ...(content.length ? { content } : { content: undefined }) };
   }
   if (a.content && b.content) return { ...a, attrs: attrsOf(o, a, b), content: mergeList(o?.content ?? [], a.content, b.content) };
   return null;
 }
+/**
+ * The part of a line that both sides changed. What was there before stays only if both kept it,
+ * so a deletion on either side holds. What each side added is kept, and added only once when
+ * both added the same, as happens when one already had some of the other's typing.
+ */
+export function both<T>(o: T[], x: T[], y: T[], key: (t: T) => string): T[] {
+  const inX = new Map(common(o, x, key).map(([i, j]) => [j, i])), inY = new Map(common(o, y, key).map(([i, j]) => [j, i]));
+  const keptX = new Set(inX.values()), keptY = new Set(inY.values());
+  // What each side added, by the place in the old text it was added at.
+  const added = (list: T[], kept: Map<number, number>) => {
+    const out = new Map<number, T[]>();
+    let gap = 0;
+    list.forEach((t, j) => { const i = kept.get(j); if (i !== undefined) gap = i + 1; else out.set(gap, [...out.get(gap) ?? [], t]); });
+    return out;
+  };
+  const ax = added(x, inX), ay = added(y, inY), out: T[] = [];
+  const join = (p: T[] = [], q: T[] = []) => {
+    if (!p.length || !q.length) return [...p, ...q];
+    const ps = p.map(key).join('\u0001'), qs = q.map(key).join('\u0001');
+    if (ps === qs || ps.includes(qs)) return p;
+    if (qs.includes(ps)) return q;
+    return [...p, ...q];
+  };
+  for (let i = 0; i <= o.length; i++) {
+    out.push(...join(ax.get(i), ay.get(i)));
+    if (i < o.length && keptX.has(i) && keptY.has(i)) out.push(o[i]);
+  }
+  return out;
+}
+
+/** How alike two blocks are, from 0 to 1, by their words. */
+function alike(p: DocJson, q: DocJson) {
+  if (p.type !== q.type) return 0;
+  const tp = textOf(p), tq = textOf(q);
+  if (!tp && !tq) return keyOf(p) === keyOf(q) ? 1 : 0.5;
+  if (tp.length * tq.length > 1_000_000) return tp.slice(0, 40) === tq.slice(0, 40) ? 0.8 : 0;
+  return (2 * common([...tp], [...tq], c => c).length) / (tp.length + tq.length);
+}
+const textOf = (n: DocJson): string => n.text ?? (n.content ?? []).map(textOf).join(n.content?.[0]?.type === 'text' ? '' : '\n');
+
 /** Merges lists of blocks. Clashing blocks are merged one to one when they can be, or else all kept. */
 function mergeList(base: DocJson[], a: DocJson[], b: DocJson[]): DocJson[] {
   return diff3(base, a, b, keyOf).flatMap(p => {
@@ -140,9 +180,41 @@ function mergeList(base: DocJson[], a: DocJson[], b: DocJson[]): DocJson[] {
       const one = x.map((n, i) => mergeNode(o[i], n, y[i]));
       if (one.every(n => n)) return one as DocJson[];
     }
-    const kept = new Set(x.map(keyOf));
-    return [...x, ...y.filter(n => !kept.has(keyOf(n)))];
+    return clash(o, x, y);
   });
+}
+/**
+ * Blocks that both sides changed, when they can't simply be paired up: each old block is found
+ * again on both sides by what it says, so an edited paragraph is merged instead of kept twice, and
+ * a block deleted on one side and left alone on the other stays deleted.
+ */
+function clash(o: DocJson[], x: DocJson[], y: DocJson[]): DocJson[] {
+  const pair = (list: DocJson[]) => {
+    const used = new Set<number>(), out = new Map<number, number>();
+    o.forEach((ob, i) => {
+      let best = -1, score = 0.5;
+      list.forEach((n, j) => { if (used.has(j)) return; const s = keyOf(n) === keyOf(ob) ? 2 : alike(ob, n); if (s >= score) { score = s; best = j; } });
+      if (best >= 0) { used.add(best); out.set(best, i); }
+    });
+    return out;
+  };
+  const px = pair(x), py = pair(y), yOf = new Map([...py].map(([j, i]) => [i, j])), xOf = new Map([...px].map(([j, i]) => [i, j]));
+  const same = (p: DocJson, q: DocJson) => keyOf(p) === keyOf(q), out: DocJson[] = [], done = new Set<number>();
+  // Blocks only y has: new there, or old ones that x deleted and y changed. They go next to the block before them.
+  const own = (j: number) => { const i = py.get(j); return i === undefined ? !x.some(n => same(n, y[j])) : !xOf.has(i) && !same(y[j], o[i]); };
+  const yNew = (from: number, to: number) => { const list: DocJson[] = []; for (let j = from; j < to; j++) if (!done.has(j) && own(j)) { list.push(y[j]); done.add(j); } return list; };
+  let yAt = 0;
+  x.forEach((n, j) => {
+    const i = px.get(j);
+    if (i === undefined) { out.push(n); return; }   // new on x
+    const k = yOf.get(i);
+    if (k !== undefined) { out.push(...yNew(yAt, k)); yAt = Math.max(yAt, k + 1); }
+    if (k === undefined) { if (!same(n, o[i])) out.push(n); return; }   // gone on y: kept only if x changed it
+    const m = same(n, y[k]) || same(y[k], o[i]) ? n : same(n, o[i]) ? y[k] : mergeNode(o[i], n, y[k]);
+    if (m) out.push(m); else out.push(n, y[k]);
+  });
+  out.push(...yNew(yAt, y.length), ...yNew(0, y.length));
+  return out;
 }
 
 /* ---------- where handwriting on the text belongs ---------- */

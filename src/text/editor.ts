@@ -4,15 +4,17 @@ import { gapCursor } from 'prosemirror-gapcursor';
 import { history, redo, redoDepth, redoNoScroll, undo, undoDepth, undoNoScroll } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { Slice, type Mark, type Node } from 'prosemirror-model';
-import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command } from 'prosemirror-state';
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state';
 import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
-import { addPicture, onOtherTab, readPage, saveDoc } from '../data/docs';
+import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/docs';
 import { pasted } from '../ink/clipboard';
+import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
 import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
 import type { DocJson, Jot } from '../data/types';
+import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
 import { jotPlugin, jotsOf, JotStep } from './jots';
@@ -55,21 +57,28 @@ export class PageEditor {
   private since = 0;
   private held = false;
   private saving = 0;
-  /** The version that is saved on this device, to merge changes from another device with. */
+  /** The version that is saved on this device, to merge changes from another device with, and its stamp. */
   private known: PageVersion;
-  private later_remote: PageVersion | null = null;
+  private knownW: string;
+  /** Saved versions from elsewhere that are already in the page here. */
+  private seen = new Set<string>();
+  private remotes = 0;
+  private later_remote: { v: PageVersion; w: string } | null = null;
+  /** Editing this page live with another device that has it open too. */
+  private shared: Shared;
   private stops: (() => void)[] = [];
   /** Set by the / menu while it is open. True means the key was used. */
   slashKey: ((key: string) => boolean) | null = null;
 
   static async open(host: HTMLElement, id: string, outside: Outside) {
-    const rec = await readPage(id);
+    const [rec, w] = await Promise.all([readPage(id), pageStamp(id)]);
     let doc: Node;
     try { doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
-    return new PageEditor(host, id, doc, rec?.jots ?? [], outside);
+    return new PageEditor(host, id, doc, rec?.jots ?? [], w, outside);
   }
-  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], private outside: Outside) {
+  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], w: string, private outside: Outside) {
     this.known = { doc: doc.toJSON() as DocJson, jots };
+    this.knownW = w;
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
@@ -80,6 +89,7 @@ export class PageEditor {
         this.view.updateState(this.view.state.apply(tr));
         if (this.mathAt !== null && tr.docChanged) { const r = tr.mapping.mapResult(this.mathAt); this.mathAt = r.deleted ? null : r.pos; }
         if (tr.docChanged && !tr.getMeta('remote')) this.later();
+        if (tr.docChanged) this.shared?.changed();
         this.tell();
       },
       handleTextInput: (view, from, _, text) => {
@@ -125,7 +135,15 @@ export class PageEditor {
     addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('pagehide', flush); document.addEventListener('visibilitychange', hidden);
     waiting.add(flush);
     this.stops.push(() => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); waiting.delete(flush); }, onOtherTab(id => { if (id === this.id) this.reload(); }),
-      onRemote(a => { const mine = a.docs.find(d => d.id === this.id); if (mine) this.remote(mine); }));
+      onRemote(a => { const mine = a.docs.find(d => d.id === this.id); if (mine) this.remote(mine, mine.w); }));
+    const editor = this;
+    this.shared = new Shared({
+      id, view: this.view, me: device,
+      busy: () => this.outside.ink.busy,
+      saved: () => this.known,
+      show: (target, extra) => this.showVersion(target, extra),
+      saveSoon: () => editor.later(),
+    });
     this.tell();
   }
 
@@ -133,7 +151,7 @@ export class PageEditor {
     return [
       this.outside.ink.plugin(), jotPlugin(jots),
       typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
-      keymap(keys), tableEditing(), tidyTables, gapCursor(), history(),
+      keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), coPlugin(),
       new Plugin({ props: { decorations: state => this.hints(state) } }),
     ];
   }
@@ -358,12 +376,22 @@ export class PageEditor {
     if (!this.dirty) return;
     clearTimeout(this.timer);
     this.dirty = false;
-    const version: PageVersion = { doc: this.view.state.doc.toJSON() as DocJson, jots: jotsOf(this.view.state) };
+    const version: PageVersion = { doc: this.view.state.doc.toJSON() as DocJson, jots: jotsOf(this.view.state) }, remotes = this.remotes;
     this.saving++;
-    void saveDoc(this.id, version.doc, version.jots).then(ok => {
+    // If the saved page changed meanwhile, from another device or tab, it is merged instead of written over.
+    void saveDoc(this.id, version.doc, version.jots, { w: this.knownW, base: this.known, merge: mergePage }).then(r => {
       this.saving--;
-      if (ok) this.known = version;
-      else if (!this.view.isDestroyed) this.dirty = true;
+      if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
+      if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
+      if (r.found !== null && !this.seen.has(r.found)) {
+        // The page here doesn't have what was merged in yet.
+        this.seen.add(r.found);
+        if (!this.view.isDestroyed) {
+          const now: PageVersion = { doc: this.view.state.doc.toJSON() as DocJson, jots: jotsOf(this.view.state) };
+          this.showVersion(mergePage(version, now, r), this.shared.shared() ? tr => tr.setMeta('addToHistory', false) : undefined);
+        }
+      }
+      this.known = { doc: r.doc, jots: r.jots }; this.knownW = r.w;
     });
   }
 
@@ -372,19 +400,22 @@ export class PageEditor {
    * Shows a version of this page that came from another device. What was typed here since the
    * last save is merged into it, and undo keeps working for what was done here.
    */
-  remote(theirs: PageVersion) {
-    if (this.view.isDestroyed) return;
+  remote(theirs: PageVersion, w: string) {
+    if (this.view.isDestroyed || this.seen.has(w)) return;
     // Never while the pen is writing: the page must not move under it.
-    if (this.outside.ink.busy) { this.later_remote = theirs; setTimeout(() => { const v = this.later_remote; this.later_remote = null; if (v) this.remote(v); }, 300); return; }
-    const { state } = this.view, ahead = this.dirty || this.saving > 0;
+    if (this.outside.ink.busy) { this.later_remote = { v: theirs, w }; setTimeout(() => { const l = this.later_remote; this.later_remote = null; if (l) this.remote(l.v, l.w); }, 300); return; }
+    this.seen.add(w); this.remotes++;
+    const { state } = this.view, live = !!this.shared.shared(), ahead = this.dirty || this.saving > 0 || live;
     const mine: PageVersion = { doc: state.doc.toJSON() as DocJson, jots: jotsOf(state) };
     const target = ahead ? mergePage(this.known, mine, theirs) : theirs;
-    this.known = theirs;
+    this.known = theirs; this.knownW = w;
+    // While the page is edited live with another device, what came the slow way goes to it as steps too.
+    if (live) { this.showVersion(target, tr => tr.setMeta('addToHistory', false)); return; }
     this.showVersion(target);
     // The merged version has to be saved, so that the other device gets what was typed here too.
     if (ahead) this.later();
   }
-  private showVersion(target: PageVersion) {
+  private showVersion(target: PageVersion, extra: (tr: Transaction) => void = tr => tr.setMeta('addToHistory', false).setMeta('remote', true)) {
     let doc: Node;
     try { doc = schema.nodeFromJSON(target.doc); doc.check(); } catch (error) { console.error(error); return; }
     const { state } = this.view, tr = state.tr, before: Node[] = [], after: Node[] = [], starts: number[] = [];
@@ -403,13 +434,15 @@ export class PageEditor {
       if (drop.length) tr.step(new JotStep(drop, []));
       if (add.length) tr.step(new JotStep([], add));
     }
-    if (!tr.steps.length) return;
-    this.view.dispatch(tr.setMeta('addToHistory', false).setMeta('remote', true));
+    extra(tr);
+    if (!tr.steps.length && !tr.getMeta(coKey)) return;
+    this.view.dispatch(tr);
   }
   /** The page was changed in another tab. Shows that version, unless something here is still being written. */
   private reload() { if (!this.dirty) this.outside.stale(); }
   destroy() {
     if (this.mathAt !== null) this.closeMath(false);
+    this.shared.close();
     this.flush();
     this.stops.forEach(f => f());
     this.view.destroy();

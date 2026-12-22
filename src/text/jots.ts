@@ -3,22 +3,47 @@
 // It is kept next to the text instead of inside it, so typing is never disturbed by it. Every piece
 // has a position that moves along when the text before it changes. Changes to it are steps in the
 // editor's own history, so one undo covers both typing and writing.
-import type { Node } from 'prosemirror-model';
+import type { Node, Schema } from 'prosemirror-model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from 'prosemirror-state';
 import { Step, StepResult, type Mappable } from 'prosemirror-transform';
-import type { Jot } from '../data/types';
+import type { Jot, StrokeRec } from '../data/types';
+import { changeStrokes } from './inkstep';
 
 interface Lost { jot: Jot; line: Node; offset: number }
 interface Kept { list: Jot[]; lost: Lost[] }
 
 const side = (j: Jot) => j.to === 'line' ? -1 : 1;
 
+const inked = (j: Jot): Jot => ({ ...j, strokes: j.strokes.map((s: StrokeRec) => ArrayBuffer.isView(s.pts) ? s : { ...s, pts: Float32Array.from(s.pts as ArrayLike<number>) }) });
+
+/**
+ * Takes out the notes in `drop` and puts in those in `add`. A note in both is changed: only the
+ * strokes that differ between the two are added or taken out, so strokes that another device added
+ * to the same note meanwhile stay.
+ */
 export class JotStep extends Step {
   constructor(readonly drop: Jot[], readonly add: Jot[]) { super(); }
   apply(doc: Node) { return StepResult.ok(doc); }
   invert() { return new JotStep(this.add, this.drop); }
   map(m: Mappable) { const move = (j: Jot) => ({ ...j, pos: m.map(j.pos, side(j)) }); return new JotStep(this.drop.map(move), this.add.map(move)); }
-  toJSON(): never { throw new Error('Handwriting is saved on its own'); }
+  toJSON() { return { stepType: 'jots', drop: this.drop, add: this.add }; }
+  static fromJSON(_: Schema, json: { drop: Jot[]; add: Jot[] }) { return new JotStep(json.drop.map(inked), json.add.map(inked)); }
+}
+Step.jsonID('jots', JotStep);
+
+/** The notes after a JotStep. */
+function changeJots(list: Jot[], step: JotStep): Jot[] {
+  const now = new Map(list.map(j => [j.id, j])), was = new Map(step.drop.map(j => [j.id, j])), next = new Map(step.add.map(j => [j.id, j]));
+  const out: Jot[] = [];
+  for (const j of list) {
+    if (!was.has(j.id) && !next.has(j.id)) { out.push(j); continue; }
+    const strokes = changeStrokes(j.strokes, was.get(j.id)?.strokes ?? [], next.get(j.id)?.strokes ?? []);
+    const add = next.get(j.id);
+    if (add) out.push({ ...add, pos: j.pos, to: j.to, strokes });
+    else if (strokes.length) out.push({ ...j, strokes });
+  }
+  for (const j of step.add) if (!now.has(j.id)) out.push(j);
+  return out;
 }
 
 const key = new PluginKey<Kept>('jots');
@@ -32,11 +57,7 @@ function next(tr: Transaction, was: Kept): Kept {
   let { list, lost } = was, gone = false;
   const back = !!tr.getMeta('history$');
   tr.steps.forEach((step, i) => {
-    if (step instanceof JotStep) {
-      const now = new Map(list.map(j => [j.id, j])), drop = new Set(step.drop.map(j => j.id));
-      list = list.filter(j => !drop.has(j.id)).concat(step.add.map(j => { const old = now.get(j.id); return old ? { ...j, pos: old.pos, to: old.to } : j; }));
-      return;
-    }
+    if (step instanceof JotStep) { list = changeJots(list, step); return; }
     const map = tr.mapping.maps[i], before = tr.docs[i], after = tr.docs[i + 1] ?? tr.doc;
     list = list.flatMap(j => {
       const r = map.mapResult(j.pos, side(j));

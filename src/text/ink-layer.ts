@@ -23,6 +23,7 @@ import { keep, pressureOf, timings, watchFrames, type Selection } from '../ink/s
 import { isPen, onTools, setTools, tools } from '../ink/tools';
 import { afterBlock, insertBlock, lineInToggle } from './commands';
 import { boxOf, inkOf, Piece } from './ink-piece';
+import { InkStep, strokeChange } from './inkstep';
 import { jotsOf, JotStep, lineAt } from './jots';
 import { schema } from './schema';
 
@@ -599,9 +600,12 @@ export class InkLayer {
     const { tr } = this.view.state, drop: Jot[] = [], add: Jot[] = [], now = new Map(jotsOf(this.view.state).map(j => [j.id, j]));
     for (const { area, strokes } of changes) {
       if (area.jot) { const old = now.get(area.jot.id); if (old) drop.push(old); if (strokes.length) add.push({ ...(old ?? area.jot), strokes }); continue; }
-      const bottom = boxOf(strokes)?.y1 ?? 0;
-      tr.setNodeAttribute(area.pos, 'strokes', strokes);
-      if (push && area.kind === 'block' && bottom + ROOM > area.h) tr.setNodeAttribute(area.pos, 'h', Math.ceil(bottom + ROOM));
+      const bottom = boxOf(strokes)?.y1 ?? 0, node = tr.doc.nodeAt(area.pos);
+      if (node?.type !== n.ink) { tr.setNodeAttribute(area.pos, 'strokes', strokes); continue; }
+      // Only what changed, so that strokes written in the same block on another device at the same time stay too.
+      const { before, after } = strokeChange(node.attrs.strokes as StrokeRec[], strokes), h = node.attrs.h as number;
+      const tall = push && area.kind === 'block' && bottom + ROOM > area.h ? Math.ceil(bottom + ROOM) : h;
+      if (before.length || after.length || tall !== h) tr.step(new InkStep(area.pos, before, after, tall !== h ? [h, tall] : null));
     }
     if (drop.length || add.length) tr.step(new JotStep(drop, add));
     for (const pos of [...gone].sort((a, b) => b - a)) {

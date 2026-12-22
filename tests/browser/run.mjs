@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { serve } from './chrome.mjs';
 const server = await serve(8455), only = process.argv.slice(2);
 const run = name => new Promise(done => {
-  const began = Date.now(), p = spawn(process.execPath, [`tests/browser/${name}.mjs`, server.url], { timeout: pairs.includes(name) ? 120_000 : 90_000 });
+  const began = Date.now(), p = spawn(process.execPath, [`tests/browser/${name}.mjs`, server.url], { timeout: pairs.includes(name) || busy.includes(name) ? 180_000 : 90_000 });
   let out = '';
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)`); done(code !== 0); });
@@ -19,10 +19,13 @@ const pool = async (list, limit) => {
 const all = ['handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
 const pairs = ['sync', 'cloud'];
-const names = only.length ? only : [...all, ...pairs, ...timed];
+// Both devices editing one page at once, for a while: on its own, as it keeps both busy.
+const busy = ['together'];
+const names = only.length ? only : [...all, ...pairs, ...busy, ...timed];
 // The ones that measure speed run after the others, so that they do not measure each other's work.
-let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n)), 8);
+let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n) && !busy.includes(n)), 8);
 failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some(Boolean) || failed;
+for (const name of names.filter(n => busy.includes(n))) failed = await run(name) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close
 for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;
 server.stop(); process.exit(failed ? 1 : 0);

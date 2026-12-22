@@ -9,7 +9,11 @@ import { device, tick } from '../sync/clock';
  * record and `p` one that still has to go to the cloud. Typed pages also count their versions on
  * each device in `v`, which tells whether one version already includes another.
  */
-export interface Meta { k: string; c: string; d?: 1; p?: 1; v?: Versions; f?: Fields; s?: Record<string, unknown> }
+/**
+ * What is known about a synced record. `c` is its latest change, and `w` (typed pages only) the
+ * latest change to what the page says, so an editor can tell whether the saved page changed under it.
+ */
+export interface Meta { k: string; c: string; d?: 1; p?: 1; v?: Versions; f?: Fields; s?: Record<string, unknown>; w?: string }
 /** For folders, notebooks and pages in the library: when each detail last changed, and what they were then (`s`). */
 export type Fields = Record<string, string>;
 export type Versions = Record<string, number>;
@@ -79,6 +83,8 @@ export const onSaveProblem = (f: Problem) => { onProblem = f; };
 let unsaved = 0;
 const idle: (() => void)[] = [];
 const local = new Set<(keys: string[]) => void>();
+/** The time just given to each record changed here, for a save that needs to know it. */
+export const stamps = new Map<string, string>();
 /** Runs `f` with the records changed on this device, once they are saved. */
 export const onLocalChange = (f: (keys: string[]) => void) => { local.add(f); return () => { local.delete(f); }; };
 
@@ -90,7 +96,7 @@ function tracked(tx: Tx, changed: string[]): Tx {
   const meta = tx.objectStore('meta'), wrap = new Map<string, unknown>();
   const note = (store: Synced, key: string, gone: boolean, value?: Record<string, unknown>) => {
     const k = `${SYNCED[store]}/${key}`, c = tick();
-    changed.push(k);
+    changed.push(k); stamps.set(k, c);
     if (store === 'items' && !gone && value) {
       // Each detail gets its own time, so a new name on one device and a change on another both stay.
       void meta.get(k).then(old => {
@@ -101,7 +107,7 @@ function tracked(tx: Tx, changed: string[]): Tx {
       return;
     }
     if (store !== 'docs') { void meta.put({ k, c, p: 1, ...(gone && { d: 1 as const }) }); return; }
-    void meta.get(k).then(old => meta.put({ k, c, p: 1, ...(gone ? { d: 1 as const } : { v: { ...old?.v, [device]: (old?.v?.[device] ?? 0) + 1 } }) }));
+    void meta.get(k).then(old => meta.put({ k, c, p: 1, ...(gone ? { d: 1 as const } : { v: { ...old?.v, [device]: (old?.v?.[device] ?? 0) + 1 }, w: c }) }));
   };
   return new Proxy(tx, {
     get(target, prop) {

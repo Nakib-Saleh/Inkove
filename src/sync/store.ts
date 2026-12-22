@@ -84,12 +84,21 @@ export async function noteSent(recs: Rec[]) {
   }, true);
 }
 
+/** A typed page's versions as saved here. */
+export async function versionsOf(id: string): Promise<Versions> { return (await (await database()).get('meta', `d/${id}`))?.v ?? {}; }
+/** The latest version of a page that both this device and one with versions `other` had, if one is kept. */
+export async function sharedVersion(id: string, other: Versions): Promise<PageVersion | null> {
+  const db = await database(), mine = (await db.get('meta', `d/${id}`))?.v ?? {}, kept = (await db.get('bases', id))?.list ?? [];
+  const best = [...recent.get(id) ?? [], ...kept].filter(e => within(e.v, mine) && within(e.v, other)).sort((a, b) => size(b.v) - size(a.v))[0];
+  return best ? { doc: docWithInk(best.doc), jots: jotsWithInk(best.jots ?? []) } : null;
+}
+
 /* ---------- saving what came from elsewhere ---------- */
 export interface Applied {
   items: Item[]; itemsGone: string[];
   pages: PageRec[]; pagesGone: PageRec[];
   strokes: StrokeRec[]; strokesGone: { id: string; page: string }[];
-  docs: { id: string; doc: DocJson; jots: Jot[] }[]; docsGone: string[];
+  docs: { id: string; doc: DocJson; jots: Jot[]; w: string }[]; docsGone: string[];
   /** Merged versions made here, which the other devices need. */
   made: string[];
   /** Typed pages that this device must not merge itself: the other device will. */
@@ -103,11 +112,15 @@ export const nothing = (): Applied => ({ items: [], itemsGone: [], pages: [], pa
 const inked = (s: StrokeRec): StrokeRec => ({ ...s, pts: Float32Array.from(s.pts) });
 const pageOf = (v: unknown): PageVersion => { const p = v as PageVersion; return { doc: docWithInk(p.doc), jots: jotsWithInk(p.jots ?? []) }; };
 
+/** A typed page edited live with other devices: who with, and which device puts the changes in order. */
+export type LiveNow = (id: string) => { with: string[]; lead: string } | null;
+
 /**
  * Saves changes from another device. `merger` says whether this device merges typed pages that
  * were changed on both at once. On a direct connection only one side does, so they agree.
+ * `live` tells which pages are edited live with other devices: their changes are already here.
  */
-export async function apply(recs: Rec[], merger = true): Promise<Applied> {
+export async function apply(recs: Rec[], merger = true, live: LiveNow = () => null): Promise<Applied> {
   const out = nothing();
   if (!recs.length) return out;
   let failed: unknown = null;
@@ -150,16 +163,26 @@ export async function apply(recs: Rec[], merger = true): Promise<Applied> {
           if (store === 'items') { const v = r.v as Item; void tx.objectStore('items').put(v); out.items.push(v); }
           else if (store === 'pages') { const v = r.v as PageRec; void tx.objectStore('pages').put(v); out.pages.push(v); if (v.slide) files.add(v.slide.file); }
           else if (store === 'strokes') { const v = inked(r.v as StrokeRec); void tx.objectStore('strokes').put(v); out.strokes.push(v); if (v.src) files.add(v.src); }
-          else if (store === 'docs') { const v = pageOf(r.v); putDoc(tx, id, v, out, files); addBase(tx, id, { v: r.n ?? {}, ...v }, await tx.objectStore('bases').get(id)); }
+          else if (store === 'docs') { const v = pageOf(r.v); void meta.put({ k: r.k, c: r.c, w: r.c, ...(r.n && { v: r.n }) }); putDoc(tx, id, v, r.c, out, files); addBase(tx, id, { v: r.n ?? {}, ...v }, await tx.objectStore('bases').get(id)); }
           continue;
         }
         // A typed page
         const how = m ? compare(r.n, m.v) : 'newer';
         if (how === 'same' || how === 'older') continue;
+        const shared = live(id), news = Object.keys(r.n ?? {}).filter(d => (r.n![d] ?? 0) > (m?.v?.[d] ?? 0));
+        if (m && shared && news.every(d => shared.with.includes(d))) {
+          // Edited live with the devices this came from: what it says is already on the page here, as steps.
+          // When it comes from the device that puts the steps in order, this page has all of it.
+          if (news.every(d => d === shared.lead)) {
+            void meta.put({ ...m, v: joined(m.v, r.n) });
+            addBase(tx, id, { v: r.n ?? {}, ...pageOf(r.v) }, await tx.objectStore('bases').get(id));
+          }
+          continue;
+        }
         const theirs = pageOf(r.v), bases = await tx.objectStore('bases').get(id);
         if (how === 'newer') {
-          void meta.put({ k: r.k, c: r.c, v: r.n ?? {} });
-          putDoc(tx, id, theirs, out, files);
+          void meta.put({ k: r.k, c: r.c, v: r.n ?? {}, w: r.c });
+          putDoc(tx, id, theirs, r.c, out, files);
           addBase(tx, id, { v: r.n ?? {}, ...theirs }, bases);
           continue;
         }
@@ -169,8 +192,8 @@ export async function apply(recs: Rec[], merger = true): Promise<Applied> {
         const base = [...recent.get(id) ?? [], ...bases?.list ?? []].filter(e => within(e.v, m!.v ?? {}) && within(e.v, r.n ?? {})).sort((a, b) => size(b.v) - size(a.v))[0];
         const merged = mergePage(base ? { doc: base.doc, jots: base.jots ?? [] } : null, mine, theirs);
         const all = joined(m!.v, r.n), v = { ...all, [device]: (all[device] ?? 0) + 1 }, c = tick();
-        void meta.put({ k: r.k, c, p: 1, v });
-        putDoc(tx, id, merged, out, files);
+        void meta.put({ k: r.k, c, p: 1, v, w: c });
+        putDoc(tx, id, merged, c, out, files);
         addBase(tx, id, { v, ...merged }, bases);
         out.made.push(r.k);
       }
@@ -182,12 +205,12 @@ export async function apply(recs: Rec[], merger = true): Promise<Applied> {
   return out;
 }
 
-function putDoc(tx: Tx, id: string, v: PageVersion, out: Applied, files: Set<string>) {
+function putDoc(tx: Tx, id: string, v: PageVersion, w: string, out: Applied, files: Set<string>) {
   const rec = recordFor(id, v.doc, v.jots);
   void tx.objectStore('docs').put(rec);
   void tx.objectStore('texts').put(textFor(id, v.doc));
   for (const f of rec.files) files.add(f);
-  out.docs = out.docs.filter(d => d.id !== id).concat({ id, doc: v.doc, jots: v.jots });
+  out.docs = out.docs.filter(d => d.id !== id).concat({ id, doc: v.doc, jots: v.jots, w });
 }
 
 /* ---------- pictures and PDFs ---------- */

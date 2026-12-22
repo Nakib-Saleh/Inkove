@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diff3, mergeById, mergePage, readable, type PageVersion } from '../src/sync/merge';
+import { both, diff3, mergeById, mergePage, readable, type PageVersion } from '../src/sync/merge';
 import type { DocJson, Jot, StrokeRec } from '../src/data/types';
 
 const p = (text: string): DocJson => text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' };
@@ -79,5 +79,36 @@ describe('merging typed pages', () => {
     const jot = (id: string, pos: number): Jot => ({ id, pos, to: 'line', side: true, strokes: [stroke(`${id}s`)] });
     const merged = mergePage(page('One', 'Two'), { ...page('One', 'Two'), jots: [jot('x', 1)] }, { ...page('One', 'Two'), jots: [jot('y', 6)] });
     expect(merged.jots.map(j => `${j.id}${j.pos}`).sort()).toEqual(['x1', 'y6']);
+  });
+});
+
+describe('typing on both devices at once', () => {
+  const k = (s: string) => s, m = (o: string, x: string, y: string) => both([...o], [...x], [...y], k).join('');
+  it('text one side already had from the other is kept once', () => {
+    // The laptop typed X, then got the iPad's Y. The iPad still has only its own Y.
+    expect(m('', 'XY', 'Y')).toBe('XY');
+    expect(m('', 'Y', 'XY')).toBe('XY');
+  });
+  it('a deletion on one side holds, while the other side adds next to it', () => {
+    expect(m('ab', 'aXb', 'b')).toBe('Xb');
+  });
+  it('words added in the same place on both are both kept, whole', () => {
+    expect(m('cat', 'dog', 'bird')).toBe('dogbird');
+  });
+  it('in a page, typing that one device already had is not doubled', () => {
+    const base = page('The cat sat'), a = page('The black big cat sat'), b = page('The big cat sat');
+    expect(texts(mergePage(base, a, b))).toEqual(['The black big cat sat']);
+  });
+  it('a word deleted on one device stays deleted when the other typed in the same line', () => {
+    expect(texts(mergePage(page('one two three'), page('one three'), page('one two three four')))).toEqual(['one three four']);
+  });
+  it('a paragraph edited on both devices, with a new one on one side, is merged and not doubled', () => {
+    const merged = texts(mergePage(page('Alpha beta', 'End'), page('Alpha beta gamma', 'New', 'End'), page('Big alpha beta', 'End')));
+    expect(merged).toEqual(['Big alpha beta gamma', 'New', 'End']);
+  });
+  it('a paragraph deleted on one device and left alone on the other stays deleted, even next to other changes', () => {
+    const merged = texts(mergePage(page('A', 'B', 'C'), page('A', 'C', 'D', 'E'), page('A x', 'B', 'C')));
+    expect(merged).not.toContain('B');
+    expect(merged).toContain('A x'); expect(merged).toContain('D'); expect(merged).toContain('E');
   });
 });
