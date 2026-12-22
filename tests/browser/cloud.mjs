@@ -6,7 +6,7 @@ const a = await open(server.url), c = await open(server.url);
 const fail = async e => { console.log(e.stack); t.done([...a.errors, ...c.errors]); await Promise.all([a.close(), c.close()]); server.stop(); process.exit(1); };
 process.on('uncaughtException', fail); process.on('unhandledRejection', fail);
 // Apart: no direct connection. Devices only find each other through Drive.
-const setUp = async (x, name, more = '') => { await x.js(`localStorage.setItem('device-name', '${name}'); localStorage.setItem('sync-fast', 'off'); localStorage.setItem('sync-find', 'drive'); ${more} location.reload()`); await x.until('document.querySelector("#root > *")', 'the app again', 15000); };
+const setUp = async (x, name, more = '') => { await x.js(`localStorage.setItem('device-name', '${name}'); localStorage.setItem('sync-fast', 'off'); localStorage.setItem('sync-find', 'drive'); ${more} location.reload()`); await x.until('document.querySelector("#root > :not(.before-app)")', 'the app again', 15000); };
 await setUp(a, 'Laptop', `localStorage.setItem('cloud', 'trial');`); await setUp(c, 'iPad');
 const syncNow = async x => { await x.click('Settings and backup'); await x.click('Sync now'); await x.until(`document.querySelector('.sync-line small')?.textContent.includes('Synced')`, 'the sync round', 15000); await x.click('Done'); };
 

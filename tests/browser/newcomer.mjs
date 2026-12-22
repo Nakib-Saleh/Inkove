@@ -5,7 +5,7 @@ const seen = text => c.js(`document.querySelector('#root').innerText.includes(${
 // Chrome has no navigator.standalone, so this stands in for Safari.
 const as = async standalone => {
   const { result } = await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator, 'standalone', { value: ${standalone}, configurable: true })` });
-  await c.send('Page.reload'); await sleep(300); await c.until('document.querySelector("#root > *")', 'the app');
+  await c.send('Page.reload'); await sleep(300); await c.until('document.querySelector("#root > :not(.before-app)")', 'the app');
   return () => c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: result.identifier });
 };
 const undo = await as(false);

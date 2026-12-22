@@ -44,7 +44,7 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     throw new Error(`Waited too long for: ${what}`);
   };
   await send('Page.navigate', { url });
-  await until('document.querySelector("#root > *")', 'the app to start', 15000);
+  await until('document.querySelector("#root > :not(.before-app)")', 'the app to start', 15000);
 
   const mouse = (type, x, y, more = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more });
   // The pen reports whole pixels and one constant pressure, like the pen this app is made for.

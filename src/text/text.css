@@ -92,6 +92,8 @@
 .typed .arrow svg { transition: transform .12s; }
 .typed .toggle.open > .arrow svg { transform: rotate(90deg); }
 .typed .toggle:not(.open) > .inside > :not(:first-child) { display: none; }
+.typed .toggle.open.ends-block > .inside { padding-bottom: 26px; cursor: text; }
+.reading .typed .toggle.ends-block > .inside { cursor: auto; }
 .typed summary { display: block; padding: 4px 0; }
 .typed summary[data-level] { font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
 .typed summary[data-level='1'] { font-size: 29px; } .typed summary[data-level='2'] { font-size: 24px; } .typed summary[data-level='3'] { font-size: 20px; } .typed summary[data-level='4'] { font-size: 17.5px; }

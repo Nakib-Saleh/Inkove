@@ -80,6 +80,16 @@ export class Surface {
   private detailDue = true;
   private live: { id: number; action: Action } | null = null;
   private lastPen = -1e9;
+  /** In read mode the pen and the mouse move the pages like a finger, and nothing is written. */
+  private reads = false;
+  /** The pen that is moving the pages in read mode: fingers that touch meanwhile are a resting hand. */
+  private panPen: number | null = null;
+  get reading() { return this.reads; }
+  set reading(on: boolean) {
+    if (on === this.reads) return;
+    this.reads = on;
+    if (on) { this.live?.action.end(true); this.live = null; this.slides.pen(false); this.clearWet(); this.clearSelection(); }
+  }
   private fingers = new Map<number, Point>();
   private gesture: Gesture | null = null;
   private motion = 0;
@@ -553,6 +563,7 @@ export class Surface {
 
   /* ---------- fingers ---------- */
   private fingerDown(e: PointerEvent) {
+    if (this.panPen !== null && e.pointerId !== this.panPen) return;   // a hand resting while the pen reads
     keep(timings.touches, `${Math.round(e.width)}x${Math.round(e.height)}${this.live ? ' while writing' : ''}`, 60);
     if (this.live || e.timeStamp - this.lastPen < PALM_MS) return;   // a resting hand
     this.host.setPointerCapture(e.pointerId);
@@ -613,6 +624,12 @@ export class Surface {
   private down = (e: PointerEvent) => {
     if (onButton(e.target)) return;
     if (e.pointerType === 'touch') { this.fingerDown(e); return; }
+    if (this.reads) {
+      if (this.panPen !== null || e.button > 0) return;
+      this.rejectPalm(e.timeStamp);
+      this.panPen = e.pointerId; this.fingerDown(e);
+      return;
+    }
     const eraserEnd = e.button === 5;
     if (this.live || (e.button > 0 && !eraserEnd)) return;
     e.preventDefault();
@@ -625,7 +642,7 @@ export class Surface {
     if (action) { this.live = { id: e.pointerId, action }; this.slides.pen(true); }
   };
   private move = (e: PointerEvent) => {
-    if (e.pointerType === 'touch') { this.fingerMove(e); return; }
+    if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.fingerMove(e); return; }
     if (!this.live || e.pointerId !== this.live.id) return;
     const began = performance.now(), all = e.getCoalescedEvents?.() ?? [], events = all.length ? all : [e];
     this.lastPen = e.timeStamp;
@@ -635,6 +652,7 @@ export class Surface {
   };
   private up(e: PointerEvent, cancelled: boolean) {
     if (e.pointerType === 'touch') { this.fingerUp(e, cancelled); return; }
+    if (e.pointerId === this.panPen) { this.panPen = null; this.fingerUp(e, cancelled); return; }
     if (!this.live || e.pointerId !== this.live.id) return;
     this.lastPen = e.timeStamp;
     const { action } = this.live;

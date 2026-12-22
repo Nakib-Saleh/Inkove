@@ -77,7 +77,7 @@ const before = await c.js(`layer.areas.reduce((n, a) => n + a.strokes.length, 0)
 await paste('document.body', 'Handwriting from Inkove'); await sleep(200);
 t.ok('pasting after copying pastes the copy', await c.js(`layer.areas.reduce((n, a) => n + a.strokes.length, 0)`) === before + 1);
 // Kept after opening the page again
-await sleep(300); await c.js('window.layer = null; location.reload()'); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(600);
+await sleep(300); await c.js('window.layer = null; location.reload()'); await c.until('window.layer?.view && window.page', 'the page again', 15000); await sleep(600);
 p = await pic();
 t.ok('it is still there after opening the page again, and drawn', !!p && await colorAt(p.x0 + p.w * 0.25, p.y0 + p.h / 2) === 'red', JSON.stringify(p));
 

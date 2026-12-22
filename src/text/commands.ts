@@ -6,6 +6,7 @@ import type { MarkType, Node, NodeType, ResolvedPos } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { NodeSelection, Plugin, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
 import { goToNextCell, isInTable } from 'prosemirror-tables';
+import type { EditorView } from 'prosemirror-view';
 import { schema } from './schema';
 
 const n = schema.nodes, m = schema.marks;
@@ -128,11 +129,34 @@ const plainFirst: Command = (state, dispatch, view) => {
   return false;
 };
 
-/** Puts a block where the cursor is: in place of an empty line, or below the current one. */
+/** Right after the block this place is in, still inside the open toggles around it (lists and quotes are gone past). */
+export function afterBlock($pos: ResolvedPos) {
+  let depth = 1;
+  for (let d = 1; d <= $pos.depth; d++) {
+    const parent = $pos.node(d - 1);
+    if (parent.type === n.toggle && !parent.attrs.open) break;
+    if (parent.type === n.doc || parent.type === n.toggle) depth = d;
+  }
+  return $pos.depth ? $pos.after(depth) : $pos.pos;
+}
+
+/** Puts a block where the cursor is: in place of an empty line, or below the current one. A chosen block gets it right below, in the same place. */
 export function insertBlock(node: Node, { inside = false } = {}): Command {
   return (state, dispatch) => {
     if (!dispatch) return true;
     const { $from } = state.selection, tr = state.tr;
+    if (state.selection instanceof NodeSelection && state.selection.node.isBlock) {
+      const at = state.selection.to;
+      tr.insert(at, node);
+      const after = at + node.nodeSize;
+      if (inside) tr.setSelection(Selection.near(tr.doc.resolve(at + 1)));
+      else {
+        if (!tr.doc.resolve(after).nodeAfter?.isTextblock) tr.insert(after, n.paragraph.create());
+        tr.setSelection(TextSelection.create(tr.doc, after + 1));
+      }
+      dispatch(tr.scrollIntoView());
+      return true;
+    }
     let depth = Math.max(1, $from.depth);
     // Tables hold only text, so a block goes below the whole table.
     for (let d = 1; d <= $from.depth; d++) if ($from.node(d).type === n.table || $from.node(d).type === n.toggle_title) { depth = d; break; }
@@ -209,6 +233,18 @@ const goBelow: Command = (state, dispatch, view) => {
   }
   return false;
 };
+/** A tap in the room under the last block of a toggle (a formula, handwriting, a picture) starts a new line there, inside the toggle. */
+export function lineInToggle(view: EditorView, target: EventTarget | null, y: number) {
+  if (!(target instanceof HTMLElement) || !target.matches('.toggle.ends-block > .inside')) return false;
+  const last = target.lastElementChild;
+  if (!last || y < last.getBoundingClientRect().bottom) return false;
+  const end = view.posAtDOM(target, target.childNodes.length), $end = view.state.doc.resolve(end);
+  if ($end.parent.type !== n.toggle || $end.parent.lastChild?.isTextblock) return false;
+  const tr = view.state.tr.insert(end, n.paragraph.create());
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView());
+  view.focus();
+  return true;
+}
 /** For a tap below everything: goes on in the last line, or in a new one when the page ends with something else. */
 export const goToEnd: Command = (state, dispatch) => {
   const last = state.doc.lastChild!;

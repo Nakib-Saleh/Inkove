@@ -27,6 +27,7 @@ import { nameOf, routeOf, useItemMenu } from './items';
 import { Pad } from './Pad';
 import { PasteButton, SelectionBar } from './SelectionBar';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
+import { isReading, ReadButton, useReading } from './reading';
 import { Toolbar } from './Toolbar';
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, chosen: null, math: null, table: null };
@@ -68,6 +69,12 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
   const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
   const [sel, setSel] = useState<Selection | null>(null), { tool } = useTools(), held = useClip().length > 0;
+  const reading = useReading(item.id);
+  useEffect(() => {
+    if (!ready || !ink.current) return;
+    ink.current.reading = reading;
+    if (reading) { setPad(null); setPen(false); setMouse(false); setRoom(false); setPlus(null); setAddress(null); }
+  }, [reading, ready]);
 
   useEffect(() => {
     let gone = false;
@@ -78,7 +85,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
     const key = (e: KeyboardEvent) => {
       const on = document.activeElement;
-      if (e.defaultPrevented || (on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
+      if (e.defaultPrevented || layer.reading || (on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey, chosen = layer.hasSelection;
       if (chosen && (k === 'delete' || k === 'backspace')) layer.remove();
       else if (chosen && k === 'escape') layer.clearSelection();
@@ -90,7 +97,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     // While typing, the text takes what is pasted. Otherwise pictures and handwriting land on the page.
     const paste = (e: ClipboardEvent) => {
       const on = document.activeElement;
-      if ((on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
+      if ((on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]') || layer.reading) return;
       const { pictures, ink } = pasted(e.clipboardData);
       if (pictures.length) void editor.current?.addPictures(pictures);
       else if (ink) { setTools({ tool: 'lasso' }); layer.paste(); }
@@ -106,12 +113,12 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }).then(e => {
       if (gone) { e.destroy(); return; }
       editor.current = e;
-      layer.start(e.view); layer.moved = () => e.tell();
+      layer.start(e.view); layer.moved = () => e.tell(); layer.reading = isReading(id);
       if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
       if (words) e.find(words); else scroll.scrollTop = Number(localStorage.getItem(place)) || 0;
       const { doc } = e.view.state;
-      if (!item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
+      if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
     addEventListener('pagehide', remember);
@@ -151,43 +158,46 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const inside = ready ? childrenOf(all, id).filter(c => !mentioned.has(c.id)) : [];
   if (failed) return <div className="page"><div className="empty"><p>This page could not be opened. It is still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
   return (
-    <div className={`notebook with-ink${beside ? ' in-beside' : ''}`} ref={root} style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
+    <div className={`notebook with-ink${beside ? ' in-beside' : ''}${reading ? ' reading' : ''}`} ref={root} style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
-        {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
-        <IconButton icon={PenLine} label="Write by hand" pressed={penOn} disabled={!ready} onClick={penBar} />
-        <IconButton icon={Plus} label="Add to the page" pressed={!!plus} disabled={!ready} onClick={e => setPlus(plus ? null : anchorOf(e.currentTarget))} />
-        <span className="bar" />
-        <IconButton icon={Undo2} label="Undo" disabled={!now.canUndo} onClick={() => ready?.undo()} />
-        <IconButton icon={Redo2} label="Redo" disabled={!now.canRedo} onClick={() => ready?.redo()} />
+        {!reading && <>
+          {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
+          <IconButton icon={PenLine} label="Write by hand" pressed={penOn} disabled={!ready} onClick={penBar} />
+          <IconButton icon={Plus} label="Add to the page" pressed={!!plus} disabled={!ready} onClick={e => setPlus(plus ? null : anchorOf(e.currentTarget))} />
+          <span className="bar" />
+          <IconButton icon={Undo2} label="Undo" disabled={!now.canUndo} onClick={() => ready?.undo()} />
+          <IconButton icon={Redo2} label="Redo" disabled={!now.canRedo} onClick={() => ready?.redo()} />
+        </>}
+        <ReadButton id={item.id} disabled={!ready} />
         <IconButton icon={Ellipsis} label="Page actions" onClick={e => menu.open(item, anchorOf(e.currentTarget))} />
       </header>
       <div className="text-scroll" ref={scroller} onClick={e => {
         const on = e.target as Node, text = host.current;
-        if (ready && text && (on === e.currentTarget || on === body.current) && e.clientY > text.getBoundingClientRect().bottom) ready.end();
+        if (ready && text && !reading && (on === e.currentTarget || on === body.current) && e.clientY > text.getBoundingClientRect().bottom) ready.end();
       }}>
         <div className="text-body" ref={body}>
           <Title ref={title} item={item} onEnter={rest => editor.current?.start(rest)} />
           <div ref={host} />
-          {blank && <InkStyles item={item} />}
+          {blank && !reading && <InkStyles item={item} />}
           <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><FileText size={18} strokeWidth={1.75} />{nameOf(c)}</a></li>)}</ul>}
-          {ready && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
-          {ready && now.table && <TableBar table={now.table} body={body} editor={ready} />}
-          {ready && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
+          {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
+          {ready && !reading && now.table && <TableBar table={now.table} body={body} editor={ready} />}
+          {ready && !reading && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
         </div>
       </div>
-      {(penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
+      {!reading && (penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
         <Toolbar slides={false} />
         <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
       </div>}
-      {sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} />}
-      {!sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
-      {pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
-      {ready && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
-      {ready && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
-      {ready && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
+      {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} />}
+      {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
+      {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
+      {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
+      {ready && !reading && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
+      {ready && !reading && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
       {menu.element}
     </div>
   );
@@ -210,7 +220,7 @@ function Title({ item, onEnter, ref }: { item: Item; onEnter: (rest: string) => 
   return <textarea ref={ref} className="text-title" rows={1} aria-label="Page name" placeholder="Untitled" value={value} onChange={e => set(e.target.value)} onBlur={() => keep.current()}
     onKeyDown={e => {
       const t = e.currentTarget;
-      if (e.nativeEvent.isComposing) return;
+      if (e.nativeEvent.isComposing || t.readOnly) return;
       if (e.key === 'Enter') { e.preventDefault(); const rest = t.value.slice(t.selectionEnd); if (rest) set(t.value.slice(0, t.selectionStart)); keep.current(); onEnter(rest); }
       else if ((e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) && t.selectionStart === t.value.length) { e.preventDefault(); onEnter(''); }
     }} />;

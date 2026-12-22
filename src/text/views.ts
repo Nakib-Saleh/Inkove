@@ -69,7 +69,8 @@ class Item implements NodeView {
       this.box = el('button', 'check'); fixed(this.box, 'Done'); this.box.setAttribute('role', 'checkbox');
       this.box.innerHTML = icon('<path d="M20 6 9 17l-5-5"/>', 13).replace('1.75', '3');
       this.box.addEventListener('pointerdown', e => e.preventDefault());   // keeps the keyboard as it is
-      this.box.addEventListener('click', () => { const pos = this.at(); if (pos !== undefined) this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { checked: !this.node.attrs.checked })); });
+      // In read mode nothing changes, not even a tick.
+      this.box.addEventListener('click', () => { const pos = this.at(); if (pos !== undefined && !this.view.dom.closest('.reading')) this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { checked: !this.node.attrs.checked })); });
       this.dom.prepend(this.box);
     }
     this.box.setAttribute('aria-checked', String(checked));
@@ -96,7 +97,12 @@ class Toggle implements NodeView {
     });
     this.dom.append(this.arrow, this.contentDOM); this.show();
   }
-  private show() { const open = this.node.attrs.open as boolean; this.dom.classList.toggle('open', open); this.arrow.setAttribute('aria-expanded', String(open)); }
+  private show() {
+    const open = this.node.attrs.open as boolean;
+    this.dom.classList.toggle('open', open); this.arrow.setAttribute('aria-expanded', String(open));
+    // Ending with a formula, handwriting or a table, it keeps room below to tap or write in, so more can go inside.
+    this.dom.classList.toggle('ends-block', this.node.childCount > 1 && !this.node.lastChild!.isTextblock);
+  }
   update(n: Node) { if (n.type !== this.node.type) return false; this.node = n; this.show(); return true; }
   ignoreMutation(m: { type: string; target: globalThis.Node }) { return m.type !== 'selection' && !this.contentDOM.contains(m.target); }
 }

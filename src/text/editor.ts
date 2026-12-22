@@ -13,7 +13,7 @@ import { pasted } from '../ink/clipboard';
 import { onRemote } from '../sync/events';
 import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
 import type { DocJson, Jot } from '../data/types';
-import { around, goToEnd, insertBlock, insertMath, keys, tidyTables, typing } from './commands';
+import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
 import { jotPlugin, jotsOf, JotStep } from './jots';
 import { parseMarkdown, writeMarkdown } from './markdown';
@@ -230,7 +230,9 @@ export class PageEditor {
     if (!(node.attrs.tex as string).trim()) { if (node.isBlock) tr.replaceWith(at, at + 1, n.paragraph.create()); else tr.delete(at, at + 1); if (focus) tr.setSelection(Selection.near(tr.doc.resolve(at), 1)); }
     else {
       if ((node.attrs.tex as string).trim() !== node.attrs.tex) tr.setNodeAttribute(at, 'tex', (node.attrs.tex as string).trim());
-      if (focus && node.isBlock && at + 1 === tr.doc.content.size) tr.insert(at + 1, n.paragraph.create());
+      // Last in the page, or in a toggle: a new line under it, in the same place, so writing goes on there.
+      const $at = tr.doc.resolve(at);
+      if (focus && node.isBlock && $at.index() === $at.parent.childCount - 1) tr.insert(at + 1, n.paragraph.create());
       if (focus) tr.setSelection(Selection.near(tr.doc.resolve(at + 1), 1));
     }
     this.view.dispatch(tr);
@@ -240,11 +242,12 @@ export class PageEditor {
   /* ---------- taps, links and finding things ---------- */
   private click(pos: number, e: MouseEvent) {
     const { state } = this.view, last = state.doc.lastChild!, dom = this.view.dom.lastElementChild;
-    if (dom && e.clientY > dom.getBoundingClientRect().bottom && !(last.type === n.paragraph && !last.content.size)) {   // below the last line: start a new one
+    if (dom && !this.outside.ink.reading && e.clientY > dom.getBoundingClientRect().bottom && !(last.type === n.paragraph && !last.content.size)) {   // below the last line: start a new one
       const tr = state.tr.insert(state.doc.content.size, n.paragraph.create());
       this.view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)));
       return true;
     }
+    if (!this.outside.ink.reading && lineInToggle(this.view, e.target, e.clientY)) return true;
     if (!(e.target instanceof Element) || !e.target.closest('a')) return false;
     const $pos = state.doc.resolve(pos), link = m.link.isInSet([...$pos.nodeAfter?.marks ?? [], ...$pos.nodeBefore?.marks ?? []]);
     if (!link || e.shiftKey) return false;

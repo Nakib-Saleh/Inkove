@@ -5,7 +5,7 @@ const server = await serve(8466, { signal: true }), t = checks('sync');
 const a = await open(server.url), b = await open(server.url);
 const fail = async e => { console.log(e.stack); t.done([...a.errors, ...b.errors]); await Promise.all([a.close(), b.close()]); server.stop(); process.exit(1); };
 process.on('uncaughtException', fail); process.on('unhandledRejection', fail);
-const name = async (c, n) => { await c.js(`localStorage.setItem('device-name', ${JSON.stringify(n)}); location.reload()`); await c.until('document.querySelector("#root > *")', 'the app again', 15000); };
+const name = async (c, n) => { await c.js(`localStorage.setItem('device-name', ${JSON.stringify(n)}); location.reload()`); await c.until('document.querySelector("#root > :not(.before-app)")', 'the app again', 15000); };
 await name(a, 'Laptop'); await name(b, 'iPad');
 const connected = (c, to) => c.until(`document.querySelector('.sync-state')?.textContent.includes(${JSON.stringify(`Connected to ${to}`)})`, `connected to ${to}`, 20000);
 await Promise.all([connected(a, 'iPad'), connected(b, 'Laptop')]);

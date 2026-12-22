@@ -8,7 +8,7 @@ const run = name => new Promise(done => {
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
   p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)`); done(code !== 0); });
 });
-const all = ['writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'pdf', 'slidetext', 'export', 'upgrade', 'text', 'pages', 'handwriting', 'figures', 'lasso', 'pictures'], timed = ['crowded', 'long', 'slides'];
+const all = ['writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'pdf', 'slidetext', 'export', 'upgrade', 'text', 'pages', 'handwriting', 'figures', 'lasso', 'pictures', 'reading', 'toggles'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
 const pairs = ['sync', 'cloud'];
 const names = only.length ? only : [...all, ...pairs, ...timed];

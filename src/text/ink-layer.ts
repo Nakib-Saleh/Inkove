@@ -21,7 +21,7 @@ import { firstSize, loadPicture, onPictures, pictureStroke } from '../ink/pictur
 import { grow, hits, join, newBox, outline, Stroke, type Box, type LinePoint } from '../ink/stroke';
 import { keep, pressureOf, timings, watchFrames, type Selection } from '../ink/surface';
 import { isPen, onTools, setTools, tools } from '../ink/tools';
-import { insertBlock } from './commands';
+import { afterBlock, insertBlock, lineInToggle } from './commands';
 import { boxOf, inkOf, Piece } from './ink-piece';
 import { jotsOf, JotStep, lineAt } from './jots';
 import { schema } from './schema';
@@ -97,6 +97,21 @@ export class InkLayer {
   mouse = false;
   /** The next pen stroke makes room between two blocks. */
   room = false;
+  /** Read mode: the pen scrolls like a finger, and neither the text nor the handwriting can change. */
+  private reads = false;
+  get reading() { return this.reads; }
+  set reading(on: boolean) {
+    if (on === this.reads) return;
+    this.reads = on;
+    if (on) {
+      if (this.live) { this.live.action.end(true); this.live = null; setPenDown(false); this.wet.style.pointerEvents = ''; }
+      this.clearWet(); this.select(null); this.mouse = false; this.room = false;
+      if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) document.activeElement.blur();
+      this.outside.pen(false);
+    }
+    this.titleFor(this.writing);
+    this.view?.updateState(this.view.state);   // can it be typed in
+  }
 
   /** `root` holds everything, `scroller` scrolls, `body` is the page inside it, and `paperBeside` is the paper next to the text, which may be hidden. */
   constructor(public mode: InkStyle, private root: HTMLElement, private scroller: HTMLElement, private body: HTMLElement, private paperBeside: HTMLElement, private outside: InkOutside) {
@@ -113,7 +128,7 @@ export class InkLayer {
     on('mousedown', e => { if (this.live) { e.preventDefault(); e.stopPropagation(); } });
     on('touchstart', this.touch);
     // Only on the page: a pen moves a little while tapping a button, and Safari drops the tap when that move is stopped.
-    on('touchmove', e => { if (this.live || (stylus(e) && !onControl(e.target) && this.inside(e.target))) e.preventDefault(); });
+    on('touchmove', e => { if (this.live || (!this.reads && stylus(e) && !onControl(e.target) && this.inside(e.target))) e.preventDefault(); });
     // A hand that landed before the pen must not count as a tap when it lifts.
     on('touchend', e => { for (const t of e.changedTouches) { const at = this.fingers.get(t.identifier); this.fingers.delete(t.identifier); if (at !== undefined && this.lastPen > at) e.preventDefault(); } });
     on('touchcancel', e => { for (const t of e.changedTouches) this.fingers.delete(t.identifier); });
@@ -140,7 +155,7 @@ export class InkLayer {
     return new Plugin({
       props: {
         // iPadOS turns pen strokes on text that can be typed in into letters, so while the pen is used it can't be.
-        editable: () => this.typable,
+        editable: () => this.typable && !this.reads,
         nodeViews: { ink: (node, _, getPos) => this.block(node, getPos) },
         handleTextInput: (view, _from, _to, text) => {   // typing never replaces handwriting that is selected
           const sel = view.state.selection;
@@ -266,7 +281,7 @@ export class InkLayer {
   /* ---------- fingers ---------- */
   private touch = (e: TouchEvent) => {
     if (this.live) { e.preventDefault(); e.stopPropagation(); return; }
-    if (!this.view || onControl(e.target) || !this.inside(e.target)) return;
+    if (!this.view || this.reads || onControl(e.target) || !this.inside(e.target)) return;
     // Without this iPadOS scrolls with the pen, or turns the strokes into typed letters. Soon after the pen it is a resting hand.
     if (stylus(e) || e.timeStamp - this.lastPen < PALM_MS) { e.preventDefault(); e.stopPropagation(); return; }
     for (const t of e.changedTouches) this.fingers.set(t.identifier, e.timeStamp);
@@ -275,14 +290,15 @@ export class InkLayer {
   /** Right after writing, Safari can miss that the text can be typed in again. Then this puts the cursor where the tap was. */
   private tap = (e: MouseEvent) => {
     const { view } = this, t = e.target, on = document.activeElement;
-    if (!this.typable || this.live || performance.now() - this.dragged < 500 || view.hasFocus() || !(t instanceof Element) || !view.dom.contains(t) || t.closest('button, input, a, .ink-block, .math, .math-block') || on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement) return;
+    if (!this.typable || this.reads || this.live || performance.now() - this.dragged < 500 || view.hasFocus() || !(t instanceof Element) || !view.dom.contains(t) || t.closest('button, input, a, .ink-block, .math, .math-block') || on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement) return;
+    if (lineInToggle(view, t, e.clientY)) return;
     const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
     if (hit) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))));
     view.focus();
   };
   private inside(t: EventTarget | null) { return t instanceof globalThis.Node && (this.scroller.contains(t) || !!this.padEl?.contains(t)); }
   allowTyping() { this.titleFor(false); if (!this.typable) { this.typable = true; this.view.updateState(this.view.state); } }
-  private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen; }
+  private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen || this.reads; }
   /** The pen is on the page: put the keyboard away and show the pens. */
   penIn() {
     this.titleFor(true);
@@ -294,7 +310,7 @@ export class InkLayer {
 
   /* ---------- the pen ---------- */
   private down = (e: PointerEvent) => {
-    if (!this.view || e.pointerType === 'touch' || onControl(e.target) || !this.inside(e.target)) return;
+    if (!this.view || this.reads || e.pointerType === 'touch' || onControl(e.target) || !this.inside(e.target)) return;
     const usable = !this.live && (e.button <= 0 || e.button === 5);
     // What the lasso chose, or a picture just added, can be dragged with the pen or the mouse, also while typing.
     const part = usable && e.button !== 5 ? this.frameHit(at(e)) : null;
@@ -510,9 +526,18 @@ export class InkLayer {
       return before?.type === n.ink && !before.attrs.small ? lastAt - before.nodeSize : { from: lastAt, to: end };
     }
     if (p.y > box.bottom + 4) return { from: end, to: end };
-    let found: Spot | null = null;
+    let found: Spot | number | null = null;
     doc.descendants((node, pos, parent) => {
-      if (found) return false;
+      if (found !== null) return false;
+      // The room under the last block of a toggle: handwriting there goes on inside the toggle.
+      if (node.type === n.toggle && node.attrs.open && node.childCount > 1 && !node.lastChild!.isTextblock) {
+        const inner = (view.nodeDOM(pos) as HTMLElement | null)?.querySelector(':scope > .inside'), r = inner?.getBoundingClientRect(), under = inner?.lastElementChild?.getBoundingClientRect();
+        if (r && under && p.x > r.left && p.x < r.right && p.y > under.bottom && p.y < r.bottom) {
+          const end = pos + node.nodeSize - 1, last = node.lastChild!;
+          found = last.type === n.ink && !last.attrs.small ? end - last.nodeSize : { from: end, to: end };
+          return false;
+        }
+      }
       if (node.type === n.paragraph && !node.content.size && (parent!.type === n.doc || parent!.type === n.toggle)) {
         const r = (view.nodeDOM(pos) as HTMLElement | null)?.getBoundingClientRect();
         if (r?.height && p.y > r.top - 2 && p.y < r.bottom + 2) found = { from: pos, to: pos + node.nodeSize };
@@ -524,11 +549,11 @@ export class InkLayer {
   /** Where something new goes: at the cursor, after a selected block, or on the screen when nothing was typed yet. Null is at the cursor. */
   private spotHere(): Spot | null {
     const { selection, doc } = this.view.state, s = this.scroller.getBoundingClientRect();
-    if (selection instanceof NodeSelection) { const to = selection.$to.depth ? selection.$to.after(1) : selection.to; return { from: to, to }; }
+    if (selection instanceof NodeSelection) { const to = selection.node.isBlock ? selection.to : afterBlock(selection.$to); return { from: to, to }; }
     if (this.typed) return null;
     const line = this.lineNear({ x: s.left + s.width / 3, y: s.top + s.height / 2 });
     if (!line) return null;
-    const $line = doc.resolve(line.pos), to = $line.depth ? $line.after(1) : line.pos + line.node.nodeSize;
+    const to = line.node.isTextblock ? afterBlock(doc.resolve(line.pos + 1)) : line.pos + line.node.nodeSize;
     return { from: to, to };
   }
   /** An empty block of handwriting, from the menu. */
@@ -926,9 +951,9 @@ export class InkLayer {
   }
   private strokesAt(pos: number) { return attrs(this.view.state.doc.nodeAt(pos)!).strokes; }
   /** Opens a sketch that is on the page. */
-  open(id: string) { const pos = this.blockOf(id); if (pos >= 0) this.openPad(id, this.strokesAt(pos)); }
+  open(id: string) { if (this.reads) return; const pos = this.blockOf(id); if (pos >= 0) this.openPad(id, this.strokesAt(pos)); }
   /** Opens an empty pad. It goes on the page with its first stroke. */
-  openEmpty() { this.openPad(null, []); this.penIn(); }
+  openEmpty() { if (this.reads) return; this.openPad(null, []); this.penIn(); }
   private openPad(id: string | null, strokes: StrokeRec[], stroke?: Box) {
     const r = this.root.getBoundingClientRect(), s = this.scroller.getBoundingClientRect(), b = boxOf(strokes);
     const w = Math.min(s.width - 24, Math.max(580, (b?.x1 ?? 0) + 40)), h = Math.min(s.height - 24, Math.max(380, (b?.y1 ?? 0) + 60 + PAD_BAR));

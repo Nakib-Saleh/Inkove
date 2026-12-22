@@ -14,6 +14,7 @@ import { Missing, Trail } from './Folder';
 import { Pages } from './Pages';
 import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
+import { ReadButton, isReading, useReading } from './reading';
 import { Toolbar } from './Toolbar';
 
 export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
@@ -42,10 +43,13 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
   const [overview, setOverview] = useState(false), [paper, setPaper] = useState<Anchor | null>(null);
   const [find, setFind] = useState(false), [exporting, setExporting] = useState(false), slides = doc.pages.some(p => p.slide);
   const [add] = useState(() => Object.assign(document.createElement('button'), { className: 'add-page' }));
+  const reading = useReading(doc.id);
+  useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
   useEffect(() => {
     const s = surface.current = new Surface(host.current!, doc, setState, readPlace(doc.id), add);
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
+    s.reading = isReading(doc.id);
     if (tools().tool === 'text' && !doc.pages.some(p => p.slide)) setTools({ tool: 'ball' });
     if (import.meta.env.MODE !== 'production') Object.assign(window, { surface: s, doc });
     add.textContent = 'Add page';
@@ -56,6 +60,14 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
+      if (s.reading) {   // only looking around
+        if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
+        else if (command && k === '0') s.fit();
+        else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
+        else if (command && k === '-') s.zoomBy(0.8);
+        else return;
+        e.preventDefault(); return;
+      }
       if (command && k === 'z') { if (e.shiftKey) s.reveal(doc.redo()); else s.reveal(doc.undo()); }
       else if (command && k === 'y') s.reveal(doc.redo());
       else if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
@@ -71,7 +83,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     };
     // Pictures from other apps, or handwriting copied here
     const paste = (e: ClipboardEvent) => {
-      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]') || s.reading) return;
       const { pictures, ink } = pasted(e.clipboardData);
       if (pictures.length) void addPictures(pictures, s);
       else if (ink) { setTools({ tool: 'lasso' }); s.paste(); }
@@ -91,17 +103,20 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
 
   const s = () => surface.current!, page = doc.pages[state?.page ?? 0] ?? doc.pages[0];
   return (
-    <div className="notebook">
+    <div className={`notebook${reading ? ' reading' : ''}`}>
       <header className="topbar">
         {lead}
-        <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} /></p>
-        <Toolbar slides={slides} />
-        <span className="bar" />
-        <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo} onClick={() => s().reveal(doc.undo())} />
-        <IconButton icon={Redo2} label="Redo" disabled={!doc.canRedo} onClick={() => s().reveal(doc.redo())} />
-        <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
+        <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
+        {!reading && <>
+          <Toolbar slides={slides} />
+          <span className="bar" />
+          <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo} onClick={() => s().reveal(doc.undo())} />
+          <IconButton icon={Redo2} label="Redo" disabled={!doc.canRedo} onClick={() => s().reveal(doc.redo())} />
+          <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
+        </>}
+        <ReadButton id={doc.id} />
         {slides && <IconButton icon={Search} label="Find in the slides" pressed={find} onClick={() => setFind(!find)} />}
-        <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />
+        {!reading && <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />}
         <IconButton icon={LayoutGrid} label="Pages" pressed={overview} onClick={() => setOverview(!overview)} />
       </header>
       <div className="desk">
@@ -109,13 +124,13 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         {state && <button className="where" onClick={() => s().fit()} disabled={state.fit} aria-label={state.fit ? undefined : 'Fit page to screen'}>
           {state.page + 1} of {state.pages}{!state.fit && ` · ${Math.round(state.scale * 100)}%`}
         </button>}
-        {state && <SelectionBar state={state} s={s} />}
-        {state?.words && <WordsBar words={state.words} s={s} />}
+        {state && !reading && <SelectionBar state={state} s={s} />}
+        {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && slides && <FindBar doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
-        {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(false)} />}
+        {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(false)} reading={reading} />}
       </div>
       {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
-      {paper && <PaperMenu anchor={paper} doc={doc} page={page.id} onClose={() => setPaper(null)} />}
+      {paper && !reading && <PaperMenu anchor={paper} doc={doc} page={page.id} onClose={() => setPaper(null)} />}
     </div>
   );
 }
@@ -135,11 +150,11 @@ async function addPictures(files: File[], s: Surface) {
   await s.addPictures(srcs);
 }
 
-function Title({ item }: { item: Item }) {
+function Title({ item, readOnly }: { item: Item; readOnly: boolean }) {
   const [value, setValue] = useState(item.title);
   useEffect(() => setValue(item.title), [item.title]);
   const keep = () => { if (value.trim() !== item.title) rename(item.id, value); };
-  return <input className="name" aria-label="Notebook name" placeholder="Untitled" value={value} size={Math.max(8, Math.min(28, value.length))}
+  return <input className="name" aria-label="Notebook name" placeholder="Untitled" value={value} readOnly={readOnly} size={Math.max(8, Math.min(28, value.length))}
     onChange={e => setValue(e.target.value)} onBlur={keep} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />;
 }
 
