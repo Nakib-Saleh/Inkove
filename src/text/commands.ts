@@ -2,10 +2,11 @@
 import { baseKeymap, chainCommands, deleteSelection, exitCode, joinBackward, selectNodeBackward, setBlockType, toggleMark, wrapIn } from 'prosemirror-commands';
 import { redo, undo } from 'prosemirror-history';
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules';
-import type { MarkType, Node, NodeType, ResolvedPos } from 'prosemirror-model';
+import { Fragment, Slice, type MarkType, type Node, type NodeType, type ResolvedPos } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
 import { NodeSelection, Plugin, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
 import { goToNextCell, isInTable } from 'prosemirror-tables';
+import { ReplaceAroundStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import { schema } from './schema';
 
@@ -184,9 +185,32 @@ export function insertMath(state: EditorState, dispatch: (tr: Transaction) => vo
 }
 
 /* ---------- keys ---------- */
+/**
+ * Tab on a line right below a toggle puts it at the end of that toggle; Shift+Tab on the last line of a toggle takes it out again.
+ * The toggle's edge moves around the line, so the line itself, and handwriting on it, stay as they are.
+ */
+const toggleTab = (back: boolean): Command => (state, dispatch) => {
+  const { $from, $to } = state.selection;
+  if ($from.depth < 1 || !$from.sameParent($to) || !$from.parent.isTextblock || $from.parent.type === n.toggle_title) return false;
+  const holder = $from.node(-1), index = $from.index(-1), at = $from.before(), size = $from.parent.nodeSize, edge = new Slice(Fragment.from(n.toggle.create()), 1, 0);
+  if (!back) {
+    const above = index ? holder.child(index - 1) : null;
+    if (above?.type !== n.toggle || (holder.type !== n.doc && holder.type !== n.toggle)) return false;
+    if (dispatch) {
+      const tr = state.tr;
+      if (!above.attrs.open) tr.setNodeMarkup(at - above.nodeSize, null, { open: true });
+      dispatch(tr.step(new ReplaceAroundStep(at - 1, at + size, at, at + size, edge, 0, true)).scrollIntoView());
+    }
+    return true;
+  }
+  if (holder.type !== n.toggle || index !== holder.childCount - 1) return false;
+  dispatch?.(state.tr.step(new ReplaceAroundStep(at, at + size + 1, at, at + size, edge, 1, true)).scrollIntoView());
+  return true;
+};
 const tab = (back: boolean): Command => (state, dispatch, view) => {
   if (isInTable(state)) return goToNextCell(back ? -1 : 1)(state, dispatch) || true;
   if (state.selection.$from.parent.type.spec.code) { if (!back) dispatch?.(state.tr.insertText('  ')); return true; }
+  if (toggleTab(back)(state, dispatch)) return true;
   (back ? liftListItem : sinkListItem)(n.list_item)(state, dispatch, view);
   return true;   // never jump out of the page
 };

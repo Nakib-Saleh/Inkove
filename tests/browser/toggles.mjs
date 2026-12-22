@@ -49,4 +49,23 @@ r = await room();
 await c.touchAt('touchStart', [r.x, r.y]); await c.touchAt('touchEnd'); await sleep(200); await write('f');
 await is('after handwriting, a tap starts a line inside the toggle', `doc(toggle(toggle_title("T"), paragraph("a"), math_block, divider, ink, paragraph("f")), ${OUT})`);
 
+// Tab puts the line below a toggle into it, and Shift+Tab takes the last line out again.
+await c.js(`(() => { const v = page.view, s = v.state.schema, n = s.nodes, p = x => n.paragraph.create(null, x ? s.text(x) : null);
+  const d = n.doc.create(null, [n.toggle.create({ open: true }, [n.toggle_title.create({ level: 2 }, s.text('H')), p('in')]), p('next'), p('last')]);
+  v.updateState(v.state.constructor.create({ doc: d, plugins: v.state.plugins })); const at = d.firstChild.nodeSize + 3;
+  v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.create(v.state.doc, at))); v.focus(); })()`); await sleep(60);
+await c.key('Tab'); await sleep(60); await write('!');
+await is('Tab puts the line below a toggle into it, where the cursor was', 'doc(toggle(toggle_title("H"), paragraph("in"), paragraph("ne!xt")), paragraph("last"))');
+await c.key('Tab', 8); await sleep(60);
+await is('Shift+Tab takes the last line out again', 'doc(toggle(toggle_title("H"), paragraph("in")), paragraph("ne!xt"), paragraph("last"))');
+await c.key('Tab'); await c.key('Tab'); await sleep(60);
+await is('Tab again inside the toggle changes nothing more', 'doc(toggle(toggle_title("H"), paragraph("in"), paragraph("ne!xt")), paragraph("last"))');
+await c.click('Open or close'); await sleep(60);
+await c.js(`(() => { const v = page.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.atEnd(v.state.doc))); v.focus(); })()`);
+await c.key('Tab'); await sleep(80);
+await is('a closed toggle opens to take the line', 'doc(toggle(toggle_title("H"), paragraph("in"), paragraph("ne!xt"), paragraph("last")))');
+t.ok('and it is open, with the cursor still in that line', await c.js(`page.view.state.doc.firstChild.attrs.open && page.view.state.selection.$from.parent.textContent === 'last'`));
+await c.key('z', 2); await sleep(60);
+await is('undo puts it back', 'doc(toggle(toggle_title("H"), paragraph("in"), paragraph("ne!xt")), paragraph("last"))');
+
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);
