@@ -17,10 +17,12 @@ import { newId, type InkStyle, type Jot, type Pen, type StrokeRec } from '../dat
 import { clip, setClip } from '../ink/clipboard';
 import { drawInk, layered, shownColor } from '../ink/draw';
 import { cut, Ink, inside, moved, pack, touches, type Swipe } from '../ink/ink';
+import { felt, LivePencil } from '../ink/pencil';
 import { firstSize, loadPicture, onPictures, pictureStroke } from '../ink/pictures';
 import { grow, hits, join, newBox, outline, Stroke, type Box, type LinePoint } from '../ink/stroke';
-import { keep, pressureOf, timings, watchFrames, type Selection } from '../ink/surface';
-import { isPen, onTools, setTools, tools } from '../ink/tools';
+import { keep, leanOf, padOf, pressureOf, timings, watchFrames, type Selection } from '../ink/surface';
+import { colorAt, shownAt } from '../ink/take';
+import { isPen, onTools, setTools, takingColor, tookColor, tools, wrote } from '../ink/tools';
 import { afterBlock, insertBlock, lineInToggle } from './commands';
 import { boxOf, inkOf, Piece } from './ink-piece';
 import { InkStep, strokeChange } from './inkstep';
@@ -52,7 +54,7 @@ function smallShape(strokes: StrokeRec[]) {
 const heavy = new WeakMap<StrokeRec, StrokeRec>();
 function bolder(s: StrokeRec) {
   let b = heavy.get(s);
-  if (!b) heavy.set(s, b = { ...s, pts: s.pts.map((v, i) => i % 3 === 2 && s.pen !== 'marker' ? v * 1.7 : v) });
+  if (!b) heavy.set(s, b = { ...s, size: s.size * 1.7, pts: s.pts.map((v, i) => i % 3 === 2 && s.pen !== 'marker' ? v * 1.7 : v) });
   return b;
 }
 const attrs = (node: Node) => node.attrs as InkAttrs;
@@ -285,6 +287,7 @@ export class InkLayer {
     if (!this.view || this.reads || onControl(e.target) || !this.inside(e.target)) return;
     // Without this iPadOS scrolls with the pen, or turns the strokes into typed letters. Soon after the pen it is a resting hand.
     if (stylus(e) || e.timeStamp - this.lastPen < PALM_MS) { e.preventDefault(); e.stopPropagation(); return; }
+    if (takingColor()) { e.preventDefault(); e.stopPropagation(); const t = e.changedTouches[0]; this.takeColor({ x: t.clientX, y: t.clientY }); return; }
     for (const t of e.changedTouches) this.fingers.set(t.identifier, e.timeStamp);
     this.allowTyping();
   };
@@ -312,6 +315,7 @@ export class InkLayer {
   /* ---------- the pen ---------- */
   private down = (e: PointerEvent) => {
     if (!this.view || this.reads || e.pointerType === 'touch' || onControl(e.target) || !this.inside(e.target)) return;
+    if (takingColor()) { e.preventDefault(); e.stopPropagation(); this.lastPen = e.timeStamp; this.takeColor(at(e)); return; }
     const usable = !this.live && (e.button <= 0 || e.button === 5);
     // What the lasso chose, or a picture just added, can be dragged with the pen or the mouse, also while typing.
     const part = usable && e.button !== 5 ? this.frameHit(at(e)) : null;
@@ -338,6 +342,14 @@ export class InkLayer {
     setPenDown(true);
     this.wet.style.pointerEvents = 'auto';   // so the browser doesn't look through the whole page for what is under the pen
   };
+  /** Gives the pen the colour of the stroke at this place, or else of what is typed there. */
+  private takeColor(p: Point) {
+    for (const a of [...this.areas].reverse()) {
+      const o = this.origin(a), color = colorAt(a.strokes.map(inkOf), (p.x - o.x) / a.k, (p.y - o.y) / a.k, 5 / a.k);
+      if (color) { tookColor(color); return; }
+    }
+    tookColor(shownAt(p.x, p.y));
+  }
   private move = (e: PointerEvent) => {
     if (!this.live || e.pointerId !== this.live.id) return;
     e.preventDefault(); e.stopPropagation();
@@ -369,24 +381,30 @@ export class InkLayer {
   private drawWet(box: Box, draw: (ctx: CanvasRenderingContext2D) => void) { const ctx = this.clearWet(); this.wetBox = { ...box }; ctx.save(); draw(ctx); ctx.restore(); }
 
   private write(e: PointerEvent, pen: Pen, inPad: boolean): Action {
-    const look = tools().pens[pen], { size } = look, dark = isDark(), stroke = new Stroke(size, pen), color = shownColor(look.color, dark ? 'dark' : 'white');
-    const box = newBox(), pad = size * 1.5 + 2, marker = pen === 'marker', start = at(e);
-    let now = start, still = start, straight = false, hold = 0, down = true;
+    const look = tools().pens[pen], { size } = look, dark = isDark(), stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null, color = shownColor(look.color, dark ? 'dark' : 'white');
+    const box = newBox(), pad = padOf(pen, size), marker = pen === 'marker', start = at(e), { frames, slowFrames } = timings;
+    // Which place it will belong to is known when it ends. Mostly that is where the last stroke went, so the grain is already right.
+    const place = this.areas.find(a => a.key === (inPad ? 'pad' : this.last?.key)), grain = { ...(place ? this.origin(place) : { x: 0, y: 0 }), k: place?.k ?? 1 };
+    let now = start, still = start, straight = marker && look.straight, hold = 0, down = true;
     this.wet.classList.toggle('behind', marker && !inPad);
     const line = (): LinePoint[] => {
       let { x, y } = now;
       const dx = Math.abs(x - start.x), dy = Math.abs(y - start.y);
-      if (dy < dx * 0.05) y = start.y; else if (dx < dy * 0.05) x = start.x;   // nearly level or upright
+      const near = marker && look.straight ? 0.12 : 0.05;
+      if (dy < dx * near) y = start.y; else if (dx < dy * near) x = start.x;   // nearly level or upright
       return [{ ...start, w: size }, { x, y, w: size }];
     };
+    const asLine = () => straight && Math.hypot(now.x - start.x, now.y - start.y) > 1;   // otherwise it is a dot
     const draw = () => this.drawWet(box, ctx => {
       if (marker && dark) ctx.globalAlpha = 0.35;
-      ctx.fillStyle = color; ctx.fill(straight ? outline(line()) : stroke.livePath());
+      ctx.fillStyle = color;
+      if (pencil) pencil.draw(ctx, color, this.dpr, grain, asLine() ? line() : null);
+      else ctx.fill(asLine() ? outline(line()) : stroke.livePath());
     });
     const holding = () => { if (!down || straight || !stroke.straightish) return; straight = true; draw(); };
     const add = (event: PointerEvent) => {
       const p = at(event);
-      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event))) { timings.repeats++; return; }
+      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event), leanOf(event))) { timings.repeats++; return; }
       grow(box, p.x, p.y, pad);
       now = p;
       if (Math.hypot(p.x - still.x, p.y - still.y) < HOLD_MOVE) return;
@@ -399,8 +417,10 @@ export class InkLayer {
       move: events => { events.forEach(add); draw(); },
       end: cancelled => {
         down = false; clearTimeout(hold);
+        if (pencil) felt(timings.frames - frames, timings.slowFrames - slowFrames);
         if (cancelled) timings.cancelled++;
-        this.give(straight ? line() : stroke.finish(), pen, look.color, size, inPad);
+        this.give(asLine() ? line() : stroke.finish(), pen, look.color, size, inPad);
+        wrote(pen, look.color);
         this.clearWet(); this.wet.classList.remove('behind');
       },
     };

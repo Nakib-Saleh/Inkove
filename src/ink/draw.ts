@@ -1,6 +1,7 @@
 // Draws paper, slides and ink onto a canvas.
 import type { PageRec, Paper, PaperColor, Pattern, Slide } from '../data/types';
 import type { Ink } from './ink';
+import { fill } from './pencil';
 import { pictureBox, pictureOf } from './pictures';
 import { hits, type Box } from './stroke';
 
@@ -86,7 +87,8 @@ export function layered(inks: Ink[]) {
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
-  const { ctx } = t, marker = ink.rec.pen === 'marker';
+  if (ink.rec.pen === 'pencil' && !ink.rec.shape) { fill(t.ctx, ink.shades(t.res), shownColor(ink.rec.color, paper), t.res); return; }
+  const { ctx } = t, marker = ink.rec.pen === 'marker';   // a pen that a newer version has is plain ink
   if (marker) markerStyle(ctx, paper);
   ctx.fillStyle = shownColor(ink.rec.color, paper);
   ctx.fill(ink.path(t.res));

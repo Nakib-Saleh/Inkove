@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Brush, Check, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { isPen, PEN_NAMES, sameLook, setPen, setTools, takeColor, useTakingColor, useTools, type Favourite, type Tool } from '../ink/tools';
-import { anchorOf, Popover, type Anchor } from './bits';
+import { anchorOf, notify, Popover, type Anchor } from './bits';
 import { PenOptions, Sizes } from './PenOptions';
 
 interface Entry { tool: Tool; label: string; icon: LucideIcon }
@@ -40,6 +40,13 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
     if (tool !== t.tool || taking) { setTools({ tool }); setOpen(null); return; }
     setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
+  useEffect(() => {
+    if (!taking) return;
+    notify('Tap anything on the page to take its colour');
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); takeColor(null); } };
+    addEventListener('keydown', key, true);
+    return () => { removeEventListener('keydown', key, true); notify(null); takeColor(null); };
+  }, [taking]);
   const now: Favourite | null = isPen(t.tool) ? { ...t.pens[t.tool], pen: t.tool } : null;
   const button = ({ tool, label, icon: Icon }: Entry) => (
     <button key={tool} className="icon tool" aria-label={label} title={label} aria-pressed={tool === t.tool} onClick={e => pick(tool, e.currentTarget)}>

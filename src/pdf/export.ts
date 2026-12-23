@@ -9,6 +9,7 @@ import { EDGE, layered, PAPER, RULE_GAP, shownColor } from '../ink/draw';
 import { Ink, unpack } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
 import { simplify, trace, type Box, type Path } from '../ink/stroke';
+import { addGrain, pencilShape } from './pencil';
 import { engine, scaleOf, withPdf } from './pdf';
 
 type Matrix = [number, number, number, number, number, number];
@@ -59,13 +60,15 @@ function paperShapes(paper: Paper, box: Box) {
   }
   return `${out.join('')}Q\n`;
 }
-function inkShapes(inks: Ink[], page: PageRec) {
+function inkShapes(inks: Ink[], page: PageRec, grain: Set<number>) {
   const out = [`q\n0 0 ${n(page.w)} ${n(page.h)} re\nW n\n`];
   let marker = false, color = '';
-  for (const { rec } of layered(inks)) {
+  for (const ink of layered(inks)) {
+    const { rec } = ink;
     if (rec.src) continue;   // pictures are added on their own
     if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
     if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
+    if (rec.pen === 'pencil' && !rec.shape) { out.push(pencilShape(ink, rgb(shownColor(rec.color, page.paper.color)), () => new Shape(), s => s.out.join('\n'), grain)); continue; }
     if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
     const shape = new Shape();
     trace(simplify(unpack(rec.pts), 0.06), 3, shape);
@@ -148,10 +151,12 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
       const image = await imageFor(rec.src), b = pictureBox(rec);
       if (image) shapes += `q ${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
     }
-    if (inks.length) shapes += inkShapes(inks, page);
+    const grain = new Set<number>();
+    if (inks.length) shapes += inkShapes(inks, page, grain);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
       for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
+      addGrain(context, sheet, place, grain);
       sheet.node.addContentStream(context.register(context.flateStream(`q\n${place.map(v => v.toFixed(6)).join(' ')} cm\n${shapes}Q\n`)));
     }
     if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update

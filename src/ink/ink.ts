@@ -1,11 +1,13 @@
 // A finished stroke on a page, and the geometry for erasing and selecting it.
 import { newId, type StrokeRec } from '../data/types';
+import { pencilPaths, type Shades } from './pencil';
 import { grow, hits, newBox, outline, refine, type Box, type LinePoint } from './stroke';
 
 export class Ink {
   readonly box: Box;
   private coarse?: Path2D;
   private fine?: Path2D;
+  private shaded: Shades<Path2D>[] = [];
 
   constructor(readonly rec: StrokeRec) {
     this.box = newBox();
@@ -17,6 +19,8 @@ export class Ink {
   path(res: number) {
     return res > 3.2 ? this.fine ??= outline(unpack(this.rec.pts), 0.35) : this.coarse ??= outline(unpack(this.rec.pts), 1);
   }
+  /** The shapes to fill for a pencil, one for each darkness. */
+  shades(res: number) { const near = res > 3.2; return this.shaded[+near] ??= pencilPaths(unpack(this.rec.pts), this.rec.size, near ? 0.35 : 1); }
 }
 
 export function unpack(pts: Float32Array): LinePoint[] {

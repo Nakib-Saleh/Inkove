@@ -79,7 +79,7 @@ function Preview({ pen, look }: { pen: Pen; look: PenLook }) {
 }
 
 function Colors({ pen, value, onTake, more }: { pen: Pen; value: string; onTake: () => void; more: boolean }) {
-  const t = useTools(), kind = kindOf(pen), list = t.colors[kind], others = t.recent[kind].filter(c => !list.includes(c)).slice(0, 6), kept = list.includes(value);
+  const t = useTools(), kind = kindOf(pen), list = t.colors[kind], kept = list.includes(value), others = [...new Set([...(kept || t.recent[kind].includes(value) ? [] : [value]), ...t.recent[kind].filter(c => !list.includes(c))])].slice(0, 6);
   const keep = (colors: string[]) => setTools({ colors: { ...t.colors, [kind]: colors } }), use = (color: string) => setPen(pen, { color });
   /** The picker tells every colour on the way to the chosen one, so each of them starts again from how the list was: one is added at the end, or put in the place of the changed one. */
   const start = useRef({ list, at: -1 });
@@ -93,9 +93,7 @@ function Colors({ pen, value, onTake, more }: { pen: Pen; value: string; onTake:
   return <>
     <div className="swatches">
       {list.map(swatch)}
-      <label className={kept || others.includes(value) ? 'custom' : 'custom on'} style={kept || others.includes(value) ? undefined : { '--c': value } as React.CSSProperties} title="Add a colour">
-        {(kept || others.includes(value)) && <Plus size={16} />}{picker('Any colour', -1)}
-      </label>
+      {list.length < MOST_COLORS && <label className="custom" title="Add a colour"><Plus size={16} />{picker('Any colour', -1)}</label>}
       <button className="take" aria-label="Take a colour from the page" title="Take a colour from the page" onClick={onTake}><Pipette size={17} strokeWidth={1.75} /></button>
     </div>
     {others.length > 0 && <><h4>Recent</h4><div className="swatches">{others.map(swatch)}</div></>}
