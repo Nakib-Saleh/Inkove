@@ -16,7 +16,7 @@ const pool = async (list, limit) => {
   return failed;
 };
 // The slow ones are first, so that they don't start last.
-const all = ['databases', 'databases-pages', 'handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'links', 'templates', 'papers', 'sideways', 'shapes', 'erasing'], timed = ['crowded', 'long', 'slides'];
+const all = ['databases', 'databases-pages', 'handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'links', 'links-databases', 'templates', 'papers', 'sideways', 'shapes', 'erasing'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
 const pairs = ['sync', 'cloud', 'databases-sync', 'linksync'];
 // Both devices editing one page at once, for a while: on its own, as it keeps both busy.

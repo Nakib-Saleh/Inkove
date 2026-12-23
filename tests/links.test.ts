@@ -6,7 +6,8 @@ import { makeBackup, restoreBackup } from '../src/data/backup';
 import { copyItem } from '../src/data/copy';
 import { database, saved } from '../src/data/db';
 import { readDoc, saveDoc } from '../src/data/docs';
-import { allItems, childrenOf, create, duplicate, getItem, inTemplate, loadLibrary, rename, trash, update } from '../src/data/library';
+import { addRow, makeBase } from '../src/base/data';
+import { allItems, childrenOf, create, duplicate, getItem, inTemplate, loadLibrary, rename, rowsIn, trash, update } from '../src/data/library';
 import { linksOf, relink, runsIn, targetOf } from '../src/data/links';
 import type { DocJson, StrokeRec } from '../src/data/types';
 import { apply } from '../src/sync/store';
@@ -97,6 +98,22 @@ describe('copies', () => {
     expect(a2.parent).toBe(top2.id); expect(linksOf((await readDoc(a2.id))!)).toEqual([top2.id]);
     expect(linksOf((await readDoc(top2.id))!)).toEqual([a2.id, book2.id, sheet2]);
     expect((await db.getAll('strokes'))[0].link).toBe(`#/page/${top2.id}`);
+  });
+  it('gives a copied page a database of its own, and links to its rows', async () => {
+    const top = await page('Plan'), base = makeBase(top, 'Tasks'), row = addRow(base.id, { title: 'Essay', 'p:x': 'late' }), old = addRow(base.id, { title: 'Old' });
+    trash(old.id); await saveDoc(row.id, doc(p(to(top, 'Plan')))); await saveDoc(top, doc({ type: 'page', attrs: { id: base.id } }, p(to(row.id, 'Essay')))); await saved(); await duplicate(top);
+    const copy = at('Plan (copy)'), base2 = childrenOf(allItems(), copy.id)[0], [row2, ...more] = rowsIn(base2.id);
+    expect([base2.kind, base2.title, row2.title, row2['p:x'], more.length]).toEqual(['base', 'Tasks', 'Essay', 'late', 0]);
+    expect(linksOf((await readDoc(copy.id))!)).toEqual([base2.id, row2.id]); expect(linksOf((await readDoc(row2.id))!)).toEqual([copy.id]);
+    await duplicate(row.id); expect(at('Essay (copy)').parent).toBe(base.id); expect(rowsIn(base2.id)).toHaveLength(1);
+  });
+  it('links the copies from a backup to each other, also when a database is among them', async () => {
+    const base = makeBase(null, 'Tasks'), row = addRow(base.id, { title: 'Essay' }), top = await page('Top', doc(p(to(row.id, 'Essay'), t(' '), t('Tasks', `#/base/${base.id}`, 'Tasks'))));
+    await saveDoc(row.id, doc(p(to(top, 'Top')))); await saved(); const backup = await makeBackup();
+    rename(row.id, 'Changed'); await saveDoc(top, doc(p(t('new')))); await saved();
+    expect(await restoreBackup(backup)).toEqual({ added: 0, copies: 2, same: 0 });
+    const top2 = at('Top (from backup)'), base2 = at('Tasks (from backup)'), [row2] = rowsIn(base2.id);
+    expect(linksOf((await readDoc(top2.id))!)).toEqual([row2.id, base2.id]); expect(linksOf((await readDoc(row2.id))!)).toEqual([top2.id]);
   });
   it('changes only the links to what was copied', () => {
     const d = doc(p(to('a', 'A'), t('w', 'https://a.com'), to('b', 'B')));
