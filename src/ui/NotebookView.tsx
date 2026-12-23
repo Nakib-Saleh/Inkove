@@ -10,8 +10,10 @@ import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState } from '../ink/surface';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
+import { opened } from './here';
 import { lastTab, Pages, type PagesTab } from './Pages';
 import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
@@ -86,7 +88,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     add.textContent = 'Add page';
     add.onclick = () => { doc.addPage(); s.goTo(doc.pages.length - 1); };
     doc.onChange.add(refresh);
-    const stopRemote = onRemote(a => doc.remote(a));
+    const stopRemote = onRemote(a => doc.remote(a)), closed = opened({ id: doc.id, where: () => s.position(), show: at => { if (doc.page(at.page!)) s.jumpTo({ page: at.page!, offset: at.offset }); } });
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
@@ -129,7 +131,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
-      doc.onChange.delete(refresh); stopRemote();
+      doc.onChange.delete(refresh); stopRemote(); closed();
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);
@@ -141,6 +143,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
+        <DeskButton item={item} />
         {!reading && <>
           <Toolbar slides={slides} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
           <span className="bar" />

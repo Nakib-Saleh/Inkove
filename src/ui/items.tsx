@@ -5,6 +5,7 @@ import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
 import { Dialog, Menu, notify, prompt, type Anchor } from './bits';
+import { useDeskItems } from './Desk';
 import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
@@ -45,7 +46,7 @@ async function saveAsTemplate(item: Item) {
 }
 
 export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void }) {
-  const fromTemplate = { label: 'New from template…', icon: LayoutTemplate, run: () => openTemplates({ parent: item.id, pages: item.kind === 'page' }) };
+  const fromTemplate = { label: 'New from template…', icon: LayoutTemplate, run: () => openTemplates({ parent: item.id, pages: item.kind === 'page' }) }, desk = useDeskItems(item);
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
       ...(item.kind === 'folder' ? [
@@ -59,6 +60,7 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
       ...(item.template ? [] : [{ label: 'Move to…', icon: ArrowRightLeft, run: onMove }]),
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       ...(item.kind === 'notebook' || item.kind === 'base' ? [{ label: 'Linked from…', icon: Link2, run: onLinks }] : []),   // a page shows it below its text
+      ...desk,
       null,
       { label: 'Move to trash', icon: Trash2, danger: true, run: () => toTrash(item, openId) },
     ]} />

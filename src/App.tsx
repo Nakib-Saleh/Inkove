@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft, FileUp, PanelLeft } from 'lucide-react';
 import { folderOf, getItem } from './data/library';
-import { cameFrom, useRoute, type Route } from './route';
+import { cameFrom, SCREENS, useRoute, type Route } from './route';
 import { IconButton, Overlays } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { nameOf } from './ui/items';
@@ -63,11 +63,11 @@ export function App() {
     return () => query.removeEventListener('change', turned);
   }, []);
   useEffect(() => { const t = setTimeout(() => void loadPage().catch(() => {}), 2500); return () => clearTimeout(t); }, []);
-  const asking = useAsking(), from = getItem(cameFrom() ?? null);
+  const asking = useAsking(), came = cameFrom(), left = getItem(came ?? null), from = left ? nameOf(left) : came && SCREENS[came];
   const fast = useFastSync(), lead = (!side || from) && <span className="lead">
     {!side && <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />}
     {!side && fast?.live && <i className="fast-dot" aria-hidden />}
-    {from && <IconButton icon={ArrowLeft} label={`Back to "${nameOf(from)}"`} onClick={() => history.back()} />}
+    {from && <IconButton icon={ArrowLeft} label={`Back to "${from}"`} onClick={() => history.back()} />}
   </span>;
   return (
     <div className={`app ${side ? 'with-side' : ''}`}>

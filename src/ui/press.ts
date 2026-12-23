@@ -3,7 +3,7 @@
 // lost. Here the touch itself presses the button. Lists, the text and everything that is dragged are left to the browser.
 import { penIsDown } from '../ink/pen';
 
-const BARS = '.topbar, .pen-bar, .popover, .selbar, .tablebar, .pad-bar, .where, .add-page, .tape-buttons, .shelf';
+const BARS = '.topbar, .pen-bar, .popover, .selbar, .tablebar, .pad-bar, .where, .add-page, .tape-buttons, .shelf, .desk-bar';
 const NEAR = 12, LONG = 1200, HAND = 80;   // px around a button that still count, ms after which it is a resting hand, and px that only a hand covers
 const down = new Map<number, { button: HTMLElement; x: number; y: number; t: number; scrolls: boolean }>();
 

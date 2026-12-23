@@ -2,7 +2,8 @@
 // rest of syncing has loaded.
 import { useSyncExternalStore } from 'react';
 
-export interface PeerState { device: string; name: string; live: boolean }
+/** `desk` is which messages for using two devices together it knows (see desk.ts): 0 for an older version of the app. */
+export interface PeerState { device: string; name: string; live: boolean; desk: number }
 export interface SyncStatus {
   /** 'off': no cloud. 'signin': Google wants a new sign-in. 'busy': syncing now. */
   cloud: 'off' | 'idle' | 'busy' | 'signin' | 'problem';
