@@ -3,6 +3,7 @@ import type { PaperColor, Pen, StrokeRec } from '../data/types';
 import { drawInk, layered } from './draw';
 import { Ink, linesOf, moved, pack, unpack } from './ink';
 import { coverOf, isScribble, levelled, recognise, type Point } from './shapes';
+import type { Grain } from './pencil';
 import type { LinePoint, Stroke } from './stroke';
 import { tools, type PenLook } from './tools';
 
@@ -17,17 +18,24 @@ export class Shaping {
   private first!: StrokeRec;
   private from: Point = { x: 0, y: 0 };
   private away = false;
-  constructor(private stroke: Stroke, private pen: Pen, private look: PenLook, private size: number) {}
+  constructor(private stroke: Stroke, private pen: Pen, private look: PenLook, private size: number) { this.always = pen === 'marker' && look.straight; }
+  private always: boolean;
+
+  /** For a highlighter that is always straight: the line from where it began to `to`, level or upright when it nearly is. A dot stays a dot. */
+  straight(from: Point, to: Point): LinePoint[] | null {
+    if (!this.always || Math.hypot(to.x - from.x, to.y - from.y) <= 1) return null;
+    return [from, levelled(from, to, 0.12)].map(p => ({ x: p.x, y: p.y, w: this.size }));
+  }
 
   /** The pen holds still at `at`. True when the line is a shape now. */
-  held(at: Point) { return tools().writing.hold && !this.neat && this.make(at, LEAST); }
+  held(at: Point) { return !this.always && tools().writing.hold && !this.neat && this.make(at, LEAST); }
   /** The pen lifted. Without holding, this is when lines become shapes. */
   lifted(at: Point) {
     const { hold, needHold } = tools().writing;
-    if (!this.neat && (this.look.shapes || (hold && !needHold && this.pen !== 'marker'))) this.make(at, this.look.shapes ? LEAST : BIG);
+    if (!this.neat && !this.always && (this.look.shapes || (hold && !needHold && this.pen !== 'marker'))) this.make(at, this.look.shapes ? LEAST : BIG);
   }
   private make(at: Point, least: number) {
-    const line = this.stroke.finish(), found = recognise(line, least);
+    const line = this.stroke.soFar(), found = recognise(line, least);
     if (!found) return false;
     const { fill } = tools().writing, { shape } = found, closed = shape === 'ellipse' || shape === 'polygon';
     this.rough = line.map(p => ({ ...p })); this.from = at;
@@ -53,7 +61,7 @@ export class Shaping {
     const grow = Math.max(0.15, Math.min(12, Math.hypot(this.from.x + dx - cx, this.from.y + dy - cy) / Math.max(8, Math.hypot(this.from.x - cx, this.from.y - cy))));
     this.neat = new Ink({ ...this.first, pts: moved(pts, 0, 0, grow, cx, cy).map((v, i) => i % 3 === 2 ? this.size : v) });
   }
-  draw(ctx: CanvasRenderingContext2D, res: number, paper: PaperColor) { for (const i of layered([this.neat!])) drawInk({ ctx, res, x: 0, y: 0 }, i, paper); }
+  draw(ctx: CanvasRenderingContext2D, res: number, paper: PaperColor, grain?: Grain) { for (const i of layered([this.neat!])) drawInk({ ctx, res, x: 0, y: 0, grain }, i, paper); }
 }
 
 /** What a scribble goes over, when scribbling erases: nearly all of a stroke has to be under it. */

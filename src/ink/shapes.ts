@@ -32,9 +32,9 @@ export function spread(p: Point[], n: number): Point[] {
 }
 
 /** The end of a line, moved to be exactly level or upright when it nearly is. */
-export function levelled(from: Point, to: Point): Point {
+export function levelled(from: Point, to: Point, by = 0.05): Point {
   const dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y);
-  return dy < dx * 0.05 ? { x: to.x, y: from.y } : dx < dy * 0.05 ? { x: from.x, y: to.y } : to;
+  return dy < dx * by ? { x: to.x, y: from.y } : dx < dy * by ? { x: from.x, y: to.y } : to;
 }
 
 /** The shape that a stroke was meant to be, or null. `least` is how big it has to be, in the same units. */

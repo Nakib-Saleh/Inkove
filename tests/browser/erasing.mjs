@@ -17,6 +17,8 @@ const box = (x, y, w, h) => rough([x, y], [x + w, y + 2], [x + w - 2, y + h], [x
 const draw = async (f, ms = 220, more) => { await c.draw(f, ms, more); await sleep(70); };
 const drag = (from, to) => draw(c.line(...from, ...to), 200);
 const tool = async (label, ...choices) => { await c.click(label); if (!await c.js(`!!document.querySelector('.popover')`)) await c.click(label); for (const x of choices) await c.click(x); await c.key('Escape'); await sleep(50); };
+/** The ballpoint. When it was chosen already its settings open, which would be in the way of what is drawn next. */
+const ball = async () => { await c.click('Ballpoint'); await sleep(40); if (await c.js(`!!document.querySelector('.options')`)) await c.key('Escape'); };
 const tap = async (...at) => { await c.touchAt('touchStart', ...at); await sleep(50); await c.touchAt('touchEnd'); await sleep(230); };
 const toast = () => c.js(`document.querySelector('.toast')?.textContent ?? ''`);
 const kept = () => c.js(`JSON.parse(localStorage.getItem('tools'))`);
@@ -26,7 +28,7 @@ await c.click('Start a notebook'); await c.until('window.surface && doc.ink(doc.
 await c.js(`doc.setPaper([doc.pages[0].id], { pattern: 'blank', color: 'white' })`); await settled();
 
 /* ---------- the eraser ---------- */
-await c.click('Ballpoint'); for (let i = 0; i < 3; i++) await draw(wave(420, 180 + i * 50, 260));
+await ball(); for (let i = 0; i < 3; i++) await draw(wave(420, 180 + i * 50, 260));
 await c.click('Highlighter'); for (let i = 0; i < 3; i++) await draw(c.line(415, 180 + i * 50, 690, 182 + i * 50));
 await tool('Eraser', 'Whole strokes', 'Only highlighter'); await c.click('Eraser'); await c.shot('erasing-menu.png'); await c.key('Escape');
 await draw(zigzag(450, 170, 180, 125, 7), 420);
@@ -46,7 +48,7 @@ await sleep(100);
 
 /* ---------- the eraser on a shape ---------- */
 await c.js(`doc.change([...doc.ink(doc.pages[0].id)], [])`);
-await c.click('Ballpoint'); await draw(box(420, 180, 200, 110), 420, { hold: 620 });
+await ball(); await draw(box(420, 180, 200, 110), 420, { hold: 620 });
 t.ok('there is a filled shape', (await inks())[0]?.fill === 'tint');
 await tool('Eraser', 'Only what you touch'); await draw(c.line(520, 160, 520, 205));
 let left = await inks();
@@ -58,7 +60,7 @@ t.ok('the eraser inside a shape leaves it', await count() === 1);
 await draw(c.line(520, 170, 520, 195)); t.ok('and on its line takes it', await count() === 0);
 
 /* ---------- choosing ---------- */
-await c.click('Ballpoint'); await draw(wave(430, 200, 100)); await draw(wave(430, 260, 100)); await draw(wave(800, 200, 100));
+await ball(); await draw(wave(430, 200, 100)); await draw(wave(430, 260, 100)); await draw(wave(800, 200, 100));
 await c.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 240; cv.height = 120; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 120, 120); x.fillStyle = '#0040e0'; x.fillRect(120, 0, 120, 120); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'shot.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
 await c.until(`doc.ink(doc.pages[0].id).some(i => i.rec.src)`, 'the picture'); await sleep(300); await c.key('Escape');
 const chosen = () => c.js(`surface.selected ? surface.selected.inks.map(i => i.rec.src ? 'picture' : i.rec.pen) : []`);
@@ -66,7 +68,7 @@ await tool('Select with lasso', 'Rectangle'); await c.click('Select with lasso')
 await drag([410, 175], [560, 290]);
 t.ok('a rectangle chooses what is in it', (await chosen()).length === 2, JSON.stringify(await chosen()));
 const pic = (await inks()).find(i => i.src).box, p0 = await screen(pic.x0, pic.y0), p1 = await screen(pic.x1, pic.y1);
-await c.click('Ballpoint'); await draw(wave(p0[0] + 40, p0[1] + 40, 60)); await c.click('Select with lasso');
+await ball(); await draw(wave(p0[0] + 40, p0[1] + 40, 60)); await c.click('Select with lasso');
 const around = () => drag([p0[0] - 20, p0[1] - 20], [p1[0] + 20, p1[1] + 20]);
 await around(); t.ok('a picture and writing together', (await chosen()).length === 2, JSON.stringify(await chosen()));
 await tool('Select with lasso', 'Pictures'); await c.key('Escape'); await around(); t.ok('only pictures', JSON.stringify(await chosen()) === '["picture"]', JSON.stringify(await chosen()));
@@ -93,7 +95,7 @@ await tool('Select with lasso', 'All', 'Free'); await c.key('Escape');
 
 /* ---------- taps with fingers ---------- */
 await sleep(700);
-let n = await count(); await c.click('Ballpoint'); await draw(wave(430, 560, 90)); await draw(wave(430, 610, 90)); await sleep(750);
+let n = await count(); await ball(); await draw(wave(430, 560, 90)); await draw(wave(430, 610, 90)); await sleep(750);
 await tap([600, 400], [680, 410]); t.ok('two fingers undo', await count() === n + 1, `${n} to ${await count()}`);
 await tap([600, 400], [680, 410]); t.ok('and again', await count() === n);
 await tap([560, 400], [640, 390], [720, 410]); t.ok('three fingers redo', await count() === n + 1, `${n} to ${await count()}`);
@@ -127,7 +129,7 @@ for (let i = 0; i < 80 && await c.js(`!${c.byLabel('Redo')}.disabled`); i++) awa
 await c.js(`doc.change([...doc.ink(doc.pages[0].id)], []); surface.goTo(0)`); await sleep(400);
 
 /* ---------- scribbling ---------- */
-await c.click('Ballpoint'); await sleep(400);
+await ball(); await sleep(400);
 await draw(wave(440, 200, 90)); n = await count();
 await draw(zigzag(435, 188, 100, 24, 9), 420); t.ok('a scribble is only ink until it is turned on', await count() === n + 1);
 await c.click('Undo');
@@ -141,7 +143,7 @@ await c.click('Highlighter'); await draw(zigzag(435, 188, 100, 24, 9), 420); t.o
 
 /* ---------- the settings ---------- */
 await c.click('Settings and backup'); await sleep(200); await c.js(`${c.byLabel('Draw and hold to make shapes')}.scrollIntoView({ block: 'center' })`); await sleep(100); await c.shot('erasing-settings.png');
-await c.click('Solid'); await c.key('Escape'); await sleep(150); await c.click('Ballpoint');
+await c.click('Solid'); await c.key('Escape'); await sleep(150); await ball();
 await draw(box(500, 420, 120, 80), 400, { hold: 620 }); t.ok('new shapes get the fill that was chosen', (await inks()).at(-1).fill === '#1f1f1f', JSON.stringify((await inks()).at(-1)));
 await setting('No fill', 'Only when I hold the pen still'); await draw(box(700, 420, 120, 80), 400);
 let s = (await inks()).at(-1); t.ok('shapes without holding, and without a fill', s.shape === 'polygon' && !s.fill, JSON.stringify(s));
@@ -187,7 +189,7 @@ for (const color of ['white', 'dark']) {
 await c.click('New page'); await c.until('window.layer?.view && window.page', 'the page'); await sleep(100);
 await c.click('In the page'); await c.js(`page.focus()`); await c.type('Some words.'); await sleep(80);
 if (!await c.js(`!!${c.byLabel('Ballpoint')}`)) await c.click('Write by hand');
-await c.click('Ballpoint');
+await ball();
 const strokes = () => c.js(`layer.areas.flatMap(a => a.strokes.map(s => ({ pen: s.pen, shape: s.shape })))`), many = async () => (await strokes()).length;
 const y = await c.js(`page.view.dom.getBoundingClientRect().bottom`) + 60;
 await draw(wave(380, y, 100)); await draw(wave(380, y + 40, 100)); await c.click('Highlighter'); await draw(c.line(375, y, 490, y)); await draw(c.line(375, y + 40, 490, y + 40)); await sleep(100);
@@ -195,7 +197,7 @@ t.ok('typed page: writing and highlights', await many() === 4, JSON.stringify(aw
 await tool('Eraser', 'Whole strokes', 'Only highlighter'); await draw(zigzag(400, y - 10, 60, 60, 5), 380); await sleep(100);
 t.ok('typed page: only the highlights are erased', await many() === 2 && (await strokes()).every(s => s.pen === 'ball'), JSON.stringify(await strokes()));
 await c.click('Undo'); await sleep(80); t.ok('typed page: undo', await many() === 4);
-await c.click('Redo'); await sleep(80); await tool('Eraser', 'All'); await c.click('Ballpoint'); await sleep(750);
+await c.click('Redo'); await sleep(80); await tool('Eraser', 'All'); await ball(); await sleep(750);
 await tap([600, 650], [680, 660]); t.ok('typed page: two fingers undo', await many() === 4, await many());
 await tap([560, 650], [640, 640], [720, 660]); t.ok('typed page: three fingers redo', await many() === 2, await many());
 t.ok('typed page: the keyboard was not asked for', await c.js(`!page.view.hasFocus() || document.activeElement.inputMode === 'none' || !document.activeElement.isContentEditable`));
