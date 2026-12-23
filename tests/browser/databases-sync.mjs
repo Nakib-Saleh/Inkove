@@ -41,6 +41,12 @@ const both = `${cell('Lab', 'choice')}?.textContent === 'Done' && ${cell('Lab', 
 await a.until(both, 'both on the first device', 40000); await b.until(both, 'both on the second device', 40000);
 t.ok('a status changed on one and a date on the other both stay, on both', true);
 
+// The same moment, connected: a name on one, a status and a text on the other
+await Promise.all([a.js(`(() => { const r = baseTest.rowsIn('${id}').find(r => r.title === 'Quiz'); baseTest.change('${id}', [[r.id, { title: 'Quiz 1' }]]); })()`),
+  b.js(`(() => { const r = baseTest.rowsIn('${id}').find(r => r.title === 'Quiz'), s = baseTest.fieldsOf(baseTest.getItem('${id}')).find(f => f.kind === 'choice'); baseTest.change('${id}', [[r.id, { ['p:' + s.id]: s.choices[0].id }]]); })()`)]);
+const quiz = `${cell('Quiz 1', 'choice')}?.textContent === 'To do'`; await a.until(quiz, 'both changes on the first device', 6000); await b.until(quiz, 'both changes on the second device', 6000); await sleep(600);
+t.ok('two details of one page changed at the same moment both stay, on both', await a.js(quiz) && await b.js(quiz)); await a.js(`baseTest.change('${id}', [[baseTest.rowsIn('${id}').find(r => r.title === 'Quiz 1').id, { title: 'Quiz' }]])`); await b.until(cell('Quiz', 'choice'), 'the old name', 5000);
+
 // The board and the calendar follow too
 await a.click('Board'); await b.click('Calendar'); await sleep(200);
 const [x0, y0] = await a.center(`(document.querySelector('.base-card[aria-label="Lab"]'))`), [x1, y1] = await a.center(`(document.querySelector('.base-group[aria-label="Doing"] .base-card'))`);
@@ -56,5 +62,18 @@ const page = await a.js('page.id'); await b.js(`location.hash = '#/page/${page}'
 for (const ch of '/databa') await a.type(ch); await sleep(100); await a.key('Enter'); await a.until(`document.querySelector('.base-block .base-table')`, 'the block');
 await b.until(`document.querySelector('.base-block .base-table')`, 'the block on the other device', 8000); t.ok('a database put in a page shows in it on the other device', true);
 await a.key('Escape'); await at(a, '.base-new button'); await a.type('Shared'); await a.key('Enter'); await b.until(`document.querySelector('.base-block .base-rows')?.textContent.includes('Shared')`, 'its row', 6000); t.ok('with what is added to it', true);
+
+// Deleted on one while a page of it is open on the other
+await a.js(`location.hash = '#/base/${id}'`); await a.until(`document.querySelector('.base-full .base-table')`, 'the database'); await b.js(`location.hash = '#/base/${id}'`); await b.until(`document.querySelector('.base-full .base-table')`, 'the database there'); await sleep(200);
+await b.click('Open Lab'); await b.until(`window.page && document.querySelector('.text-title')?.value === 'Lab'`, 'a page of it'); await sleep(200); await b.js('page.focus()'); await b.type('Written on the iPad');
+await a.click('Database actions'); await a.click('Move to trash'); await b.until(`document.querySelector('main').textContent.includes('no longer in your library')`, 'that it is in the trash', 6000);
+await a.click('Undo'); await b.until(`window.page && document.querySelector('.text-title')?.value === 'Lab' && page.view.state.doc.textContent === 'Written on the iPad'`, 'the page again', 6000); t.ok('undo on one brings back the open page on the other, with its text', true);
+// Deleted forever on one while a page of it is changed on the other
+await Promise.all([offline(a, true), offline(b, true)]); await a.js('syncTest.drop()'); await b.js('syncTest.drop()'); await sleep(300);
+await a.click('Database actions'); await a.click('Move to trash'); await sleep(100); await a.js(`location.hash = '#/trash'`); await sleep(200); await a.click('Delete Assignments forever'); await a.click('Delete forever'); await sleep(400);
+await sleep(100); await b.js(`(() => { const t = document.querySelector('.text-title'); t.focus(); t.setSelectionRange(3, 3); })()`); await b.type(' report'); await sleep(700);
+await Promise.all([offline(a, false), offline(b, false)]); for (const c of [a, b]) await c.js(`dispatchEvent(new Event('online'))`);
+for (const c of [a, b]) { await c.js(`document.querySelector('.sidebar') || document.querySelector('.lead button').click()`); await c.until(`[...document.querySelectorAll('.tree > li > .tree-row a')].some(x => x.textContent === 'Lab report')`, 'the changed page in the library', 40000); }
+t.ok('a page that was changed while its database was deleted forever is in the library, on both', await b.js(`page.view.state.doc.textContent === 'Written on the iPad'`));
 const failed = t.done([...a.errors, ...b.errors].filter(e => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e)));
 await Promise.all([a.close(), b.close()]); server.stop(); process.exit(failed ? 1 : 0);

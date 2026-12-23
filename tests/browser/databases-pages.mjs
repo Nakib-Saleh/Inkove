@@ -82,6 +82,27 @@ await c.click('Database actions'); await c.click('Export as Markdown'); await c.
 await c.js(`location.hash = '#/'`); await sleep(300); await c.click('New database'); await c.until(`document.querySelector('.base-full .base-table')`, 'a new one'); await sleep(150); await c.type('Books'); await c.key('Enter'); await sleep(100); await c.js(`location.hash = '#/'`); await sleep(300); await c.shot('base-12-library.png');
 await is('the library shows databases and pages, not rows', c.js(`[...document.querySelectorAll('.books li')].map(l => l.querySelector('p strong').textContent)`), ['Autumn term', 'Books']);
 
+/* ---------- the database is deleted while a page of it is open ---------- */
+const actions = name => c.js(`[...document.querySelectorAll('.tree .more')].find(b => b.getAttribute('aria-label') === 'Actions for ${name}').click()`);
+await c.js(`location.hash = '#/base/${base}'`); await c.until(`document.querySelector('.base-full .base-table')`, 'the database'); await c.click('Open Essay'); await c.until(`window.page && document.querySelector('.text-title')?.value === 'Essay' && document.querySelector('.detail-row')`, 'the page of the row'); await sleep(200);
+const row = await c.js('page.id'); await c.js('page.focus()'); await c.type('A last line. ');
+await actions('Assignments'); await c.click('Move to trash'); await c.until(`document.querySelector('.text-title')?.value === 'Autumn term' && document.querySelector('.typed .page-link')`, 'the page around it');
+await is('the page around a deleted database says where it is', c.js(`document.querySelector('.typed .page-link').textContent`), 'Assignments (in the trash)');
+await c.js(`page.focus()`); await c.type('Still works. '); await sleep(700); t.ok('and can be used as before', (await doc()).includes('Still works. ') && /, page|\(page/.test(await doc()), await doc());
+await c.click('Undo'); await c.until(`document.querySelectorAll('.base-block .base-rows .base-row').length === 3`, 'the database back in the page');
+await c.js(`location.hash = '#/page/${row}'`); await c.until(`window.page?.id === '${row}' && document.querySelector('.detail-row')`, 'the page of the row again'); await sleep(200);
+t.ok('undo brings both back, with what was just typed and the details', (await c.js('page.view.state.doc.textContent')).includes('A last line. ') && await c.js(`document.querySelector('.detail-row').textContent`) === 'StatusDoing', await doc());
+// One page can be taken out of the trash while its database stays there.
+await c.click('Page actions'); await c.click('Move to trash'); await c.until(`location.hash === '#/base/${base}' && document.querySelectorAll('.base-rows .base-row').length === 2`, 'the database, without the page'); t.ok('deleting a page from inside it goes back to its database', true);
+await c.click('Database actions'); await c.click('Move to trash'); await sleep(200); await c.js(`location.hash = '#/trash'`); await sleep(250);
+const back = n => c.js(`[...document.querySelectorAll('.rows li')].find(x => x.querySelector('span').firstChild.textContent === '${n}').querySelector('button').click()`);
+await back('Essay'); await sleep(150); await c.js(`location.hash = '#/page/${row}'`); await c.until(`window.page?.id === '${row}'`, 'the page without its database'); await sleep(200);
+await c.js('page.focus()'); await c.type('On its own. '); await sleep(100); t.ok('a page works without its database', (await c.js('page.view.state.doc.textContent')).includes('On its own. A last line. ') || (await c.js('page.view.state.doc.textContent')).includes('On its own. '), await doc());
+await is('it is in the library then', c.js(`[...document.querySelectorAll('.tree > li > .tree-row a')].map(a => a.textContent).includes('Essay')`), true);
+await c.js(`location.hash = '#/trash'`); await sleep(250); await back('Assignments'); await sleep(150);
+await actions('Essay'); await c.click('Move to…'); await c.until(`document.querySelector('dialog[open] .picker')`, 'the places'); await c.js(`[...document.querySelectorAll('dialog[open] .picker button')].find(b => b.textContent === 'Assignments').click()`); await sleep(200);
+await c.js(`location.hash = '#/base/${base}'`); await c.until(`document.querySelectorAll('.base-rows .base-row').length === 3`, 'the page back in its database'); await is('back in the database it has its details again', value('Essay', 'choice'), 'Doing');
+
 /* ---------- a version from a newer Inkove ---------- */
 await c.js(`location.hash = '#/page/${page}'`); await c.until(`window.page?.id === '${page}' && document.querySelector('.base-block .base-table')`, 'the page'); await sleep(200);
 await c.js(`page.focus()`); await c.type('typed just now'); await c.js(`window.before = page; page.remote({ doc: { type: 'doc', content: [{ type: 'from_the_future' }] }, jots: [] }, 'later.other')`);

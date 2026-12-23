@@ -6,7 +6,7 @@ import { choiceOf, detailText, fieldsOf, viewsOf } from '../src/data/bases';
 import { makeBackup, restoreBackup } from '../src/data/backup';
 import { database, saved } from '../src/data/db';
 import { readDoc, saveDoc } from '../src/data/docs';
-import { allItems, canMove, create, destroy, duplicate, getItem, loadLibrary, rename, restore, rowsIn, trash, update } from '../src/data/library';
+import { allItems, canMove, childrenOf, create, destroy, duplicate, getItem, loadLibrary, rename, restore, rowsIn, trash, update } from '../src/data/library';
 import type { DocJson, Field, Item } from '../src/data/types';
 import { tellRemote } from '../src/sync/events';
 import { apply, collect, keyFor } from '../src/sync/store';
@@ -149,6 +149,14 @@ describe('two devices', () => {
     tellRemote(await coming); const row = (await stored(essay.id))!;
     expect([row[`p:${status.id}`], row[`p:${date.id}`]]).toEqual([done.id, '2027-01-05']);
     expect([now(essay)[`p:${status.id}`], now(essay)[`p:${date.id}`]]).toEqual([done.id, '2027-01-05']);
+  });
+  it('a page changed here while its database was deleted forever there is still in the library', async () => {
+    const { base, essay, lab, done } = sample(); await saved();
+    const [b, l] = await collect([keyFor('items', base.id), keyFor('items', lab.id)]), gone = (r: typeof b) => ({ k: r.k, c: later(r.c), d: 1 as const });
+    tellRemote(await apply([gone(b), gone(l)]));
+    expect(childrenOf(allItems(), null).map(i => i.title).sort()).toEqual(['Essay', 'Lab 9', 'Quiz']);
+    await loadLibrary(); expect(names(childrenOf(allItems(), null))).toContain('Essay');
+    expect(Object.values(now(essay))).toContain('2026-12-30'); expect(done.name).toBe('Done');   // its details stay with it
   });
   it('two columns added at the same time are both there', async () => {
     const { base } = sample(); await saved();

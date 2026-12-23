@@ -1,7 +1,7 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { useState } from 'react';
 import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, Notebook, NotebookPen, Pencil, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
-import { canMove, childrenOf, create, duplicate, fits, move, rename, restore, trash, useItems, withContents } from '../data/library';
+import { canMove, childrenOf, create, duplicate, fits, getItem, move, rename, restore, trash, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
 import { Dialog, Menu, notify, prompt, type Anchor } from './bits';
@@ -31,7 +31,8 @@ export async function askRename(item: Item) {
 export function toTrash(item: Item, openId?: string | null) {
   const leaves = !!openId && withContents(item.id).some(i => i.id === openId);
   trash(item.id);
-  if (leaves) go({ at: 'folder', id: item.parent });
+  const around = getItem(item.parent);
+  if (leaves) go(around ? routeOf(around) : { at: 'folder', id: null });
   notify(`"${nameOf(item)}" moved to trash`, { label: 'Undo', run: () => restore(item.id) });
 }
 

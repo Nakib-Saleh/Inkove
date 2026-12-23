@@ -41,12 +41,19 @@ onRemote(a => {
   // What was changed here a moment ago is still being saved, after these.
   for (const i of a.items) items.set(i.id, Object.assign({ ...i }, ...(unsaved.get(i.id) ?? [])) as Item);
   for (const id of a.itemsGone) items.delete(id);
+  if (a.itemsGone.length) findLost(new Set(a.itemsGone));
   changed();
 });
+/**
+ * Things whose folder, page or database was deleted forever on one device while they were added or changed on another.
+ * They show in All notes, or nobody would find them again. Not everything without a parent is one: while a first sync runs, the parent may still be on its way.
+ */
+const lost = new Set<string>();
+const findLost = (gone?: Set<string>) => { for (const i of items.values()) if (i.parent && !items.has(i.parent) && (!gone || gone.has(i.parent))) lost.add(i.id); };
 
 export async function loadLibrary() {
   items = new Map((await (await database()).getAll('items')).map(i => [i.id, i]));
-  changed();
+  findLost(); changed();
 }
 /** Runs `f` whenever a name or place in the library changes. */
 export const onLibrary = subscribe;
@@ -55,7 +62,7 @@ export const getItem = (id: string | null) => id ? items.get(id) : undefined;
 
 /** Folders first, then notebooks and pages, each in the order they were added. */
 export const childrenOf = (all: Item[], parent: string | null) => all
-  .filter(i => i.parent === parent && !i.trashed)
+  .filter(i => (i.parent === parent || (parent === null && lost.has(i.id) && !items.has(i.parent!))) && !i.trashed)
   .sort((a, b) => (a.kind === 'folder') === (b.kind === 'folder') ? a.order - b.order : a.kind === 'folder' ? -1 : 1);
 
 /** The folders and pages an item is inside, outermost first. */
