@@ -1,10 +1,11 @@
-// The settings of a pen: tap the chosen pen again to open them.
+// The settings of a pen, the eraser or the lasso: tap the chosen tool again to open them.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Pipette, Plus, Star } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Gauge, MoveDiagonal, Pipette, Plus, Slash, Star, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { drawPreview } from '../ink/preview';
-import { kindOf, MOST_COLORS, MOST_FAVOURITES, PEN_NAMES, RANGE, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type PenLook, type Steady } from '../ink/tools';
-import { IconButton } from './bits';
+import { isPen, kindOf, MOST_COLORS, MOST_FAVOURITES, PEN_NAMES, RANGE, sameLook, setPen, setTools, SIZES, takeColor, useTools, type Favourite, type PenLook, type Steady } from '../ink/tools';
+import { IconButton, Popover, type Anchor } from './bits';
+import { EraserMore, LassoMore, ShapeRow } from './ToolOptions';
 
 /** Which settings each pen has, besides its thickness and colour. */
 const HAS: Record<Pen, (keyof PenLook)[]> = {
@@ -13,7 +14,27 @@ const HAS: Record<Pen, (keyof PenLook)[]> = {
 };
 const STEADY: [Steady, string][] = [[0, 'Off'], [1, 'Light'], [2, 'Medium'], [3, 'Strong']];
 
-export function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
+export default function ToolMenu({ anchor, onClose }: { anchor: Anchor; onClose: () => void }) {
+  const { tool, eraser } = useTools();
+  return (
+    <Popover anchor={anchor} onClose={onClose} className="options" label="Tool options">
+      {isPen(tool) && <PenOptions key={tool} pen={tool} onTake={() => { onClose(); takeColor(tool); }} />}
+      {tool === 'eraser' && <>
+        <h3>Eraser</h3>
+        {([[true, 'Whole strokes'], [false, 'Only what you touch']] as const).map(([whole, label]) => (
+          <button key={label} className="line" aria-pressed={eraser.whole === whole} onClick={() => setTools({ eraser: { ...eraser, whole } })}>
+            <Check size={17} style={{ opacity: eraser.whole === whole ? 1 : 0 }} />{label}
+          </button>
+        ))}
+        <Sizes of="eraser" value={eraser.size} onPick={size => setTools({ eraser: { ...eraser, size } })} />
+        <EraserMore />
+      </>}
+      {tool === 'lasso' && <LassoMore />}
+    </Popover>
+  );
+}
+
+function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
   const t = useTools(), look = t.pens[pen], [more, setMore] = useState(false), has = (k: keyof PenLook) => HAS[pen].includes(k);
   const now: Favourite = { ...look, pen }, at = t.favourites.findIndex(f => sameLook(f, now)), full = t.favourites.length >= MOST_FAVOURITES;
   const set = (changes: Partial<PenLook>) => setPen(pen, changes);
@@ -41,16 +62,17 @@ export function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
     </div>
     <button className="line fold" aria-expanded={more} onClick={() => setMore(!more)}><ChevronDown size={17} strokeWidth={1.75} />{more ? 'Fewer settings' : 'More settings'}</button>
     {more && <div className="more">
-      {has('straight') && <Switch label="Always straight" on={look.straight} onChange={straight => set({ straight })} />}
-      {has('speed') && <Switch label="Thinner when fast" on={look.speed} onChange={speed => set({ speed })} />}
-      {has('tilt') && <Switch label={pen === 'pencil' ? 'Lean the pen to shade' : 'Wider when leaning'} on={look.tilt} onChange={tilt => set({ tilt })} />}
+      {has('straight') && <Switch icon={Slash} label="Always straight" on={look.straight} onChange={straight => set({ straight })} />}
+      {has('speed') && <Switch icon={Gauge} label="Thinner when fast" on={look.speed} onChange={speed => set({ speed })} />}
+      {has('tilt') && <Switch icon={MoveDiagonal} label={pen === 'pencil' ? 'Lean the pen to shade' : 'Wider when leaning'} on={look.tilt} onChange={tilt => set({ tilt })} />}
+      {!look.straight && <ShapeRow pen={pen} />}
       {has('sharp') && <Choice label="Line ends" list={[[false, 'Round'], [true, 'Sharp']]} value={look.sharp} onPick={sharp => set({ sharp })} />}
       {has('steady') && !look.straight && <Choice label="Steadiness" list={STEADY} value={look.steady} onPick={steady => set({ steady })} />}
     </div>}
   </>;
 }
 
-export function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPick: (size: number) => void }) {
+function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPick: (size: number) => void }) {
   const most = SIZES[of][SIZES[of].length - 1];
   return (
     <div className="sizes" role="group" aria-label="Thickness">
@@ -63,8 +85,8 @@ export function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number
   );
 }
 
-const Switch = ({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) =>
-  <label className="line"><input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} />{label}</label>;
+const Switch = ({ icon: Icon, label, on, onChange }: { icon: LucideIcon; label: string; on: boolean; onChange: (on: boolean) => void }) =>
+  <button className="line" role="switch" aria-checked={on} onClick={() => onChange(!on)}><Icon size={17} strokeWidth={1.75} />{label}<i className="switch" /></button>;
 function Choice<T extends string | number | boolean>({ label, list, value, onPick }: { label: string; list: [T, string][]; value: T; onPick: (v: T) => void }) {
   return <>
     <h4>{label}</h4>

@@ -1,7 +1,7 @@
 // Pencil lines in an exported PDF: a shape for each darkness, filled with a small repeating pattern of grain.
 import { PDFDict, PDFName, type PDFContext, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import type { Ink } from '../ink/ink';
-import { unpack } from '../ink/ink';
+import { linesOf } from '../ink/ink';
 import { darkness, grain, grainSize, shades, type Shades } from '../ink/pencil';
 import { simplify, type Path } from '../ink/stroke';
 
@@ -21,7 +21,7 @@ function maskOf(context: PDFContext, level: number) {
 
 /** Writes one stroke. `color` is the line that sets its colour, which ends in "rg". */
 export function pencilShape<P extends Path>({ rec }: Ink, color: string, make: () => P, text: (shape: P) => string, used: Set<number>) {
-  const all: Shades<P> = shades(simplify(unpack(rec.pts), 0.06), rec.size, 3, make);
+  const all: Shades<P> = shades(linesOf(rec).map(l => simplify(l, 0.06)), rec.size, 3, make);
   return all.map((shape, level) => { if (!shape) return ''; used.add(level); return `q /InkoveLead${level} gs /InkoveGrain cs ${color.replace(/rg\s*$/, '')}/InkoveGrain${level} scn\n${text(shape)}\nf Q\n`; }).join('');
 }
 

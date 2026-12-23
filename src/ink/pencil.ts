@@ -47,24 +47,22 @@ function piece<P extends Path>(line: LinePoint[], from: number, to: number, size
   if (side.length > 2) close();
 }
 
-/** Cuts a finished line into the shapes to fill. */
-export function shades<P extends Path>(line: LinePoint[], size: number, step: number, make: () => P): Shades<P> {
+/** Cuts finished lines into the shapes to fill. */
+export function shades<P extends Path>(lines: LinePoint[][], size: number, step: number, make: () => P): Shades<P> {
   const out: Shades<P> = [];
-  for (let i = 0; i === 0 || i < line.length - 1; i += LONG) piece(line, i, Math.min(line.length - 1, i + LONG), size, step, out, make);
+  for (const line of lines) for (let i = 0; i === 0 || i < line.length - 1; i += LONG) piece(line, i, Math.min(line.length - 1, i + LONG), size, step, out, make);
   return out;
 }
 
 const newPath = () => new Path2D();
-export const pencilPaths = (line: LinePoint[], size: number, step: number) => shades(line, size, step, newPath);
+export const pencilPaths = (lines: LinePoint[][], size: number, step: number) => shades(lines, size, step, newPath);
 
 /** A pencil line that is still being drawn. */
 export class LivePencil {
   private done: Shades<Path2D> = [];
   private upTo = 0;
   constructor(private stroke: Stroke) {}
-  /** `straight` is drawn instead, while the pen is held still to make its line straight. */
-  draw(ctx: CanvasRenderingContext2D, color: string, res: number, at: Grain, straight: LinePoint[] | null) {
-    if (straight) { fill(ctx, pencilPaths(straight, this.stroke.size, 1.2), color, tooSlow ? 0 : res, at); return; }
+  draw(ctx: CanvasRenderingContext2D, color: string, res: number, at: Grain) {
     const line = this.stroke.live(), settled = this.stroke.line.length, { size } = this.stroke, rest: Shades<Path2D> = [];
     while (this.upTo + LONG + 2 < settled) { piece(line, this.upTo, this.upTo + LONG, size, 1.2, this.done, newPath); this.upTo += LONG; }
     for (let i = this.upTo; i === this.upTo || i < line.length - 1; i += LONG) piece(line, i, Math.min(line.length - 1, i + LONG), size, 1.2, rest, newPath);

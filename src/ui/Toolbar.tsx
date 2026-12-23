@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Brush, Check, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Brush, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { isPen, PEN_NAMES, sameLook, setPen, setTools, takeColor, useTakingColor, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, notify, Popover, type Anchor } from './bits';
-import { PenOptions, Sizes } from './PenOptions';
+
+// Loaded on its own, right after the toolbar is there, so that the app starts as fast as without it and the menu still opens at once.
+const loadMenu = () => import('./PenOptions');
+const ToolMenu = lazy<(p: { anchor: Anchor; onClose: () => void }) => React.ReactNode>(() => loadMenu().catch((error: unknown) => { console.error(error); notify('Inkove was updated. Reload it to change your pens.'); return { default: () => null }; }));
 
 interface Entry { tool: Tool; label: string; icon: LucideIcon }
 const TOOLS: Entry[] = [
@@ -38,8 +41,9 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
   const pick = (tool: Tool, el: Element) => {
     setMore(null);
     if (tool !== t.tool || taking) { setTools({ tool }); setOpen(null); return; }
-    setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
+    setOpen(tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
+  useEffect(() => { loadMenu().catch(() => {}); }, []);
   useEffect(() => {
     if (!taking) return;
     notify('Tap anything on the page to take its colour');
@@ -63,7 +67,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
           const on = !!now && sameLook(f, now);
           return (
             <button key={i} className="fav" aria-label={`Favourite: ${labelOf(f.pen)}, ${f.color}`} title={labelOf(f.pen)} aria-pressed={on}
-              onClick={e => { const { pen, ...look } = f; setMore(null); if (on && !taking) setOpen(open ? null : anchorOf(e.currentTarget)); else { setPen(pen, look); setOpen(null); } }}>
+              onClick={e => { const { pen, ...look } = f; setMore(null); if (on && !taking) setOpen(open ? null : anchorOf(e.currentTarget)); else { setPen(pen, { shapes: false, ...look }); setOpen(null); } }}>
               <i className={f.pen} style={{ backgroundColor: f.color, ...(f.pen !== 'marker' && dot(f)) }} />
             </button>
           );
@@ -74,18 +78,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
           <button key={tool} aria-pressed={tool === t.tool} onClick={() => { setTools({ tool, more: tool }); setMore(null); }}><Icon size={18} strokeWidth={1.75} />{label}</button>
         ))}
       </Popover>}
-      {open && <Popover anchor={open} onClose={() => setOpen(null)} className="options" label="Tool options">
-        {now && <PenOptions key={now.pen} pen={now.pen} onTake={() => { setOpen(null); takeColor(now.pen); }} />}
-        {t.tool === 'eraser' && <>
-          <h3>Eraser</h3>
-          {([[true, 'Whole strokes'], [false, 'Only what you touch']] as const).map(([whole, label]) => (
-            <button key={label} className="line" aria-pressed={t.eraser.whole === whole} onClick={() => setTools({ eraser: { ...t.eraser, whole } })}>
-              <Check size={17} style={{ opacity: t.eraser.whole === whole ? 1 : 0 }} />{label}
-            </button>
-          ))}
-          <Sizes of="eraser" value={t.eraser.size} onPick={size => setTools({ eraser: { ...t.eraser, size } })} />
-        </>}
-      </Popover>}
+      {open && <Suspense><ToolMenu anchor={open} onClose={() => setOpen(null)} /></Suspense>}
     </div>
   );
 }

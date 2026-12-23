@@ -81,6 +81,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
       pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel,
+      tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
     });
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
     const key = (e: KeyboardEvent) => {

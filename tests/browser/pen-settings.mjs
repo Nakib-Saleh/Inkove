@@ -8,8 +8,8 @@ const settled = async () => { await c.until('surface.views[0].canvas && surface.
 const widths = s => s.pts.filter((_, i) => i % 3 === 2);
 const options = () => c.js(`!!document.querySelector('.options')`), close = async () => { if (await options()) await c.key('Escape'); };
 /** The settings of a pen, opened the way a person does. */
-const settings = async (label, more = false) => { await close(); await c.click(label); if (!await options()) await c.click(label); if (more) await c.click('More settings'); };
-const tick = async label => { await c.js(`[...document.querySelectorAll('.options label')].find(l => l.textContent === ${JSON.stringify(label)}).click()`); await sleep(40); };
+const settings = async (label, more = false) => { await close(); await c.click(label); await sleep(90); if (!await options()) { await c.click(label); await c.until(`document.querySelector('.options')`, 'the settings'); } if (more) await c.click('More settings'); };
+const tick = async label => { await c.js(`[...document.querySelectorAll('.options .line')].find(l => l.textContent === ${JSON.stringify(label)}).click()`); await sleep(40); };
 const picker = (label, colors) => c.js(`(() => { const i = document.querySelector('.options input[aria-label=${JSON.stringify(label)}]'); i.addEventListener('click', e => e.preventDefault(), { once: true }); i.click(); for (const v of ${JSON.stringify(colors)}) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
 const compare = () => c.js(`(() => { const v = surface.views[0], a = v.canvas, x = a.getContext('2d').getImageData(0, 0, a.width, a.height).data; surface.repaint(v, null); const y = a.getContext('2d').getImageData(0, 0, a.width, a.height).data; let off = 0; for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i+1] - y[i+1]) + Math.abs(x[i+2] - y[i+2]) > 24) off++; return off; })()`);
 

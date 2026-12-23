@@ -17,14 +17,27 @@ export interface PenLook {
   tilt: boolean;
   /** Always a straight line. Highlighter only. */
   straight: boolean;
+  /** Every line of this pen becomes a neat shape, also without holding it still. */
+  shapes?: boolean;
 }
 /** Favourites from before pens had settings only have a colour and a thickness. */
 export interface Favourite extends Partial<PenLook> { pen: Pen; color: string; size: number }
 type Kind = 'ink' | 'marker';
+/** How shapes are filled when they are made: with a see-through tint, with the colour of the pen, or not. */
+export type NewFill = 'tint' | 'solid' | 'none';
+/** What the pen and the fingers do, from Settings. `needHold` off makes shapes of big lines without holding the pen still. */
+export interface Writing { hold: boolean; needHold: boolean; fill: NewFill; scribble: boolean; taps: boolean }
+/** What an eraser takes, and what the lasso chooses. */
+export type EraseOnly = 'all' | 'ink' | 'marker';
+export type PickOnly = 'all' | 'ink' | 'pictures';
 export interface Tools {
   tool: Tool;
+  /** The pen that was used last, to go back to after erasing. */
+  lastPen: Pen;
   pens: Record<Pen, PenLook>;
-  eraser: { whole: boolean; size: number };
+  eraser: { whole: boolean; size: number; only: EraseOnly; back: boolean };
+  lasso: { box: boolean; only: PickOnly };
+  writing: Writing;
   favourites: Favourite[];
   /** The one that was last chosen under "More tools". */
   more: Tool;
@@ -53,12 +66,14 @@ export const kindOf = (pen: Pen): Kind => pen === 'marker' || pen === 'tape' ? '
 
 const look = (color: string, size: number, more: Partial<PenLook> = {}): PenLook => ({ color, size, steady: 1, sharp: false, speed: true, tilt: false, straight: false, ...more });
 const START: Tools = {
-  tool: 'ball',
+  tool: 'ball', lastPen: 'ball',
   pens: {
     ball: look('#1f1f1f', 1.3), fountain: look('#1f3a8a', 1.6, { sharp: true }), brush: look('#1f1f1f', 5, { sharp: true, tilt: true }),
     pencil: look('#4b5563', 1.6, { tilt: true }), marker: look('#ffe66b', 17), tape: look('#f2b8a0', 22),
   },
-  eraser: { whole: true, size: 9 },
+  eraser: { whole: true, size: 9, only: 'all', back: false },
+  lasso: { box: false, only: 'all' },
+  writing: { hold: true, needHold: true, fill: 'tint', scribble: false, taps: true },
   favourites: [{ pen: 'ball', color: '#1f3a8a', size: 1.3 }, { pen: 'ball', color: '#d92d20', size: 1.3 }, { pen: 'marker', color: '#ffe66b', size: 17 }],
   more: 'brush',
   colors: { ink: INK_COLORS, marker: MARKER_COLORS },
@@ -76,7 +91,8 @@ export function mend(kept: Partial<Tools>): Tools {
   for (const pen of Object.keys(pens) as Pen[]) { const p = { ...pens[pen], ...kept.pens?.[pen] }; if (fits({ ...p, pen })) pens[pen] = p; }
   const both = (of: 'colors' | 'recent'): Record<Kind, string[]> => { const v = kept[of]; return { ink: v?.ink ? colors(v.ink) : START[of].ink, marker: v?.marker ? colors(v.marker) : START[of].marker }; };
   return {
-    ...START, ...kept, pens, eraser: { ...START.eraser, ...kept.eraser }, tool: usable(kept.tool, START.tool), more: usable(kept.more, START.more),
+    ...START, ...kept, pens, eraser: { ...START.eraser, ...kept.eraser }, lasso: { ...START.lasso, ...kept.lasso }, writing: { ...START.writing, ...kept.writing },
+    tool: usable(kept.tool, START.tool), more: usable(kept.more, START.more), lastPen: known(kept.lastPen) ? kept.lastPen : START.lastPen,
     favourites: kept.favourites ? list(kept.favourites).filter(fits).slice(0, MOST_FAVOURITES) : START.favourites, colors: both('colors'), recent: both('recent'),
   };
 }
@@ -89,18 +105,22 @@ export const tools = () => current;
 export function setTools(changes: Partial<Tools>) {
   current = { ...current, ...changes };
   if (changes.tool) taker = null;
+  if (isPen(current.tool)) current.lastPen = current.tool;
   localStorage.setItem('tools', JSON.stringify(current));
   listeners.forEach(f => f());
 }
 export const onTools = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useTools = () => useSyncExternalStore(onTools, tools);
 
+export const setWriting = (changes: Partial<Writing>) => setTools({ writing: { ...current.writing, ...changes } });
+/** The eraser was lifted: back to the pen, if that was chosen. */
+export function eraserLifted() { if (current.eraser.back && current.tool === 'eraser') setTools({ tool: current.lastPen }); }
 export const isPen = (t: Tool): t is Pen => t in PEN_NAMES;
 export const setPen = (pen: Pen, look: Partial<PenLook>) =>
   setTools({ tool: pen, pens: { ...current.pens, [pen]: { ...current.pens[pen], ...look } } });
 /** Settings that a favourite doesn't have, because it is older than they are, don't count. */
 export const sameLook = (a: Favourite, b: Favourite) => a.pen === b.pen && a.color === b.color && a.size === b.size
-  && (['steady', 'sharp', 'speed', 'tilt', 'straight'] as const).every(k => a[k] === undefined || b[k] === undefined || a[k] === b[k]);
+  && (['steady', 'sharp', 'speed', 'tilt', 'straight'] as const).every(k => a[k] === undefined || b[k] === undefined || a[k] === b[k]) && !a.shapes === !b.shapes;
 
 /** Remembers a colour that was written with. */
 export function wrote(pen: Pen, color: string) {

@@ -48,6 +48,16 @@ t.ok('a new page appears too', true);
 await a.js(`doc.change([doc.ink(doc.pages[0].id)[0]], []); 0`);
 await b.until(`doc.ink(doc.pages[0].id).length === 1`, 'the erased stroke gone', 5000);
 t.ok('erasing on one device erases on the other', true);
+// A neat shape with its fill, changing it later, and undoing it
+await a.draw(u => { const q = u * 4, i = Math.min(3, Math.floor(q)), f = q - i, p = [[520, 500], [700, 502], [698, 600], [521, 598], [522, 496]]; return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f]; }, 420, { hold: 620 });
+const shapeOn = c => c.js(`(() => { const r = doc.ink(doc.pages[0].id).find(i => i.rec.shape)?.rec; return r ? { is: r.shape + ' ' + r.fill, pts: [...r.pts] } : null; })()`), shape = `doc.ink(doc.pages[0].id).find(i => i.rec.shape)?.rec`;
+await b.until(`${shape}?.shape === 'polygon'`, 'the shape on the other device', 5000).catch(() => {});
+const [sa, sb] = [await shapeOn(a), await shapeOn(b)];   // places are sent in thousandths
+t.ok('a shape comes across with its corners and fill', sa?.is === 'polygon tint' && sb?.is === sa.is && sa.pts.length === 12 && sb.pts.length === 12 && sa.pts.every((v, i) => Math.abs(v - sb.pts[i]) <= 0.001), JSON.stringify([sa, sb]));
+await b.js(`(() => { const i = doc.ink(doc.pages[0].id).find(i => i.rec.shape); doc.change([i], [new i.constructor({ ...i.rec, id: crypto.randomUUID(), fill: '#2563eb' })]); })()`);
+t.ok('another fill comes across too', await a.until(`${shape}?.fill === '#2563eb'`, 'the new fill', 5000).then(() => true, () => false));
+await b.js('doc.undo(); 0'); await a.until(`${shape}?.fill === 'tint'`, 'the first fill', 5000).catch(() => {});
+await a.click('Undo'); t.ok('undo brings back the rough drawing on both', await b.until(`!${shape}`, 'no shape', 5000).then(() => true, () => false));
 
 /* ---------- pictures ---------- */
 await a.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 300; cv.height = 200; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 300, 200); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'red.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);

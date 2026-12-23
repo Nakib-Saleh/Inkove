@@ -246,6 +246,14 @@ export class Stroke {
     return this.point(this.line.concat(end.slice(settled)));
   }
 
+  /** What it would be if the pen lifted now, while it can still go on. */
+  soFar() {
+    const { nodes, line } = this;
+    this.nodes = nodes.slice();
+    const all = this.finish();
+    this.nodes = nodes; this.line = line;
+    return all;
+  }
   /** Smooths the whole stroke one last time and returns its centre line. */
   finish() {
     this.catchUp();
