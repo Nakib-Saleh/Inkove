@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import { ClipboardPaste, Copy, CopyPlus, Trash2 } from 'lucide-react';
 import type { Selection } from '../ink/surface';
-import { INK_COLORS } from '../ink/tools';
+import { useTools } from '../ink/tools';
 import { IconButton } from './bits';
 import { Swatches } from './Toolbar';
 
@@ -15,14 +15,14 @@ export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement |
 }
 
 export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () => Chosen; top?: number }) {
-  const [colors, setColors] = useState(false), ref = useRef<HTMLDivElement>(null);
+  const palette = useTools().colors.ink, [colors, setColors] = useState(false), ref = useRef<HTMLDivElement>(null);
   return (
     <div ref={ref} className="selbar" role="toolbar" aria-label="Selected ink" style={nextTo(sel.rect, ref.current?.parentElement, 130, top)}>
       {sel.ink && <button className="icon" aria-label="Colour" title="Colour" aria-pressed={colors} onClick={() => setColors(!colors)}><i className="dot" style={{ background: sel.color ?? 'conic-gradient(#d92d20, #ea580c, #15803d, #2563eb, #7c3aed, #d92d20)' }} /></button>}
       <IconButton icon={CopyPlus} label="Duplicate" onClick={() => act().duplicate()} />
       <IconButton icon={Copy} label="Copy" onClick={() => act().copy()} />
       <IconButton icon={Trash2} label="Delete" onClick={() => act().remove()} />
-      {colors && <div className="under"><Swatches colors={INK_COLORS} value={sel.color} onPick={c => act().recolor(c)} /></div>}
+      {colors && <div className="under"><Swatches colors={palette} value={sel.color} onPick={c => act().recolor(c)} /></div>}
     </div>
   );
 }

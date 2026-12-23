@@ -1,14 +1,21 @@
 import { useState } from 'react';
-import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, TextSelect, type LucideIcon } from 'lucide-react';
+import { Brush, Check, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
-import { INK_COLORS, isPen, MARKER_COLORS, PEN_NAMES, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
+import { isPen, PEN_NAMES, sameLook, setPen, setTools, takeColor, useTakingColor, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, Popover, type Anchor } from './bits';
+import { PenOptions, Sizes } from './PenOptions';
 
-const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
+interface Entry { tool: Tool; label: string; icon: LucideIcon }
+const TOOLS: Entry[] = [
   { tool: 'ball', label: 'Ballpoint', icon: PenLine }, { tool: 'fountain', label: 'Fountain pen', icon: PenTool },
   { tool: 'marker', label: 'Highlighter', icon: Highlighter }, { tool: 'eraser', label: 'Eraser', icon: Eraser }, { tool: 'lasso', label: 'Select with lasso', icon: Lasso },
   { tool: 'text', label: 'Select text on slides', icon: TextSelect },
 ];
+/** Behind "More tools". The one chosen last stays in the bar, next to that button. */
+const MORE: Entry[] = [
+  { tool: 'brush', label: 'Brush pen', icon: Brush }, { tool: 'pencil', label: 'Pencil', icon: Pencil },
+];
+
 const labelOf = (pen: Pen) => PEN_NAMES[pen];
 
 export function Swatches({ colors, value, onPick }: { colors: string[]; value: string | null; onPick: (color: string) => void }) {
@@ -23,51 +30,45 @@ export function Swatches({ colors, value, onPick }: { colors: string[]; value: s
   );
 }
 
-function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPick: (size: number) => void }) {
-  const most = SIZES[of][SIZES[of].length - 1];
-  return (
-    <div className="sizes" role="group" aria-label="Thickness">
-      {SIZES[of].map((s, i) => (
-        <button key={s} aria-label={`Thickness ${i + 1} of ${SIZES[of].length}`} aria-pressed={s === value} onClick={() => onPick(s)}>
-          <i style={{ width: 4 + 18 * s / most, height: 4 + 18 * s / most }} />
-        </button>
-      ))}
-    </div>
-  );
-}
+/** How big the dot of a favourite is. The thickest pens would not fit in the bar. */
+const dot = (f: Favourite) => { const d = Math.min(24, 8 + 3 * f.size * (f.pen === 'brush' ? 0.4 : 1)); return { width: d, height: d }; };
 
 export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boolean }) {
-  const t = useTools(), [open, setOpen] = useState<Anchor | null>(null);
+  const t = useTools(), taking = useTakingColor(), [open, setOpen] = useState<Anchor | null>(null), [more, setMore] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
-    if (tool !== t.tool) { setTools({ tool }); setOpen(null); return; }
+    setMore(null);
+    if (tool !== t.tool || taking) { setTools({ tool }); setOpen(null); return; }
     setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
-  const now: Favourite | null = isPen(t.tool) ? { pen: t.tool, ...t.pens[t.tool] } : null;
-  const starred = !!now && t.favourites.some(f => sameLook(f, now));
+  const now: Favourite | null = isPen(t.tool) ? { ...t.pens[t.tool], pen: t.tool } : null;
+  const button = ({ tool, label, icon: Icon }: Entry) => (
+    <button key={tool} className="icon tool" aria-label={label} title={label} aria-pressed={tool === t.tool} onClick={e => pick(tool, e.currentTarget)}>
+      <Icon size={20} strokeWidth={1.75} />{isPen(tool) && <i style={{ background: t.pens[tool].color }} />}
+    </button>
+  );
   return (
     <div className="tools" role="toolbar" aria-label="Pens and tools">
-      {TOOLS.filter(({ tool }) => (slides || tool !== 'text') && (lasso || tool !== 'lasso')).map(({ tool, label, icon: Icon }) => (
-        <button key={tool} className="icon tool" aria-label={label} title={label} aria-pressed={tool === t.tool} onClick={e => pick(tool, e.currentTarget)}>
-          <Icon size={20} strokeWidth={1.75} />{isPen(tool) && <i style={{ background: t.pens[tool].color }} />}
-        </button>
-      ))}
-      {t.favourites.length > 0 && <span className="bar" />}
-      {t.favourites.map(f => (
-        <button key={`${f.pen}${f.color}${f.size}`} className="fav" aria-label={`Favourite: ${labelOf(f.pen)}, ${f.color}`} title={labelOf(f.pen)}
-          aria-pressed={!!now && sameLook(f, now)} onClick={() => setPen(f.pen, f)}>
-          <i className={f.pen} style={{ background: f.color, ...(f.pen !== 'marker' && { width: 8 + 3 * f.size, height: 8 + 3 * f.size }) }} />
-        </button>
-      ))}
+      {TOOLS.filter(({ tool }) => (slides || tool !== 'text') && (lasso || tool !== 'lasso')).map(button)}
+      {button(MORE.find(m => m.tool === t.more) ?? MORE[0])}
+      <button className="icon more-tools" aria-label="More tools" title="More tools" aria-expanded={!!more} onClick={e => { setOpen(null); setMore(more ? null : anchorOf(e.currentTarget)); }}><ChevronDown size={17} strokeWidth={1.75} /></button>
+      {t.favourites.length > 0 && <><span className="bar" /><div className="favs" role="group" aria-label="Favourites">
+        {t.favourites.map((f, i) => {
+          const on = !!now && sameLook(f, now);
+          return (
+            <button key={i} className="fav" aria-label={`Favourite: ${labelOf(f.pen)}, ${f.color}`} title={labelOf(f.pen)} aria-pressed={on}
+              onClick={e => { const { pen, ...look } = f; setMore(null); if (on && !taking) setOpen(open ? null : anchorOf(e.currentTarget)); else { setPen(pen, look); setOpen(null); } }}>
+              <i className={f.pen} style={{ backgroundColor: f.color, ...(f.pen !== 'marker' && dot(f)) }} />
+            </button>
+          );
+        })}
+      </div></>}
+      {more && <Popover anchor={more} onClose={() => setMore(null)} className="menu" label="More tools">
+        {MORE.map(({ tool, label, icon: Icon }) => (
+          <button key={tool} aria-pressed={tool === t.tool} onClick={() => { setTools({ tool, more: tool }); setMore(null); }}><Icon size={18} strokeWidth={1.75} />{label}</button>
+        ))}
+      </Popover>}
       {open && <Popover anchor={open} onClose={() => setOpen(null)} className="options" label="Tool options">
-        {now && <>
-          <h3>{labelOf(now.pen)}</h3>
-          <Sizes of={now.pen} value={now.size} onPick={size => setPen(now.pen, { size })} />
-          <Swatches colors={now.pen === 'marker' ? MARKER_COLORS : INK_COLORS} value={now.color} onPick={color => setPen(now.pen, { color })} />
-          <button className="line" disabled={!starred && t.favourites.length >= 6}
-            onClick={() => setTools({ favourites: starred ? t.favourites.filter(f => !sameLook(f, now)) : [...t.favourites, now] })}>
-            <Star size={17} strokeWidth={1.75} fill={starred ? 'currentColor' : 'none'} />{starred ? 'Remove from favourites' : t.favourites.length >= 6 ? 'Favourites are full (6)' : 'Add to favourites'}
-          </button>
-        </>}
+        {now && <PenOptions key={now.pen} pen={now.pen} onTake={() => { setOpen(null); takeColor(now.pen); }} />}
         {t.tool === 'eraser' && <>
           <h3>Eraser</h3>
           {([[true, 'Whole strokes'], [false, 'Only what you touch']] as const).map(([whole, label]) => (

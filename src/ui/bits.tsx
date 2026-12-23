@@ -21,12 +21,18 @@ export function Popover({ anchor, onClose, children, className = '', label }: { 
   close.current = onClose;
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
-    const el = ref.current!, w = el.offsetWidth, h = el.offsetHeight, edge = 8;
-    const below = anchor.y + anchor.h + 6, above = anchor.y - h - 6;
-    setAt({
-      left: Math.max(edge, Math.min(innerWidth - w - edge, anchor.x + anchor.w / 2 - Math.min(w / 2, 120))),
-      top: below + h > innerHeight - edge && above > edge ? above : Math.max(edge, Math.min(innerHeight - h - edge, below)),
-    });
+    const el = ref.current!, edge = 8;
+    const place = () => {
+      const w = el.offsetWidth, h = el.offsetHeight, below = anchor.y + anchor.h + 6, above = anchor.y - h - 6;
+      setAt({
+        left: Math.max(edge, Math.min(innerWidth - w - edge, anchor.x + anchor.w / 2 - Math.min(w / 2, 120))),
+        top: below + h > innerHeight - edge && above > edge ? above : Math.max(edge, Math.min(innerHeight - h - edge, below)),
+      });
+    };
+    place();
+    const sized = new ResizeObserver(place);   // a menu can fold open
+    sized.observe(el);
+    return () => sized.disconnect();
   }, [anchor]);
   useEffect(() => {
     // Also closes when the pen touches the page, without swallowing that first stroke.
