@@ -850,10 +850,10 @@ export class Surface {
         // What is hidden under tape is not erased together with the tape: that would delete things unseen.
         let cover = covers.get(v);
         if (!cover) covers.set(v, cover = tapesOf(inks).filter(i => !isPeeled(i.rec.id)));
-        const hidden = cover.some(i => overTape(i.rec, b.x, b.y) || overTape(i.rec, a.x, a.y));
+        const near = cover.filter(i => overTape(i.rec, b.x, b.y, s.r) || overTape(i.rec, a.x, a.y, s.r));
         const gone: Ink[] = [], left: Ink[] = [];
         for (const ink of inks) {
-          if (hidden && ink.rec.pen !== 'tape') continue;
+          if (near.length && ink.rec.pen !== 'tape' && near.some(i => hits(i.box, ink.box))) continue;
           if (whole) { if (touches(ink, s)) gone.push(ink); continue; }
           const rest = cut(ink, s);
           if (rest) { gone.push(ink); left.push(...rest); }

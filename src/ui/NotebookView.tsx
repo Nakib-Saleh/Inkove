@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
 import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
+import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
 import { getItem, inTrash, rename, useItems } from '../data/library';
@@ -51,7 +52,7 @@ function placeIn(doc: Notebook, route: Route) {
   const left = placeLeft(), { page } = route;
   if (left || !page) return left ?? null;
   if (doc.page(page)) return { page, offset: 18 };
-  void import('../data/db').then(m => m.database()).then(db => db.get('pages', page)).then(p => {
+  void database().then(db => db.get('pages', page)).then(p => {
     if (p && getItem(p.notebook)) location.replace(`#/notebook/${p.notebook}/${page}`);   // it was moved to another notebook
     else notify('That page was deleted, or is not on this device yet.');
   }, console.error);

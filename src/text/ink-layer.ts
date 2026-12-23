@@ -679,7 +679,7 @@ export class InkLayer {
     const sweep = (p: Point) => {
       let any = false;
       // What is hidden under tape is not erased together with the tape: that would delete things unseen.
-      const hidden = covers.some(({ a, s }) => { const o = this.origin(a); return [p, last].some(q => overTape(s, (q.x - o.x) / a.k, (q.y - o.y) / a.k)); });
+      const hidden = covers.some(({ a, s }) => { const o = this.origin(a); return [p, last].some(q => overTape(s, (q.x - o.x) / a.k, (q.y - o.y) / a.k, r / a.k)); });
       for (const a of this.areas) {
         if (inPad ? a.kind !== 'pad' : a.kind === 'pad' || a.kind === 'small') continue;
         const o = this.origin(a), s: Swipe = { ax: (last.x - o.x) / a.k, ay: (last.y - o.y) / a.k, bx: (p.x - o.x) / a.k, by: (p.y - o.y) / a.k, r: r / a.k };
