@@ -1,0 +1,42 @@
+/* Typed text on notebook pages. It has the colours of the paper, also when the app itself is dark. */
+.typing {
+  --text: #32302c; --soft: #6f6c66; --faint: #8d8a84; --line: rgba(50, 48, 44, .18); --hover: rgba(50, 48, 44, .065); --side: rgba(50, 48, 44, .045); --blue: #2077c9; --red: #c4342b;
+  position: absolute; left: 0; top: 0; z-index: 2; overflow: hidden; overflow: clip; pointer-events: none; transform-origin: 0 0; transform: scale(var(--s, 1)); color: var(--text); color-scheme: light;
+}
+.typing.on-dark { --text: #e8e6e1; --soft: #b3b0aa; --faint: #98958f; --line: rgba(255, 255, 255, .2); --hover: rgba(255, 255, 255, .09); --side: rgba(255, 255, 255, .06); --blue: #5aa7ec; --red: #f0776e; color-scheme: dark; }
+.typing.open { z-index: 3; overflow: visible; }
+.text-box { position: absolute; }
+.over-text { position: absolute; left: 0; top: 0; z-index: 1; overflow: visible; }
+.text-box.lifted { visibility: hidden; }
+
+/* A page can't scroll inside itself: what is wide goes on to the next line, or over the edge of the box. */
+.text-box .typed .math.big, .text-box .typed .math-block, .text-box .typed table { overflow: visible; }
+.text-box .typed pre { overflow: visible; padding-top: 12px; }
+.text-box .typed pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-box .typed th, .text-box .typed td { min-width: 60px; }
+.text-box .code-bar { display: none; }
+
+/* On lined paper the text stands on the lines. */
+.on-lines .typed { line-height: var(--gap); }
+.on-lines .typed p, .on-lines .typed li p, .on-lines .typed summary, .on-lines .typed summary[data-level], .on-lines .typed :is(h1, h2, h3, h4, h5, h6) { padding: 0; line-height: var(--gap); }
+.on-lines .typed :is(h1, h2, h3, h4, summary[data-level]) { position: relative; top: calc((16.5px - 1em) * .36); }
+.on-lines .typed :is(h1, h2, h3, h4, h5, h6) { margin-top: var(--gap); }
+.on-lines .typed > :first-child { margin-top: 0; }
+.on-lines .typed .check { top: 0; height: var(--gap); }
+.on-lines .typed hr { margin: calc(var(--gap) / 2 - 1px) 0 calc(var(--gap) / 2); }
+.on-lines .typed blockquote { margin: 0; }
+
+/* the box that is being typed in */
+.text-box.now { pointer-events: auto; cursor: text; }
+.text-box.now::before { content: ''; position: absolute; inset: calc(-5px / var(--s, 1)) calc(-7px / var(--s, 1)); border: calc(1.5px / var(--s, 1)) solid #2383e2; border-radius: calc(7px / var(--s, 1)); opacity: .55; pointer-events: none; }
+.box-edge { position: absolute; right: 0; top: 50%; width: 40px; height: 44px; margin: -22px -27px 0 0; transform: scale(calc(1 / var(--s, 1))); display: grid; place-items: center; cursor: ew-resize; touch-action: none; }
+.box-edge::before { content: ''; width: 8px; height: 26px; border-radius: 4px; background: #fff; border: 2px solid #2383e2; }
+.box-edge:active { background: none; }
+.typing-ui { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.typing-ui > * { pointer-events: auto; }
+.typing-ui .tablebar { max-width: 100%; flex-wrap: wrap; touch-action: none; }
+.typing-ui .grip { cursor: grab; touch-action: none; }
+
+/* where text is laid out to be drawn on a canvas */
+.typing-out { position: fixed; left: -20000px; top: 0; pointer-events: none; }
+.typing-out .typing { overflow: visible; }

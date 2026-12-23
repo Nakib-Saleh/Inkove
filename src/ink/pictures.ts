@@ -31,7 +31,7 @@ export function pictureOf(id: string) {
   return loaded.get(id);
 }
 /** Waits for the pictures among these strokes, before drawing them where nothing is drawn again. */
-export const ready = (strokes: StrokeRec[]) => Promise.all([...new Set(strokes.flatMap(s => s.src ? [s.src] : []))].map(loadPicture));
+export const ready = (strokes: StrokeRec[]) => Promise.all([...new Set(strokes.flatMap(s => s.src && !s.typed ? [s.src] : []))].map(loadPicture));
 
 /** Where a picture is, in page units. */
 export function pictureBox({ pts }: StrokeRec): Box {

@@ -152,6 +152,36 @@ const copier = new DOMSerializer(DOMSerializer.nodesFromSchema(schema), {
   link: x => ['a', { href: awayHref(x.attrs.href as string), ...(x.attrs.title && { title: x.attrs.title as string }) }, 0],
 });
 
+/* ---------- the lists opened with / and with [[ or @ ---------- */
+/** Where the sign was typed that opened a list. */
+export interface Sign { from: number; sign: string }
+/** What stands after the sign now, or null when the cursor left it. */
+export function signNow({ doc, selection: { $from, empty } }: EditorState, on: Sign | null, dismissed: number) {
+  if (!on || !empty || on.from >= doc.content.size || $from.pos <= on.from || $from.start() > on.from || on.from === dismissed) return null;
+  const { from, sign } = on, text = doc.textBetween(from, $from.pos, '', ' '), fits = sign === '/' ? text.length < 24 && !/^\/\s|\s{2}/.test(text) : text.length < 90 && !/^@\s|\s{2}/.test(text);
+  return text.startsWith(sign) && fits ? { from, to: $from.pos, sign, text: text.slice(sign.length) } : null;
+}
+/** Whether typing this opens the list of things to link to, or finishes [[Name]] when there is something with that name. */
+export function linkTyped(state: EditorState, from: number, text: string, open: ReturnType<typeof signNow>): { opens?: Sign; picks?: Item } {
+  const { $from, $to } = state.selection;
+  if ($from.parent.type.spec.code || m.code.isInSet(state.storedMarks ?? $from.marks())) return {};
+  const before = state.doc.textBetween($from.start(), from, '', ' ');
+  if (open?.sign === '[[' && (text === ']' ? open.text.endsWith(']') : text === ']]')) {
+    const picks = byName(open.text.replace(/\]$/, ''));
+    if (picks && $from.pos === $to.pos) return { picks };
+  }
+  if (text === '@' && (!before || /[\s([]$/.test(before))) return { opens: { from, sign: '@' } };
+  if (text === '[' && before.endsWith('[')) return { opens: { from: from - 1, sign: '[[' } };
+  return text === '[[' ? { opens: { from, sign: '[[' } } : {};
+}
+/** Puts a link to an item in this place, with the cursor behind it. */
+export function putLink(state: EditorState, item: Item, from: number, to: number) {
+  const name = nameNow(item), end = from + name.length, tr = state.tr.replaceWith(from, to, schema.text(name, m.link.create({ href: hrefOf(item), title: name }).addToSet(state.doc.resolve(from).marks().filter(x => x.type !== m.link))));
+  const next = tr.doc.resolve(end), after = next.parent.textBetween(next.parentOffset, next.parent.content.size, '', ' ');
+  if (!/^[\s.,;:!?)\]]/.test(after)) tr.insertText(' ', end);
+  return tr.setSelection(TextSelection.create(tr.doc, end + (/^[.,;:!?)\]]/.test(after) ? 0 : 1))).scrollIntoView();
+}
+
 /** `busy` is true while the pen is writing: then nothing on the page may move. */
 export const linkPlugin = (busy: () => boolean) => new Plugin<Shown>({
   key,

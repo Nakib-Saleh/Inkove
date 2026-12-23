@@ -10,6 +10,8 @@ export class Ink {
   private fine?: Path2D;
   private shaded: Shades<Path2D>[] = [];
   private body?: Ink;
+  /** How wide the words in typed text are, once somebody looked: its box is mostly wider. */
+  wide?: number;
 
   constructor(readonly rec: StrokeRec) {
     this.box = newBox();
@@ -84,7 +86,7 @@ export function turned(rec: StrokeRec, angle: number, cx: number, cy: number): P
     const x = (pts[0] + pts[3]) / 2 - cx, y = (pts[1] + pts[4]) / 2 - cy, dx = x * c - y * s - x, dy = x * s + y * c - y;
     out[0] += dx; out[3] += dx; out[1] += dy; out[4] += dy;
     const turn = Math.atan2(Math.sin((rec.turn ?? 0) + angle), Math.cos((rec.turn ?? 0) + angle));
-    return { pts: out, turn: Math.abs(turn) < 1e-4 ? undefined : turn };
+    return { pts: out, turn: rec.typed || Math.abs(turn) < 1e-4 ? undefined : turn };   // typed text stays level
   }
   for (let i = 0; i < pts.length; i += 3) { const x = pts[i] - cx, y = pts[i + 1] - cy; out[i] = cx + x * c - y * s; out[i + 1] = cy + x * s + y * c; }
   return { pts: out };
@@ -136,7 +138,7 @@ export function touches(ink: Ink, s: Swipe) {
 /** Whether most of a stroke, or the middle of a picture, lies inside a drawn loop. */
 export function inside(ink: Ink, loop: Point[]) {
   const p = ink.rec.pts;
-  if (ink.rec.src) return contains(loop, (p[0] + p[3]) / 2, (p[1] + p[4]) / 2);
+  if (ink.rec.src) return contains(loop, (p[0] + Math.min(p[3], p[0] + (ink.wide ?? Infinity))) / 2, (p[1] + p[4]) / 2);
   let count = 0, all = p.length / 3;
   if (isShape(ink.rec)) { const points = linesOf(ink.rec).flatMap(l => along(l, 5)); all = points.length; for (const q of points) if (contains(loop, q.x, q.y)) count++; }
   else for (let i = 0; i < p.length; i += 3) if (contains(loop, p[i], p[i + 1])) count++;

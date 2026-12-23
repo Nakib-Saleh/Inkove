@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saved } from '../data/db';
 import { detailText, fieldsOf } from '../data/bases';
-import { allTexts } from '../data/docs';
+import { allTexts, typedTexts, type Written } from '../data/docs';
 import { baseOf, inTemplate, inTrash, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { bringWords, go } from '../route';
@@ -17,8 +17,8 @@ function around(text: string, words: string[]): [string, string, string] | null 
 }
 
 export function SearchBox({ onClose }: { onClose: () => void }) {
-  const [text, setText] = useState(''), [on, setOn] = useState(0), [texts, setTexts] = useState<Map<string, string>>(new Map()), items = useItems();
-  useEffect(() => { let gone = false; void saved().then(allTexts).then(t => { if (!gone) setTexts(t); }); return () => { gone = true; }; }, []);
+  const [text, setText] = useState(''), [on, setOn] = useState(0), [texts, setTexts] = useState<Map<string, string>>(new Map()), [written, setWritten] = useState<Map<string, Written[]>>(new Map()), items = useItems();
+  useEffect(() => { let gone = false; void saved().then(() => Promise.all([allTexts(), typedTexts()])).then(([t, w]) => { if (gone) return; for (const [id, on] of w) t.set(id, on.map(b => b.text).join('\n')); setTexts(t); setWritten(w); }); return () => { gone = true; }; }, []);
   const found = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean; found: boolean }[] = [];
     for (const item of items) {
@@ -30,7 +30,17 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
     }
     return out.sort((a, b) => Number(b.named) - Number(a.named) || b.item.updated - a.item.updated).slice(0, 30);
   }, [text, items, texts]);
-  const open = (i: number) => { const f = found[i]; if (!f) return; onClose(); if (f.item.kind === 'page' && f.part && f.found) bringWords(text); go(routeOf(f.item)); };
+  const open = (i: number) => {
+    const f = found[i];
+    if (!f) return;
+    onClose();
+    if (f.item.kind === 'page' && f.part && f.found) bringWords(text);
+    // A notebook opens at the page with the most of the words, and marks them there.
+    const all = text.toLowerCase().trim(), words = all.split(/\s+/), rank = (w: Written) => { const low = w.text.toLowerCase(); return low.includes(all) ? words.length + 1 : words.filter(x => low.includes(x)).length; };
+    const best = f.part && written.get(f.item.id)?.reduce((a, b) => rank(b) > rank(a) ? b : a);
+    if (best) { const low = best.text.toLowerCase(); bringWords(low.includes(all) ? text.trim() : words.find(w => low.includes(w)) ?? ''); go({ at: 'notebook', id: f.item.id, page: best.page }); return; }
+    go(routeOf(f.item));
+  };
   return (
     <Dialog title="Search" onClose={onClose} className="search">
       <input autoFocus type="search" placeholder="Search names and typed text" aria-label="Search names and typed text" value={text}

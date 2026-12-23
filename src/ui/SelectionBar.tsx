@@ -10,7 +10,8 @@ import { Swatches } from './Toolbar';
 
 export interface Chosen { duplicate(): void; copy(): void; remove(): void; recolor(color: string): void; refill(fill: string): void; chosenStrokes(): StrokeRec[]; setLink(link: string | undefined): void }
 const LinkDialog = lazy(() => import('./LinkDialog'));
-async function keep(strokes: StrokeRec[]) {
+async function keep(all: StrokeRec[]) {
+  const strokes = all.filter(s => !s.typed);   // stickers are made of ink and pictures
   const { keepSticker } = await import('../data/stickers');
   if (await keepSticker(strokes)) notify('Saved to your stickers. You find them under "More tools".');
 }
@@ -40,8 +41,8 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
       </div>}
       {sel.ink && open === 'colour' && <div className="under"><Swatches colors={palette} value={sel.color} onPick={c => act().recolor(c)} /></div>}
       {more && <Menu anchor={more} onClose={() => setMore(null)} items={[
-        { label: 'Save as sticker', icon: Sticker, run: () => void keep(act().chosenStrokes()).catch(console.error) },
-        { label: sel.link ? 'Change the link…' : 'Link to…', icon: Link, run: () => setLinking(true) },
+        ...(sel.text ? [] : [{ label: 'Save as sticker', icon: Sticker, run: () => void keep(act().chosenStrokes()).catch(console.error) },
+        { label: sel.link ? 'Change the link…' : 'Link to…', icon: Link, run: () => setLinking(true) }]),
         { label: 'Copy as picture', icon: Image, run: () => void copyAsPicture(act().chosenStrokes()).then(() => notify('Copied as a picture'), e => { console.warn(e); notify('The picture could not be copied.'); }) },
       ]} />}
       {linking && <Suspense fallback={null}><LinkDialog now={sel.link} onPick={to => act().setLink(to)} onClose={() => setLinking(false)} /></Suspense>}
