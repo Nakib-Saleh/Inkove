@@ -3,6 +3,7 @@ import './base.css';
 import { useEffect, useLayoutEffect, useReducer, useState, type ReactNode } from 'react';
 import { Ellipsis, Redo2, Undo2 } from 'lucide-react';
 import { viewsOf } from '../data/bases';
+import { keep } from '../data/keep';
 import { getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
 import { anchorOf, IconButton } from '../ui/bits';
@@ -33,14 +34,14 @@ function Open({ base, lead }: { base: Item; lead: ReactNode }) {
     if (!scroller) return;
     // Coming back from a page, it is where it was left.
     try { const [x, y] = JSON.parse(sessionStorage.getItem(place) ?? '[0,0]') as number[]; scroller.scrollTo(x, y); } catch { /* at the top */ }
-    const keep = () => sessionStorage.setItem(place, JSON.stringify([Math.round(scroller.scrollLeft), Math.round(scroller.scrollTop)]));
+    const left = () => keep(place, JSON.stringify([Math.round(scroller.scrollLeft), Math.round(scroller.scrollTop)]), sessionStorage);
     const key = (e: KeyboardEvent) => {
       const on = document.activeElement, k = e.key.toLowerCase();
       if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || (k !== 'z' && k !== 'y') || (on instanceof HTMLElement && on.matches('input, textarea, select')) || document.querySelector('dialog[open]')) return;
       e.preventDefault(); (k === 'y' || e.shiftKey ? redo : undo)(base.id);
     };
-    addEventListener('pagehide', keep); addEventListener('keydown', key);
-    return () => { keep(); removeEventListener('pagehide', keep); removeEventListener('keydown', key); };
+    addEventListener('pagehide', left); addEventListener('keydown', key);
+    return () => { left(); removeEventListener('pagehide', left); removeEventListener('keydown', key); };
   }, [scroller]);
   useEffect(() => {
     if (!scroller) return;

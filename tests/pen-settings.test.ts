@@ -140,3 +140,12 @@ describe('kept settings', () => {
     expect(T.tools().recent).toEqual({ ink: ['#111111', '#222222'], marker: ['#ffe66b'], tape: [] });
   });
 });
+
+describe('a device without any room left', () => {
+  it('still takes the settings, and goes on after a stroke', () => {
+    const set = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    expect(() => T.wrote('ball', '#123456')).not.toThrow();
+    expect(T.tools().recent.ink[0]).toBe('#123456');
+    set.mockRestore();
+  });
+});

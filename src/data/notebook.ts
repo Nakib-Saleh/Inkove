@@ -397,7 +397,7 @@ export class Notebook {
     const page = this.page(id);
     if (!page) return;
     const inks = await this.all(id);
-    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, h: sheetOf(page) } : null;
+    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, mark: undefined, h: sheetOf(page) } : null;
     const remove = () => {
       if (spare) this.inks.set(spare.id, []);
       const rest = this.pages.filter(p => p.id !== id);

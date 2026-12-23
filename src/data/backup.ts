@@ -161,8 +161,14 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
     if (existing && await sameInk(item.id, itsPages, ink, itsBoxes)) { result.same++; continue; }
     if (!existing) {
       items.push({ ...item, parent });
-      pages.push(...itsPages); boxes.push(...itsBoxes);
-      for (const p of itsPages) for (const s of ink.get(p.id)!) strokes.push({ ...s, page: p.id, pts: Float32Array.from(s.pts) });
+      for (const p of itsPages) {
+        // A page that is in another notebook by now stays there as it is, and this notebook gets a copy of what it was.
+        const now = await db.get('pages', p.id), moved = !!now && now.notebook !== item.id, id = moved ? newId() : p.id;
+        if (moved) { copies.set(p.id, id); copied.add(id); }
+        pages.push({ ...p, id });
+        for (const s of ink.get(p.id)!) strokes.push({ ...s, id: moved ? newId() : s.id, page: id, pts: Float32Array.from(s.pts) });
+        for (const b of itsBoxes) if (b.page === p.id) { const at = await db.get('boxes', b.id); boxes.push({ ...b, id: moved || (at && at.page !== id) ? newId() : b.id, page: id }); }
+      }
       result.added++;
     } else {
       const id = newId();

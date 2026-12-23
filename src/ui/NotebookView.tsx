@@ -1,15 +1,16 @@
-import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
+import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
 import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
 import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
+import { keep } from '../data/keep';
 import { getItem, inTrash, rename, useItems } from '../data/library';
 import { Notebook } from '../data/notebook';
 import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState, type TapAt } from '../ink/surface';
-import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
 import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
@@ -24,10 +25,10 @@ import type { TextUndo } from './Typing';
 import { instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
-const Stickers = lazy(() => import('./Stickers'));
+const Stickers = part(() => import('./Stickers'));
 
-const PaperMenu = lazy(() => import('./PaperMenu'));
-const Typing = lazy(() => import('./Typing'));
+const PaperMenu = part(() => import('./PaperMenu'));
+const Typing = part(() => import('./Typing'));
 /** iPadOS only opens its keyboard within a tap. So while typing still has to be loaded, a hidden field keeps the keyboard open, and what is typed already. */
 function holdKeyboard() {
   const field = Object.assign(document.createElement('textarea'), { ariaHidden: 'true' });
@@ -108,7 +109,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
     doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
     const closed = opened({ id: doc.id, where: () => s.position(), show: at => { if (doc.page(at.page!)) s.jumpTo({ page: at.page!, offset: at.offset }); } });
-    const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
+    const remember = () => { const at = s.position(); if (at) keep(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
@@ -192,7 +193,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       </div>
       {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
       {paper && !reading && <Suspense><PaperMenu anchor={paper} doc={doc} page={page.id} bar={innerHeight - (host.current?.clientHeight ?? innerHeight)} across={across}
-        onAcross={on => { localStorage.setItem('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
+        onAcross={on => { keep('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
     </div>
   );
 }

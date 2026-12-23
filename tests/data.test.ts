@@ -89,6 +89,18 @@ describe('notebook', () => {
     expect(ids(n.ink(page)!.map(i => i.rec))).toEqual([a.rec.id]);
     expect(await stored(n)).toEqual([[a.rec.id]]);
   });
+  it('undoes and redoes on the screen too after a page has left the memory and come back', async () => {
+    const n = await notebook(), page = n.pages[0].id, a = ink(page, 1), half = ink(page, 1);
+    const away = async () => { await saved(); n.keepOnly(new Set()); await n.load(page); }, shown = () => ids(n.ink(page)!.map(i => i.rec));
+    await n.load(page); n.change([], [a]); n.change([a], [half]);
+    await away(); n.undo(); expect(shown()).toEqual([a.rec.id]);
+    await away(); n.undo(); expect(shown()).toEqual([]);
+    await away(); n.redo(); expect(shown()).toEqual([a.rec.id]);
+    await away(); n.redo(); expect(shown()).toEqual([half.rec.id]);
+    n.keepOnly(new Set()); const wait = n.load(page); n.undo(); await wait; await saved();   // and while it is being read
+    expect(shown()).toEqual([a.rec.id]);
+    expect(await stored(n)).toEqual([[a.rec.id]]);
+  });
   it('adds, moves, copies and deletes pages, with undo', async () => {
     const n = await notebook(), first = n.pages[0].id;
     await n.load(first); n.change([], [ink(first)]);
@@ -108,8 +120,8 @@ describe('notebook', () => {
   it('always keeps one page to write on', async () => {
     const n = await notebook(), only = n.pages[0].id;
     await n.load(only); n.change([], [ink(only)]);
-    await n.deletePage(only);
-    expect(n.pages).toHaveLength(1); expect(n.pages[0].id).not.toBe(only); expect(n.ink(n.pages[0].id)).toEqual([]);
+    n.setMark(only, 'Forces'); await n.deletePage(only);
+    expect(n.pages[0].mark).toBeUndefined(); expect(n.pages).toHaveLength(1); expect(n.pages[0].id).not.toBe(only); expect(n.ink(n.pages[0].id)).toEqual([]);
     n.undo(); await saved();
     expect(ids(await pagesOf(n.id))).toEqual([only]); expect(await strokesOf(only)).toHaveLength(1);
   });
@@ -150,6 +162,19 @@ describe('backup', () => {
     const copy = allItems().find(i => i.title === 'Maths (from backup)')!;
     expect(await strokesOf(page)).toHaveLength(1);
     expect(await strokesOf((await pagesOf(copy.id))[0].id)).toHaveLength(2);
+  });
+  it('leaves a page where it is now when its old notebook was deleted', async () => {
+    const { n, page } = await sample(), before = await strokesOf(page), file = await makeBackup(), other = await notebook();
+    expect(await n.giveAway([page], other.id)).toBe(true); await saved();
+    const now = (await pagesOf(other.id)).find(p => p.id === page)!, m = await Notebook.open(other.id), more = ink(page, 9);
+    await m.load(page); m.change([], [more]); m.change([(await m.load(page))[0]], []); await saved();
+    await destroy([n.id]);
+    expect(await restoreBackup(file)).toMatchObject({ added: 1 });
+    expect((await pagesOf(other.id)).find(p => p.id === page)).toEqual(now);
+    expect(ids(await strokesOf(page))).toEqual([before[1].id, more.rec.id]);
+    const back = await pagesOf(n.id);
+    expect(back).toHaveLength(2); expect(back[0].id).not.toBe(page);
+    expect((await strokesOf(back[0].id)).map(s => s.pts)).toEqual(before.map(s => s.pts));
   });
   it('opens backups made before the app was renamed', async () => {
     await sample();

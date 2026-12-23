@@ -1,14 +1,14 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { AppWindow, Bookmark, BookmarkPlus, BookmarkX, Check, ClipboardCopy, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
 import { awayHref } from '../data/links';
 import { copySheet } from '../ink/clipboard';
 import { link } from '../route';
-import { anchorOf, confirm, count, IconButton, Menu, notify, type Anchor } from './bits';
+import { anchorOf, confirm, count, IconButton, Menu, notify, part, type Anchor } from './bits';
 import { PageThumb } from './Thumb';
 
-const loadContents = () => import('./Contents'), Contents = lazy(loadContents), SendPages = lazy(() => import('./SendPages')), ShownDialog = lazy(() => import('./LinkedFrom').then(m => ({ default: m.ShownDialog })));
+const loadContents = () => import('./Contents'), Contents = part(loadContents), SendPages = part(() => import('./SendPages')), ShownDialog = part(() => import('./LinkedFrom').then(m => ({ default: m.ShownDialog })));
 /** A page that is shown on typed pages is not deleted before that was said. */
 async function askDelete(doc: Notebook, id: string) {
   const { namesOf, shownIn } = await import('../data/shown'), where = await shownIn([id]);
@@ -29,7 +29,7 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false, 
   const pick = (id: string) => setChosen(c => { const next = new Set(c); if (!next.delete(id)) next.add(id); return next; });
   const choose = (to: PagesTab) => { localStorage.setItem('pages-tab', to); setChosen(null); setMenu(null); onTab(to); };
   const held = useRef<{ id: string; pointer: number; x: number; y: number; timer: number; on: boolean } | null>(null);
-  const pages = drag ? arrange(doc.pages.map(p => p.id), drag.id, drag.to).map(id => doc.page(id)!) : doc.pages;
+  const pages = drag ? arrange(doc.pages.map(p => p.id), drag.id, drag.to).flatMap(id => doc.page(id) ?? []) : doc.pages;
 
   useEffect(() => { list.current?.children[current]?.scrollIntoView({ block: 'nearest' }); }, [tab]);   // only when opened
   useEffect(() => {

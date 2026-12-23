@@ -13,6 +13,7 @@ import type { Selection } from '../ink/surface';
 import { isTape } from '../ink/tape';
 import { setTools, useTools } from '../ink/tools';
 import { fieldsOf } from '../data/bases';
+import { keep } from '../data/keep';
 import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import { Notebook } from '../data/notebook';
 import type { Item, StrokeRec } from '../data/types';
@@ -24,7 +25,7 @@ import { InkLayer, type PadAt } from '../text/ink-layer';
 import { jotsOf } from '../text/jots';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
-import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
 import { DeskButton } from './Desk';
@@ -43,7 +44,7 @@ import { Toolbar } from './Toolbar';
 import { openLink, openTarget } from './follow';
 import type { WindowAt } from './WindowMenu';
 
-const Stickers = lazy(() => import('./Stickers')), WindowMenu = lazy(() => import('./WindowMenu')), WindowPick = lazy(() => import('./WindowPick'));
+const Stickers = part(() => import('./Stickers')), WindowMenu = part(() => import('./WindowMenu')), WindowPick = part(() => import('./WindowPick'));
 const making = () => import('../text/window-make'), failing = (what: string) => (e: unknown) => { console.error(e); notify(what); };
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: null, chosen: null, math: null, table: null };
@@ -148,7 +149,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
       else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
-    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
+    const remember = () => { if (editor.current) keep(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
     return () => { gone = true; closed(); remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);

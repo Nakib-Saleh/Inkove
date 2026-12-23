@@ -1,16 +1,16 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Pencil, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
 import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trash, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
-import { confirm, Dialog, Menu, notify, prompt, type Anchor } from './bits';
+import { confirm, Dialog, Menu, notify, part, prompt, type Anchor } from './bits';
 import { useDeskItems } from './Desk';
 import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
 
-const LinkedDialog = lazy(() => import('./LinkedFrom'));
+const LinkedDialog = part(() => import('./LinkedFrom'));
 
 export const nameOf = (item: Item) => item.title || 'Untitled';
 export const routeOf = (item: Item): Route => ({ at: item.kind, id: item.id });

@@ -1,6 +1,7 @@
 // Which screen is open. Kept in the address, so the back button works and the app reopens
 // where you left off.
 import { useSyncExternalStore } from 'react';
+import { keep } from './data/keep';
 
 /** `page` is a page of a notebook to go to. */
 export type Route = { at: 'folder'; id: string | null } | { at: 'notebook'; id: string; page?: string } | { at: 'page' | 'base'; id: string } | { at: 'trash' };
@@ -28,7 +29,7 @@ let current = parse(location.hash), here = location.hash, before = '';
 const listeners = new Set<() => void>();
 function moved() {
   current = parse(location.hash); before = here; here = location.hash;
-  localStorage.setItem('last', location.hash.split('/').slice(0, 3).join('/'));   // a notebook remembers its own place
+  keep('last', location.hash.split('/').slice(0, 3).join('/'));   // a notebook remembers its own place
   listeners.forEach(f => f());
 }
 addEventListener('hashchange', moved);

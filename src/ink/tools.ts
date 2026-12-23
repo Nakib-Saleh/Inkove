@@ -1,5 +1,6 @@
 // The chosen tool, pens and favourites. Remembered on the device.
 import { useSyncExternalStore } from 'react';
+import { keep } from '../data/keep';
 import type { Pen } from '../data/types';
 
 /** `text` selects words on a slide, and `laser` points at something without writing. */
@@ -107,7 +108,7 @@ export function setTools(changes: Partial<Tools>) {
   current = { ...current, ...changes };
   if (changes.tool) taker = null;
   if (isPen(current.tool)) current.lastPen = current.tool;
-  localStorage.setItem('tools', JSON.stringify(current));
+  keep('tools', JSON.stringify(current));
   listeners.forEach(f => f());
 }
 export const onTools = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };

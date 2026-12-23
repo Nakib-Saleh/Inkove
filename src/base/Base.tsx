@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, Copy, Eye, ListFilter, Maximize2, Plus, Trash2 } from 'lucide-react';
 import { fieldsOf, nameField, viewsOf } from '../data/bases';
+import { keep } from '../data/keep';
 import { duplicate, useRowsIn } from '../data/library';
 import type { BaseView, Field, Item } from '../data/types';
 import { anchorOf, IconButton, Menu, type Anchor } from '../ui/bits';
@@ -37,7 +38,7 @@ export function Base({ base, small = false, reading, scroller }: { base: Item; s
   // Rows find their new place a moment after a cell is left, so that the tap that left it still lands on the row it was meant for.
   const hold = useCallback((on: boolean) => { clearTimeout(timer.current); if (on) setHeld(true); else timer.current = window.setTimeout(() => setHeld(false), 260); }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const go = (id: string) => { localStorage.setItem(place, id); setAt(id); };
+  const go = (id: string) => { keep(place, id); setAt(id); };
   const open = useCallback((row: Item) => openRow(row.id), []), menuFor = useCallback((row: Item, anchor: Anchor) => setMenu(m => m?.row.id === row.id ? null : { row, anchor }), []);
   const toggle = (what: NonNullable<typeof panel>['what']) => (e: React.MouseEvent<HTMLElement>) => { const anchor = anchorOf(e.currentTarget); setPanel(p => p?.what === what ? null : { what, anchor }); };
   if (!view) return <div className="base-need"><p>This database has no views.</p>{!reading && <button className="plain" onClick={() => go(addView(base, 'table').id)}><Plus size={17} strokeWidth={1.75} />Add a table</button>}</div>;
