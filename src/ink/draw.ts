@@ -1,8 +1,9 @@
 // Draws paper, slides and ink onto a canvas.
-import type { PageRec, Paper, PaperColor, Pattern, Slide } from '../data/types';
-import type { Ink } from './ink';
+import type { PageRec, Paper, PaperColor, Pattern, Slide, StrokeRec } from '../data/types';
+import { isFill, type Ink } from './ink';
 import { pictureBox, pictureOf } from './pictures';
-import { hits, type Box } from './stroke';
+import { edgeOf, isClosed } from './shapes';
+import { hits, type Box, type Path } from './stroke';
 
 export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
   white: { page: '#ffffff', rule: '#dde3ea' },
@@ -78,25 +79,46 @@ function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: S
   ctx.restore();
 }
 
-/** Pictures go under everything and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
+/** Pictures go under everything, then what shapes are filled with, and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
-  const rank = (i: Ink) => i.rec.src ? 0 : i.rec.pen === 'marker' ? 1 : 2;
-  return inks.some(i => rank(i) < 2) ? [0, 1, 2].flatMap(r => inks.filter(i => rank(i) === r)) : inks;
+  const rank = ({ rec }: Ink) => rec.src ? 0 : isFill(rec) ? 1 : rec.pen === 'marker' ? 2 : 3;
+  const all = inks.some(i => i.rec.fill) ? inks.flatMap(i => i.rec.fill && i.rec.size && isClosed(i.rec) ? [i.fill, i] : [i]) : inks;
+  return all.some(i => rank(i) < 3) ? [0, 1, 2, 3].flatMap(r => all.filter(i => rank(i) === r)) : all;
 }
+/** Whether new ink can simply be put on top of what is there. Everything else has something above it. */
+export const goesOnTop = (rec: StrokeRec) => rec.pen !== 'marker' && !rec.src && !rec.fill;
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
+  if (isFill(ink.rec)) { drawFill(t.ctx, ink.rec, paper); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';
   if (marker) markerStyle(ctx, paper);
   ctx.fillStyle = shownColor(ink.rec.color, paper);
   ctx.fill(ink.path(t.res));
   if (marker) { ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
 }
+/** How see-through a tint is. Highlighter is pale already. */
+export const tintOf = (rec: StrokeRec, paper: PaperColor) => rec.pen === 'marker' ? 0.45 : paper === 'dark' ? 0.22 : 0.16;
+export function fillPath(rec: StrokeRec, path: Path) {
+  edgeOf(rec).forEach((p, i) => i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y));
+  path.closePath();
+}
+function drawFill(ctx: CanvasRenderingContext2D, rec: StrokeRec, paper: PaperColor) {
+  const tint = rec.fill === 'tint';
+  ctx.save();
+  if (tint) ctx.globalAlpha = tintOf(rec, paper);
+  ctx.fillStyle = shownColor(tint ? rec.color : rec.fill!, paper);
+  ctx.beginPath(); fillPath(rec, ctx); ctx.fill();
+  ctx.restore();
+}
 /** A picture, or a pale box while it is still loading. */
 function drawPicture(ctx: CanvasRenderingContext2D, ink: Ink) {
   const img = pictureOf(ink.rec.src!), b = pictureBox(ink.rec), w = b.x1 - b.x0, h = b.y1 - b.y0;
-  if (img) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, b.x0, b.y0, w, h); return; }
-  ctx.fillStyle = 'rgba(128,128,128,.12)'; ctx.fillRect(b.x0, b.y0, w, h);
+  const { turn } = ink.rec, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  if (turn) { ctx.save(); ctx.translate(cx, cy); ctx.rotate(turn); ctx.translate(-cx, -cy); }
+  if (img) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, b.x0, b.y0, w, h); }
+  else { ctx.fillStyle = 'rgba(128,128,128,.12)'; ctx.fillRect(b.x0, b.y0, w, h); }
+  if (turn) ctx.restore();
 }
 function markerStyle(ctx: CanvasRenderingContext2D, paper: PaperColor) {
   if (paper === 'dark') ctx.globalAlpha = 0.35; else ctx.globalCompositeOperation = 'multiply';
@@ -121,7 +143,7 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
   const area = clipTo(t, page, box);
   if (area) {
     drawSheet(t, page, area);
-    for (const ink of layered(inks)) if (hits(ink.box, area) && !skip?.has(ink)) drawInk(t, ink, page.paper.color);
+    for (const ink of layered(inks.filter(i => hits(i.box, area) && !skip?.has(i)))) drawInk(t, ink, page.paper.color);
   }
   t.ctx.restore();
 }

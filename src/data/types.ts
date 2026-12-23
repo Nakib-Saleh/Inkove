@@ -85,6 +85,8 @@ export interface StrokeRec {
   pts: Float32Array;
   /** Set for a picture instead of a stroke: the id of the stored file. Its `pts` are two corners. */
   src?: string;
+  /** How far a picture is turned around its middle, in radians. */
+  turn?: number;
   /** A neat shape. Its `pts` are its corners: two for a line or an arrow, the four corners of the box around an oval, and all corners of the others. */
   shape?: Shape;
   /** What a closed shape is filled with: `tint` is its own colour, see-through; anything else is a colour. */
