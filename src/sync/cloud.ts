@@ -5,6 +5,8 @@
 // file. Pictures and PDFs go up once each, named by their contents.
 import { gunzip, gzip, strFromU8, strToU8 } from 'fflate';
 import { device } from './clock';
+import { filesOfPage, filesOfStrokes } from '../data/db';
+import type { BoxRec, PageRec, StickerRec } from '../data/types';
 import { Drive, type DriveFile } from './drive';
 import { wire } from './link';
 import { allMeta, apply, collect, hasFile, keepFile, noteSent, nothing, pendingKeys, readFile, sent, usedFiles, type Applied, type Rec } from './store';
@@ -19,13 +21,19 @@ const MOST = 2_000_000;   // characters of changes in one file, before it is pac
 const kept = (k: string): string[] => { try { return JSON.parse(localStorage.getItem(k) ?? '[]') as string[]; } catch { return []; } };
 const keep = (k: string, v: string[]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* read again next time */ } };
 
+/** An older version of the app skipped kinds of notes it didn't know. After an update, everything in the cloud is read again. */
+const KINDS = '6';
+function known() {
+  try { const same = localStorage.getItem('drive-kinds') === KINDS; if (!same) { localStorage.removeItem('drive-read'); localStorage.setItem('drive-kinds', KINDS); } return same; } catch { return true; }
+}
+
 interface Batch { device: string; recs: Rec[] }
 /** Pictures and PDFs are stored in Drive under their id, with their name and type in a small file beside them. */
 interface FileAbout { name: string; type?: string; password?: string }
 
 export class CloudSync {
   private drive = new Drive();
-  private read = new Set(kept('drive-read'));
+  private read = new Set(known() ? kept('drive-read') : []);
   private allFilesChecked = false;
   /** Shows what came from the cloud. */
   onApplied: (a: Applied) => void = () => {};
@@ -126,7 +134,9 @@ export class CloudSync {
 export function referenced(r: Rec): string[] {
   const v = r.v as { slide?: { file: string }; src?: string; doc?: unknown; jots?: unknown } | undefined;
   if (!v) return [];
-  if (r.k.startsWith('p/')) return v.slide ? [v.slide.file] : [];
+  if (r.k.startsWith('p/')) return filesOfPage(r.v as PageRec);
+  if (r.k.startsWith('b/')) return (r.v as BoxRec).files ?? [];
+  if (r.k.startsWith('k/')) return filesOfStrokes((r.v as StickerRec).strokes);
   if (r.k.startsWith('s/')) return v.src ? [v.src] : [];
   if (r.k.startsWith('d/')) {
     const out = new Set<string>(), walk = (n: unknown) => {

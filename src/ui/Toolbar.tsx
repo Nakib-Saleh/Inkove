@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
-import { INK_COLORS, isPen, MARKER_COLORS, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
+import { INK_COLORS, isPen, MARKER_COLORS, PEN_NAMES, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, Popover, type Anchor } from './bits';
 
 const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
@@ -9,7 +9,7 @@ const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
   { tool: 'marker', label: 'Highlighter', icon: Highlighter }, { tool: 'eraser', label: 'Eraser', icon: Eraser }, { tool: 'lasso', label: 'Select with lasso', icon: Lasso },
   { tool: 'text', label: 'Select text on slides', icon: TextSelect },
 ];
-const labelOf = (pen: Pen) => TOOLS.find(t => t.tool === pen)!.label;
+const labelOf = (pen: Pen) => PEN_NAMES[pen];
 
 export function Swatches({ colors, value, onPick }: { colors: string[]; value: string | null; onPick: (color: string) => void }) {
   const custom = value !== null && !colors.includes(value);

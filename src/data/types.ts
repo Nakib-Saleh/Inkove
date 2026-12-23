@@ -1,12 +1,14 @@
-export type Pen = 'ball' | 'fountain' | 'marker';
-export type Pattern = 'blank' | 'lined' | 'grid' | 'dotted';
+/** `tape` covers what is under it, until it is tapped. */
+export type Pen = 'ball' | 'fountain' | 'brush' | 'pencil' | 'marker' | 'tape';
+export type Pattern = 'blank' | 'lined' | 'grid' | 'dotted' | 'cornell' | 'music';
 export type PaperColor = 'white' | 'cream' | 'dark';
-export interface Paper { pattern: Pattern; color: PaperColor }
+/** `gap` is how far apart the lines are, medium when it is not set. `file` is a stored picture used as paper, for your own paper. */
+export interface Paper { pattern: Pattern; color: PaperColor; gap?: 'narrow' | 'wide'; file?: string }
 
-/** A folder, a handwritten notebook or a typed page in the library. Pages can also be inside pages. */
+/** A folder, a handwritten notebook, a typed page or a database in the library. Pages and notebooks can also be inside pages. The rows of a database are the pages inside it. */
 export interface Item {
   id: string;
-  kind: 'folder' | 'notebook' | 'page';
+  kind: 'folder' | 'notebook' | 'page' | 'base';
   parent: string | null;
   title: string;
   order: number;
@@ -16,10 +18,32 @@ export interface Item {
   trashed: number | null;
   /** Paper used for new pages. Notebooks only. */
   paper?: Paper;
+  /** Size of new pages, when it isn't A4 upright. Notebooks only. */
+  size?: { w: number; h: number };
   /** True for a notebook that was made from a PDF. */
   pdf?: boolean;
   /** Where the pen writes on a typed page. Pages without it write in the page. */
   ink?: InkStyle;
+  /** A template: it is only copied, and shows under Templates instead of in its folder. */
+  template?: true;
+  /**
+   * Details of a database's row. The part after the colon is the id of a field. Each has a name of its own on the item, because
+   * every name on an item is synced separately: a date changed on one device and a status on another both stay. Null when it was cleared.
+   */
+  [detail: `p:${string}`]: Detail | null | undefined;
+  /** The fields and the views of a database, by id. Null when it was deleted. */
+  [field: `f:${string}`]: Field | null | undefined;
+  [view: `v:${string}`]: BaseView | null | undefined;
+}
+export type Detail = string | number | boolean | string[];
+export type FieldKind = 'text' | 'number' | 'choice' | 'choices' | 'date' | 'check' | 'link';
+export interface Choice { id: string; name: string; color: string }
+/** A field of a database. Dates are kept as '2026-12-23', and choices by their id. */
+export interface Field { id: string; name: string; kind: FieldKind; order: number; choices?: Choice[]; width?: number }
+/** One way of looking at a database. `by` is the field that a board is grouped by, or the date that a calendar uses. */
+export interface BaseView {
+  id: string; name: string; kind: 'table' | 'board' | 'calendar'; order: number; by?: string;
+  sort?: { field: string; down?: true }[]; filter?: { field: string; is: 'has' | 'is' | 'not' | 'empty' | 'full' | 'before' | 'after'; value?: Detail }[]; hidden?: string[];
 }
 /** In the empty space between the text, on paper beside it, or on a pad that pops up. */
 export type InkStyle = 'page' | 'beside' | 'popup';
@@ -28,7 +52,13 @@ export type InkStyle = 'page' | 'beside' | 'popup';
 export interface Slide { file: string; page: number; w: number; h: number }
 
 /** One sheet of a notebook. Sizes are in page units: 96 to the inch, so A4 is 794 x 1123. */
-export interface PageRec { id: string; notebook: string; order: number; w: number; h: number; paper: Paper; slide?: Slide }
+export interface PageRec {
+  id: string; notebook: string; order: number; w: number; h: number; paper: Paper; slide?: Slide;
+  /** The name of its bookmark. */
+  mark?: string;
+  /** The page gets longer as it is written on. */
+  grows?: true;
+}
 
 /** An imported PDF or picture, exactly as it was. Its id is made from its contents, so the same file is stored only once. */
 export interface FileRec { id: string; name: string; data: ArrayBuffer; password?: string; type?: string }
@@ -41,7 +71,8 @@ export interface DocRec { id: string; doc: DocJson; files: string[]; jots?: Jot[
 export interface Jot { id: string; pos: number; to: 'word' | 'line' | 'block'; side: boolean; strokes: StrokeRec[] }
 export interface DocJson { type: string; attrs?: Record<string, unknown>; content?: DocJson[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] }
 /** The words on a typed page, for searching, and how it starts, for its cover. `ink` is true when there is handwriting to show there. They can always be made again. */
-export interface TextRec { id: string; text: string; start: string; ink?: boolean }
+/** `links` are the ids of the items that the page links to or shows, and of the notebook pages it shows. */
+export interface TextRec { id: string; text: string; start: string; ink?: boolean; links?: string[] }
 
 /** One pen stroke. `pts` holds x, y and width for every point, in page units. */
 export interface StrokeRec {
@@ -54,7 +85,19 @@ export interface StrokeRec {
   pts: Float32Array;
   /** Set for a picture instead of a stroke: the id of the stored file. Its `pts` are two corners. */
   src?: string;
+  /** A neat shape. Its `pts` are its corners: two for a line or an arrow, the four corners of the box around an oval, and all corners of the others. */
+  shape?: Shape;
+  /** What a closed shape is filled with: `tint` is its own colour, see-through; anything else is a colour. */
+  fill?: string;
+  /** Where a tap on it goes: `#/notebook/<id>/<page>`, `#/page/<id>` or a web address. */
+  link?: string;
 }
+export type Shape = 'line' | 'arrow' | 'ellipse' | 'polygon';
+
+/** Typed text on a notebook page. x, y and w are in page units, and it is as tall as the text needs: `h` is how tall that was last. */
+export interface BoxRec { id: string; page: string; order: number; x: number; y: number; w: number; h: number; doc: DocJson; text: string; files?: string[] }
+/** Handwriting, shapes and pictures kept to be used again. The strokes start at (0, 0). */
+export interface StickerRec { id: string; order: number; w: number; h: number; strokes: StrokeRec[] }
 
 export const A4 = { w: 794, h: 1123 };
 export const newId = () => crypto.randomUUID();

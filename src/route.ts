@@ -2,12 +2,13 @@
 // where you left off.
 import { useSyncExternalStore } from 'react';
 
-export type Route = { at: 'folder'; id: string | null } | { at: 'notebook' | 'page'; id: string } | { at: 'trash' };
+/** `page` is a page of a notebook to go to. */
+export type Route = { at: 'folder'; id: string | null } | { at: 'notebook'; id: string; page?: string } | { at: 'page' | 'base'; id: string } | { at: 'trash' };
 const parse = (hash: string): Route => {
-  const [, at, id] = hash.split('/');
-  return (at === 'notebook' || at === 'page') && id ? { at, id } : at === 'folder' && id ? { at, id } : at === 'trash' ? { at } : { at: 'folder', id: null };
+  const [, at, id, page] = hash.split('/');
+  return at === 'notebook' && id ? { at, id, ...(page && { page }) } : (at === 'page' || at === 'base') && id ? { at, id } : at === 'folder' && id ? { at, id } : at === 'trash' ? { at } : { at: 'folder', id: null };
 };
-export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}` : '#/';
+export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}${r.at === 'notebook' && r.page ? `/${r.page}` : ''}` : '#/';
 export const go = (r: Route) => { location.hash = link(r); };
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');

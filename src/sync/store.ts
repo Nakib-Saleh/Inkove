@@ -3,9 +3,9 @@
 // Folders, notebook pages and strokes simply take the latest change. Typed pages count their versions
 // on each device: a version that includes this one replaces it, and two versions made apart from
 // each other are merged, so that what was written on both is kept.
-import { database, save, SYNCED, type Base, type Fields, type Meta, type Synced, type Tx, type Versions } from '../data/db';
+import { database, filesOfPage, filesOfStrokes, save, SYNCED, type Base, type Fields, type Meta, type Synced, type Tx, type Versions } from '../data/db';
 import { docWithInk, jotsWithInk, recordFor, textFor } from '../data/docs';
-import type { DocJson, Item, Jot, PageRec, StrokeRec } from '../data/types';
+import type { BoxRec, DocJson, Item, Jot, PageRec, StickerRec, StrokeRec } from '../data/types';
 import { device, see, tick } from './clock';
 import { mergePage, type PageVersion } from './merge';
 
@@ -27,7 +27,7 @@ const within = (inner: Versions, outer: Versions) => { const c = compare(outer, 
 const size = (v: Versions) => Object.values(v).reduce((a, b) => a + b, 0);
 
 /* ---------- reading ---------- */
-const STORE_LIST = ['meta', 'items', 'pages', 'strokes', 'docs'] as const;
+const STORE_LIST = ['meta', 'items', 'pages', 'strokes', 'docs', 'boxes', 'stickers'] as const;
 /** The current state of these records, ready to send. */
 export async function collect(keys: string[]): Promise<Rec[]> {
   const tx = (await database()).transaction(STORE_LIST), out: Rec[] = [];
@@ -98,6 +98,9 @@ export interface Applied {
   items: Item[]; itemsGone: string[];
   pages: PageRec[]; pagesGone: PageRec[];
   strokes: StrokeRec[]; strokesGone: { id: string; page: string }[];
+  /** Typed text on notebook pages. */
+  boxes: BoxRec[]; boxesGone: { id: string; page: string }[];
+  stickers: StickerRec[]; stickersGone: string[];
   docs: { id: string; doc: DocJson; jots: Jot[]; w: string }[]; docsGone: string[];
   /** Merged versions made here, which the other devices need. */
   made: string[];
@@ -108,7 +111,7 @@ export interface Applied {
   /** Pictures and PDFs that have just come. */
   files: string[];
 }
-export const nothing = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] });
+export const nothing = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] });
 const inked = (s: StrokeRec): StrokeRec => ({ ...s, pts: Float32Array.from(s.pts) });
 const pageOf = (v: unknown): PageVersion => { const p = v as PageVersion; return { doc: docWithInk(p.doc), jots: jotsWithInk(p.jots ?? []) }; };
 
@@ -124,7 +127,7 @@ export async function apply(recs: Rec[], merger = true, live: LiveNow = () => nu
   const out = nothing();
   if (!recs.length) return out;
   let failed: unknown = null;
-  const ok = await save(['meta', 'items', 'pages', 'strokes', 'docs', 'texts', 'bases', 'files'], tx => {
+  const ok = await save(['meta', 'items', 'pages', 'strokes', 'docs', 'texts', 'bases', 'files', 'boxes', 'stickers'], tx => {
     const run = async () => {
       const meta = tx.objectStore('meta'), files = new Set<string>();
       for (const r of recs) {
@@ -156,13 +159,17 @@ export async function apply(recs: Rec[], merger = true, live: LiveNow = () => nu
             if (store === 'items') { out.itemsGone.push(id); void tx.objectStore('texts').delete(id); }
             else if (store === 'pages' && old) out.pagesGone.push(old as PageRec);
             else if (store === 'strokes' && old) out.strokesGone.push({ id, page: (old as StrokeRec).page });
+            else if (store === 'boxes' && old) out.boxesGone.push({ id, page: (old as BoxRec).page });
+            else if (store === 'stickers') out.stickersGone.push(id);
             else if (store === 'docs') { out.docsGone.push(id); void tx.objectStore('texts').delete(id); }
             continue;
           }
           void meta.put({ k: r.k, c: r.c, ...(r.n && { v: r.n }), ...(r.f && { f: r.f, s: r.v as Record<string, unknown> }) });
           if (store === 'items') { const v = r.v as Item; void tx.objectStore('items').put(v); out.items.push(v); }
-          else if (store === 'pages') { const v = r.v as PageRec; void tx.objectStore('pages').put(v); out.pages.push(v); if (v.slide) files.add(v.slide.file); }
+          else if (store === 'pages') { const v = r.v as PageRec; void tx.objectStore('pages').put(v); out.pages.push(v); filesOfPage(v).forEach(f => files.add(f)); }
           else if (store === 'strokes') { const v = inked(r.v as StrokeRec); void tx.objectStore('strokes').put(v); out.strokes.push(v); if (v.src) files.add(v.src); }
+          else if (store === 'boxes') { const v = r.v as BoxRec; void tx.objectStore('boxes').put(v); out.boxes.push(v); v.files?.forEach(f => files.add(f)); }
+          else if (store === 'stickers') { const s = r.v as StickerRec, v = { ...s, strokes: s.strokes.map(inked) }; void tx.objectStore('stickers').put(v); out.stickers.push(v); filesOfStrokes(v.strokes).forEach(f => files.add(f)); }
           else if (store === 'docs') { const v = pageOf(r.v); void meta.put({ k: r.k, c: r.c, w: r.c, ...(r.n && { v: r.n }) }); putDoc(tx, id, v, r.c, out, files); addBase(tx, id, { v: r.n ?? {}, ...v }, await tx.objectStore('bases').get(id)); }
           continue;
         }
@@ -222,7 +229,9 @@ export async function keepFile(rec: { id: string; name: string; data: ArrayBuffe
 /** Every picture and PDF that something here shows. */
 export async function usedFiles(): Promise<Set<string>> {
   const db = await database(), out = new Set<string>();
-  for (const p of await db.getAll('pages')) if (p.slide) out.add(p.slide.file);
+  for (const p of await db.getAll('pages')) filesOfPage(p).forEach(f => out.add(f));
+  for (const b of await db.getAll('boxes')) b.files?.forEach(f => out.add(f));
+  for (const s of await db.getAll('stickers')) filesOfStrokes(s.strokes).forEach(f => out.add(f));
   for (const d of await db.getAll('docs')) for (const f of d.files) out.add(f);
   const tx = db.transaction('strokes');
   for (let at = await tx.store.openCursor(); at; at = await at.continue()) if (at.value.src) out.add(at.value.src);

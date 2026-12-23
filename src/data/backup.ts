@@ -1,15 +1,16 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
-import { database, pagesOf, save, saved, strokesOf } from './db';
+import { boxesOf, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
-import { newId, type DocRec, type FileRec, type Item, type PageRec, type StrokeRec } from './types';
+import { newId, type BoxRec, type DocRec, type FileRec, type Item, type PageRec, type StickerRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
-const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 5;   // 2 added PDFs, 3 typed pages and pictures, 4 handwriting on typed pages, 5 pictures placed like handwriting
+const FORMAT = 'inkove-backup', OLD_FORMAT = 'interleaf-backup', VERSION = 6;   // 2 added PDFs, 3 typed pages and pictures, 4 handwriting on typed pages, 5 pictures placed like handwriting, 6 typed text on notebook pages, stickers, own paper and databases
 type PlainStroke = Omit<StrokeRec, 'pts' | 'page'> & { pts: number[] };
-interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[] }
+interface Contents { format: string; version: number; made: string; items: Item[]; pages: PageRec[]; files?: Omit<FileRec, 'data'>[]; boxes?: BoxRec[]; stickers?: PlainSticker[] }
+type PlainSticker = Omit<StickerRec, 'strokes'> & { strokes: PlainStroke[] }
 
 const plain = ({ page: _, pts, ...rest }: StrokeRec): PlainStroke => ({ ...rest, pts: Array.from(pts, v => Math.round(v * 1000) / 1000) });
 
@@ -27,7 +28,8 @@ export async function makeBackup(): Promise<Blob> {
     const entry = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
     zip.add(entry); entry.push(data, true);
   };
-  const pictures = new Set<string>();
+  const pictures = new Set<string>(), boxes: BoxRec[] = [], stickers = await db.getAll('stickers');
+  for (const s of stickers) filesOfStrokes(s.strokes).forEach(f => pictures.add(f));
   for (const i of items) if (i.kind === 'page') {
     const rec = await db.get('docs', i.id);
     if (!rec) continue;
@@ -39,6 +41,8 @@ export async function makeBackup(): Promise<Blob> {
   for (const [i, p] of pages.entries()) {
     const strokes = await strokesOf(p.id);
     for (const s of strokes) if (s.src) pictures.add(s.src);
+    if (p.paper.file) pictures.add(p.paper.file);
+    for (const b of await boxesOf(p.id)) { boxes.push(b); b.files?.forEach(f => pictures.add(f)); }
     if (strokes.length) add(`ink/${p.id}.json`, strToU8(JSON.stringify(strokes.map(plain))));
     if (i % 20 === 19) { seal(); await new Promise(r => setTimeout(r)); }   // let the screen update
   }
@@ -50,7 +54,7 @@ export async function makeBackup(): Promise<Blob> {
     add(placeOf(id, pictures.has(id)), new Uint8Array(data), false);
     seal();
   }
-  const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files };
+  const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files, boxes, stickers: stickers.map(s => ({ ...s, strokes: s.strokes.map(plain) })) };
   add('library.json', strToU8(JSON.stringify(head, null, 1)));
   zip.end(); seal();
   if (problem) throw problem as Error;
@@ -94,11 +98,11 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   await saved();
   const db = await database(), here = new Map((await db.getAll('items')).map(i => [i.id, i]));
   const result: Restored = { added: 0, copies: 0, same: 0 };
-  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [];
+  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [], boxes: BoxRec[] = [];
   const known = new Set([...here.keys(), ...head.items.map(i => i.id)]);
   for (const item of head.items) {
     const existing = here.get(item.id), parent = item.parent && known.has(item.parent) ? item.parent : null;
-    if (item.kind === 'folder') {
+    if (item.kind === 'folder' || item.kind === 'base') {
       if (!existing) { items.push({ ...item, parent }); result.added++; }
       continue;
     }
@@ -112,16 +116,16 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       if (existing) result.copies++; else result.added++;
       continue;
     }
-    const itsPages = head.pages.filter(p => p.notebook === item.id);
+    const itsPages = head.pages.filter(p => p.notebook === item.id), itsBoxes = (head.boxes ?? []).filter(b => itsPages.some(p => p.id === b.page));
     const ink = new Map<string, PlainStroke[]>();
     for (const p of itsPages) {
       const f = files.get(`ink/${p.id}.json`);
       ink.set(p.id, f ? JSON.parse(strFromU8(await f())) as PlainStroke[] : []);
     }
-    if (existing && await sameInk(item.id, itsPages, ink)) { result.same++; continue; }
+    if (existing && await sameInk(item.id, itsPages, ink, itsBoxes)) { result.same++; continue; }
     if (!existing) {
       items.push({ ...item, parent });
-      pages.push(...itsPages);
+      pages.push(...itsPages); boxes.push(...itsBoxes);
       for (const p of itsPages) for (const s of ink.get(p.id)!) strokes.push({ ...s, page: p.id, pts: Float32Array.from(s.pts) });
       result.added++;
     } else {
@@ -131,11 +135,14 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
         const page = { ...p, id: newId(), notebook: id };
         pages.push(page);
         for (const s of ink.get(p.id)!) strokes.push({ ...s, id: newId(), page: page.id, pts: Float32Array.from(s.pts) });
+        for (const b of itsBoxes) if (b.page === p.id) boxes.push({ ...b, id: newId(), page: page.id });
       }
       result.copies++;
     }
   }
-  const pictures = new Set([...records.flatMap(d => d.files), ...strokes.flatMap(s => s.src ? [s.src] : [])]);
+  const stickers: StickerRec[] = [];
+  for (const s of head.stickers ?? []) if (!await db.getKey('stickers', s.id)) stickers.push({ ...s, strokes: s.strokes.map(x => ({ ...x, page: '', pts: Float32Array.from(x.pts) })) });
+  const pictures = new Set([...records.flatMap(d => d.files), ...filesOfStrokes(strokes), ...stickers.flatMap(s => filesOfStrokes(s.strokes)), ...boxes.flatMap(b => b.files ?? []), ...pages.flatMap(p => p.paper.file ?? [])]);
   // PDFs and pictures first, one by one. If something fails later, they are only extra files that no page shows.
   const about = new Map(head.files?.map(f => [f.id, f]));
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
@@ -144,7 +151,9 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
     const rec: FileRec = { name: 'PDF', ...about.get(id), id, data: (await f()).slice().buffer as ArrayBuffer };
     if (!await save(['files'], tx => { void tx.objectStore('files').put(rec); })) throw new Error('The backup could not be saved on this device. Nothing was changed.');
   }
-  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts'], tx => {
+  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts', 'boxes', 'stickers'], tx => {
+    for (const b of boxes) void tx.objectStore('boxes').put(b);
+    for (const s of stickers) void tx.objectStore('stickers').put(s);
     for (const d of records) { void tx.objectStore('docs').put(d); void tx.objectStore('texts').put(textFor(d.id, d.doc)); }
     for (const i of items) void tx.objectStore('items').put(i);
     for (const p of pages) void tx.objectStore('pages').put(p);
@@ -156,13 +165,15 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
 }
 
 // Strokes never change once written, so the same ids in the same places mean the same notebook.
-async function sameInk(notebook: string, pages: PageRec[], ink: Map<string, PlainStroke[]>) {
+async function sameInk(notebook: string, pages: PageRec[], ink: Map<string, PlainStroke[]>, boxes: BoxRec[]) {
   const mine = await pagesOf(notebook);
-  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => [p.id, p.paper.pattern, p.paper.color, p.w, p.h, p.slide?.file, p.slide?.page].join(':')).join();
+  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => [p.id, p.paper.pattern, p.paper.color, p.paper.gap, p.paper.file, p.mark, p.w, p.h, p.slide?.file, p.slide?.page].join(':')).join();
   if (key(mine) !== key(pages)) return false;
   for (const p of mine) {
     const ids = new Set((await strokesOf(p.id)).map(s => s.id)), theirs = ink.get(p.id)!;
     if (ids.size !== theirs.length || theirs.some(s => !ids.has(s.id))) return false;
+    const typed = (list: BoxRec[]) => JSON.stringify([...list].sort((a, b) => a.order - b.order).map(b => [b.id, b.x, b.y, b.w, b.doc]));
+    if (typed(await boxesOf(p.id)) !== typed(boxes.filter(b => b.page === p.id))) return false;
   }
   return true;
 }

@@ -181,7 +181,7 @@ describe('pictures placed like handwriting', () => {
     const { db, src, page } = await withPicture(), before = await strokesOf(page);
     const backup = await makeBackup(), files = unzipSync(new Uint8Array(await backup.arrayBuffer()));
     expect(Object.keys(files)).toContain(`pictures/${src}`);
-    expect(JSON.parse(strFromU8(files['library.json'])).version).toBe(5);
+    expect(JSON.parse(strFromU8(files['library.json'])).version).toBe(6);
     await clear(); await db.clear('files');
     expect(await restoreBackup(backup)).toEqual({ added: 1, copies: 0, same: 0 });
     expect(await strokesOf(page)).toEqual(before);

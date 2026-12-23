@@ -1,5 +1,5 @@
 // Draws paper, slides and ink onto a canvas.
-import type { PageRec, Paper, PaperColor, Slide } from '../data/types';
+import type { PageRec, Paper, PaperColor, Pattern, Slide } from '../data/types';
 import type { Ink } from './ink';
 import { pictureBox, pictureOf } from './pictures';
 import { hits, type Box } from './stroke';
@@ -10,7 +10,7 @@ export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
   dark: { page: '#202124', rule: '#3b3d42' },
 };
 export const EDGE = '#c9ced6';
-export const RULE_GAP = { lined: 28, grid: 19, dotted: 19, blank: 0 };
+export const RULE_GAP: Record<Pattern, number> = { lined: 28, grid: 19, dotted: 19, blank: 0, cornell: 28, music: 0 };
 
 /** Where a page sits on a canvas: `res` canvas pixels per page unit, starting at (x, y). */
 export interface Target {

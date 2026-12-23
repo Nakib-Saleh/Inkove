@@ -1,7 +1,7 @@
 // Everything is stored on the device, one record per folder, page and stroke. Saving a stroke
 // writes only that stroke, so a full notebook saves as fast as an empty one.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
-import type { DocRec, FileRec, Item, PageRec, StrokeRec, TextRec, ThumbRec } from './types';
+import type { BoxRec, DocRec, FileRec, Item, PageRec, StickerRec, StrokeRec, TextRec, ThumbRec } from './types';
 import { device, tick } from '../sync/clock';
 
 /**
@@ -30,11 +30,13 @@ interface Schema extends DBSchema {
   texts: { key: string; value: TextRec };
   meta: { key: string; value: Meta; indexes: { pending: number } };
   bases: { key: string; value: Base };
+  boxes: { key: string; value: BoxRec; indexes: { page: string } };
+  stickers: { key: string; value: StickerRec };
 }
-export type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts' | 'meta' | 'bases';
+export type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts' | 'meta' | 'bases' | 'boxes' | 'stickers';
 export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
 /** The kinds of records that are synced, and the short names used for them. */
-export const SYNCED = { items: 'i', pages: 'p', strokes: 's', docs: 'd' } as const;
+export const SYNCED = { items: 'i', pages: 'p', strokes: 's', docs: 'd', boxes: 'b', stickers: 'k' } as const;
 export type Synced = keyof typeof SYNCED;
 export const isSynced = (store: string): store is Synced => store in SYNCED;
 
@@ -43,7 +45,7 @@ const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
 /** What to do when another tab has a different version of the app open. */
 export const otherTab = { mustClose: () => {}, isNewer: () => {} };
-export const database = () => opened ??= openDB<Schema>(NAME, 5, {
+export const database = () => opened ??= openDB<Schema>(NAME, 6, {
   async upgrade(db, old, _, tx) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
@@ -59,6 +61,10 @@ export const database = () => opened ??= openDB<Schema>(NAME, 5, {
       db.createObjectStore('texts', { keyPath: 'id' });
     }
     // 4 only added handwriting to typed pages. The number keeps older versions of the app from opening them, since they would lose it.
+    if (old < 6) {   // typed text on notebook pages, and stickers. Made before the next step, which looks at every store
+      db.createObjectStore('boxes', { keyPath: 'id' }).createIndex('page', 'page');
+      db.createObjectStore('stickers', { keyPath: 'id' });
+    }
     if (old < 5) {
       db.createObjectStore('meta', { keyPath: 'k' }).createIndex('pending', 'p');
       db.createObjectStore('bases', { keyPath: 'id' });
@@ -170,3 +176,10 @@ export const pagesOf = async (notebook: string) =>
   (await (await database()).getAllFromIndex('pages', 'notebook', notebook)).sort((a, b) => a.order - b.order);
 export const strokesOf = async (page: string) =>
   (await (await database()).getAllFromIndex('strokes', 'page', page)).sort((a, b) => a.order - b.order);
+/** The typed text on a notebook page. */
+export const boxesOf = async (page: string) =>
+  (await (await database()).getAllFromIndex('boxes', 'page', page)).sort((a, b) => a.order - b.order);
+
+/** The stored files that a record shows, so that they are kept, synced and backed up with it. */
+export const filesOfPage = (p: PageRec) => [p.slide?.file, p.paper.file].filter(f => !!f) as string[];
+export const filesOfStrokes = (list: StrokeRec[]) => list.flatMap(s => s.src ? [s.src] : []);

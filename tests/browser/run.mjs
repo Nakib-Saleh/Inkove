@@ -23,7 +23,7 @@ const pairs = ['sync', 'cloud'];
 const busy = ['together'];
 const names = only.length ? only : [...all, ...pairs, ...busy, ...timed];
 // The ones that measure speed run after the others, so that they do not measure each other's work.
-let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n) && !busy.includes(n)), 8);
+let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n) && !busy.includes(n)), Number(process.env.AT_ONCE) || 8);
 failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some(Boolean) || failed;
 for (const name of names.filter(n => busy.includes(n))) failed = await run(name) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close

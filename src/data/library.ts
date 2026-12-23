@@ -1,6 +1,6 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { database, pagesOf, save, saved } from './db';
+import { boxesOf, database, filesOfPage, filesOfStrokes, pagesOf, save, saved } from './db';
 import { onRemote } from '../sync/events';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
@@ -141,14 +141,17 @@ export async function destroy(ids: string[]) {
   const gone = [...new Set(ids.flatMap(id => withContents(id)))].map(i => i.id);
   const db = await database();
   const pages = (await Promise.all(gone.map(pagesOf))).flat();
-  const strokes = (await Promise.all(pages.map(p => db.getAllKeysFromIndex('strokes', 'page', p.id)))).flat();
-  const ok = await save(['items', 'pages', 'strokes', 'files', 'thumbs', 'docs', 'texts'], tx => {
+  const [strokes, boxes] = await Promise.all((['strokes', 'boxes'] as const).map(async s => (await Promise.all(pages.map(p => db.getAllKeysFromIndex(s, 'page', p.id)))).flat()));
+  const ok = await save(['items', 'pages', 'strokes', 'files', 'thumbs', 'docs', 'texts', 'boxes', 'stickers'], tx => {
     for (const id of gone) { void tx.objectStore('items').delete(id); void tx.objectStore('docs').delete(id); void tx.objectStore('texts').delete(id); }
     for (const p of pages) void tx.objectStore('pages').delete(p.id);
     for (const s of strokes) void tx.objectStore('strokes').delete(s);
+    for (const b of boxes) void tx.objectStore('boxes').delete(b);
     // PDFs and pictures go too, once nothing shows them.
     void tx.objectStore('pages').getAll().then(async left => {
-      const used = new Set(left.map(p => p.slide?.file));
+      const used = new Set(left.flatMap(filesOfPage));
+      for (const b of await tx.objectStore('boxes').getAll()) for (const f of b.files ?? []) used.add(f);
+      for (const s of await tx.objectStore('stickers').getAll()) for (const f of filesOfStrokes(s.strokes)) used.add(f);
       for (const d of await tx.objectStore('docs').getAll()) for (const f of d.files) used.add(f);
       for (let at = await tx.objectStore('strokes').openCursor(); at; at = await at.continue()) if (at.value.src) used.add(at.value.src);   // pictures on notebook pages
       for (const id of await tx.objectStore('files').getAllKeys()) if (!used.has(id)) {
@@ -171,13 +174,14 @@ export async function duplicate(id: string) {
   const copy: Item = { ...source, id: newId(), title: `${source.title || 'Untitled'} (copy)`, order: now, created: now, updated: now };
   const ids = new Map(pages.map(p => [p.id, newId()]));
   const strokes = (await Promise.all(pages.map(p => db.getAllFromIndex('strokes', 'page', p.id)))).flat();
-  const [doc, text] = await Promise.all([db.get('docs', id), db.get('texts', id)]);
-  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts'], tx => {
+  const [doc, text] = await Promise.all([db.get('docs', id), db.get('texts', id)]), boxes = (await Promise.all(pages.map(p => boxesOf(p.id)))).flat();
+  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts', 'boxes'], tx => {
     void tx.objectStore('items').put(copy);
     if (doc) void tx.objectStore('docs').put({ ...doc, id: copy.id });
     if (text) void tx.objectStore('texts').put({ ...text, id: copy.id });
     for (const p of pages) void tx.objectStore('pages').put({ ...p, id: ids.get(p.id)!, notebook: copy.id });
     for (const s of strokes) void tx.objectStore('strokes').put({ ...s, id: newId(), page: ids.get(s.page)! });
+    for (const b of boxes) void tx.objectStore('boxes').put({ ...b, id: newId(), page: ids.get(b.page)! });
   });
   if (!ok) return;
   items.set(copy.id, copy);
