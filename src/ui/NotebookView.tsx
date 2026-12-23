@@ -24,6 +24,18 @@ import { Toolbar } from './Toolbar';
 import type { TextUndo } from './Typing';
 import { cameFrom, instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
+import { pair, usedHere } from './side';
+
+/** Puts what is chosen into the typed page beside the notebook, at its cursor: a window onto that part of the page, live. */
+function putInPage(doc: Notebook, s: Surface) {
+  const part = s.chosenPart(), EDGE = 16;
+  if (!part || !pair.put) return;
+  const p = doc.page(part.page), b = part.box;
+  if (!p) return;
+  pair.put({ book: doc.id, page: p.id, area: { x0: Math.max(0, b.x0 - EDGE), y0: Math.max(0, b.y0 - EDGE), x1: Math.min(p.w, b.x1 + EDGE), y1: Math.min(p.h, b.y1 + EDGE) } });
+  s.clearSelection();
+  notify('Put in the page, live: what changes here shows there too.');
+}
 
 const Stickers = part(() => import('./Stickers'));
 
@@ -40,7 +52,8 @@ function holdKeyboard() {
 /** Pages side by side, one at a time. A choice for this device. */
 const isAcross = () => localStorage.getItem('pages-across') === '1';
 
-export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
+/** `beside`: open beside a typed page. */
+export function NotebookView({ id, lead, beside = false }: { id: string; lead: React.ReactNode; beside?: boolean }) {
   useItems();
   const item = getItem(id), [doc, setDoc] = useState<Notebook | null>(null), [failed, setFailed] = useState(false), [round, setRound] = useState(0);
   // A PDF that came from another device after the notebook was opened: draw its slides now.
@@ -54,7 +67,7 @@ export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }
   }, [id]);
   if (!item || inTrash(item)) return <Missing />;
   if (failed) return <div className="page"><div className="empty"><p>This notebook could not be opened. Your notes are still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
-  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} /> : <div className="desk" />;
+  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} beside={beside} /> : <div className="desk" />;
 }
 
 function readPlace(id: string): { page: string; offset: number } | null {
@@ -77,7 +90,7 @@ function placeIn(doc: Notebook, route: Route) {
   return null;
 }
 
-function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.ReactNode }) {
+function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: React.ReactNode; beside: boolean }) {
   const host = useRef<HTMLDivElement>(null), surface = useRef<Surface | null>(null);
   const [state, setState] = useState<SurfaceState | null>(null), [, refresh] = useReducer((n: number) => n + 1, 0);
   const [overview, setOverview] = useState<PagesTab | null>(null), [shelf, setShelf] = useState(false), route = useRoute(), { tool } = useTools(), [paper, setPaper] = useState<Anchor | null>(null);
@@ -114,6 +127,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     const closed = opened({ id: doc.id, where: () => s.position(), show: at => { if (doc.page(at.page!)) s.jumpTo({ page: at.page!, offset: at.offset }); } });
     const remember = () => { const at = s.position(); if (at) keep(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
+      if (!usedHere(host.current)) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
       if (s.reading) {   // only looking around
@@ -142,6 +156,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     };
     // Pictures from other apps, or handwriting copied here
     const paste = (e: ClipboardEvent) => {
+      if (!usedHere(host.current)) return;
       if (e.target instanceof HTMLElement && e.target.matches('input, textarea') || document.querySelector('dialog[open]') || s.reading) return;
       const { pictures, ink } = pasted(e.clipboardData);
       if (pictures.length) void addPictures(pictures, s);
@@ -189,7 +204,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         </div>}
         {state?.tape && (reading || tool === 'tape') && <TapeButtons on={tape} />}
         {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
-        {state && !reading && <SelectionBar state={state} s={s} />}
+        {state && !reading && <SelectionBar state={state} s={s} onPut={beside ? () => putInPage(doc, s()) : undefined} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && findable && <FindBar start={words} doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
         {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}
@@ -238,8 +253,8 @@ function WordsBar({ words, s }: { words: NonNullable<SurfaceState['words']>; s: 
   );
 }
 
-function SelectionBar({ state, s }: { state: SurfaceState; s: () => Surface }) {
+function SelectionBar({ state, s, onPut }: { state: SurfaceState; s: () => Surface; onPut?: () => void }) {
   const { tool } = useTools();
   if (!state.selection) return tool === 'lasso' && state.clipboard ? <PasteButton onPaste={() => s().paste()} /> : null;
-  return <Chosen sel={state.selection} act={s} />;
+  return <Chosen sel={state.selection} act={s} onPut={onPut} />;
 }

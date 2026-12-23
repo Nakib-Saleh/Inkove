@@ -3,13 +3,13 @@
 import { useSyncExternalStore } from 'react';
 import { keep } from './data/keep';
 
-/** `page` is a page of a notebook to go to. */
-export type Route = { at: 'folder'; id: string | null } | { at: 'notebook'; id: string; page?: string } | { at: 'page' | 'base'; id: string } | { at: 'trash' };
+/** `page` is a page of a notebook to go to. `book` is a notebook that is open beside a typed page. */
+export type Route = { at: 'folder'; id: string | null } | { at: 'notebook'; id: string; page?: string } | { at: 'page'; id: string; book?: string } | { at: 'base'; id: string } | { at: 'trash' };
 const parse = (hash: string): Route => {
-  const [, at, id, page] = hash.split('/');
-  return at === 'notebook' && id ? { at, id, ...(page && { page }) } : (at === 'page' || at === 'base') && id ? { at, id } : at === 'folder' && id ? { at, id } : at === 'trash' ? { at } : { at: 'folder', id: null };
+  const [, at, id, page, book] = hash.split('/');
+  return at === 'notebook' && id ? { at, id, ...(page && { page }) } : at === 'page' && id ? { at, id, ...(page === 'with' && book && { book }) } : at === 'base' && id ? { at, id } : at === 'folder' && id ? { at, id } : at === 'trash' ? { at } : { at: 'folder', id: null };
 };
-export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}${r.at === 'notebook' && r.page ? `/${r.page}` : ''}` : '#/';
+export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}${r.at === 'notebook' && r.page ? `/${r.page}` : r.at === 'page' && r.book ? `/with/${r.book}` : ''}` : '#/';
 export const go = (r: Route) => { location.hash = link(r); };
 /** Opens something from a link on `from`, which is remembered for the way back. `at` is the place in a notebook that Back returns to. */
 export function follow(r: Route, from: string, at?: unknown) {
@@ -24,7 +24,7 @@ export const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
 // Loading the app again stays where you were in the notebook, instead of going to the page in the address once more.
-else if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') history.replaceState({ ...history.state as object, at: undefined }, '', location.hash.split('/').slice(0, 3).join('/'));
+else if (location.hash.startsWith('#/notebook/') && (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') history.replaceState({ ...history.state as object, at: undefined }, '', location.hash.split('/').slice(0, 3).join('/'));
 let current = parse(location.hash), here = location.hash, before = '';
 const listeners = new Set<() => void>();
 function moved() {
@@ -40,6 +40,9 @@ export const placeLeft = () => (history.state as { at?: { page: string; offset: 
 /** Shows something else in place of what the address says. The way back stays the same. */
 export function instead(r: Route) { history.replaceState(history.state, '', link(r)); moved(); }
 export const routeNow = () => current;
+/** Opens a notebook beside a typed page. Back closes it again, and the way back from the page stays as it was. */
+export function beside(page: string, book: string) { history.pushState({ ...history.state as object, beside: true }, '', link({ at: 'page', id: page, book })); moved(); }
+export function closeBeside(page: string) { if ((history.state as { beside?: boolean } | null)?.beside) history.back(); else instead({ at: 'page', id: page }); }
 export const useRoute = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => current);
 
 /** Where a row of a database was opened: in the database itself, or in a page that shows it. */

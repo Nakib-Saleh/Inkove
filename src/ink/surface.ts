@@ -1397,6 +1397,8 @@ export class Surface {
   refill(fill: string) { this.restyle(r => refilled(r, fill)); }
   /** The chosen strokes, for a picture of them. */
   chosenStrokes() { return this.selected?.inks.map(i => i.rec) ?? []; }
+  /** What is chosen, as a part of its page. */
+  chosenPart() { const s = this.selected; return s && !this.lifted ? { page: s.page, box: s.box } : null; }
   remove() {
     if (!this.selected) return;
     const old = this.selected.inks;

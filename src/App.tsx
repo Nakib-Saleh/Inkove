@@ -6,6 +6,7 @@ import { IconButton, Overlays, part } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { nameOf } from './ui/items';
 import { NotebookView } from './ui/NotebookView';
+import { Beside } from './ui/Beside';
 import { addFiles } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Settings } from './ui/Settings';
@@ -72,9 +73,12 @@ export function App() {
   return (
     <div className={`app ${side ? 'with-side' : ''}`}>
       {side && <><Sidebar onClose={() => show(false)} onSearch={() => setSearch(true)} onSettings={() => setSettings(true)} onPick={picked} /><div className="shade" onClick={() => setSide(false)} /></>}
-      <main>
+      <main className={route.at === 'page' && route.book ? 'pair' : undefined}>
         {route.at === 'notebook' ? <NotebookView id={route.id} lead={lead} />
-          : route.at === 'page' ? <Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense>
+          : route.at === 'page' ? <>
+            <div className="pane page-pane"><Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense></div>
+            {route.book && <Beside page={route.id} book={route.book} />}
+          </>
           : route.at === 'base' ? <Suspense fallback={null}><BaseView id={route.id} lead={lead} /></Suspense>
           : <div className="scroll">{lead && <div className="corner">{lead}</div>}{route.at === 'trash' ? <Trash /> : <Folder key={route.id} id={route.id} />}</div>}
       </main>

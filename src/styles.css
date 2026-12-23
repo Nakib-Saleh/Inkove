@@ -34,6 +34,31 @@ input:not([type]), input[type=search] {
 
 .app { display: flex; height: 100%; }
 main { flex: 1; min-width: 0; height: 100%; }
+/* A notebook beside a typed page: they share the screen, or on a narrower one the notebook slides over part of the page. */
+main.pair { display: flex; position: relative; }
+main > .pane { height: 100%; min-width: 0; }
+main.pair > .pane { position: relative; }
+main.pair > .page-pane { flex: 0 0 var(--split, 50%); }
+main.pair > .book-pane { flex: 1; border-left: 1px solid var(--line); }
+.divider { position: absolute; top: calc(51px + env(safe-area-inset-top)); bottom: 0; left: var(--split, 50%); width: 40px; margin-left: -20px; z-index: 30; cursor: col-resize; touch-action: none; -webkit-user-select: none; user-select: none; }
+.divider::before, .divider > i { content: ''; position: absolute; top: 0; bottom: 0; left: 19px; width: 3px; border-radius: 2px; }
+.divider:hover::before { background: var(--line); }
+.divider > i { background: var(--blue); }
+.pane-shade { display: none; }
+@media (max-width: 999px) {
+  main.pair > .page-pane { flex: 1; }
+  main.pair > .book-pane { position: absolute; top: 0; right: 0; bottom: 0; width: max(65%, 420px); max-width: 100%; z-index: 40; background: var(--bg); box-shadow: var(--shadow); animation: slide-over .2s ease-out; }
+  .pane-shade { display: block; position: absolute; inset: 0; z-index: 39; background: rgb(0 0 0 / .12); }
+}
+.pane.snug .topbar .crumbs span:not(.keep) { display: none; }
+.pane.snug .topbar:has(.tools) .desk-button { display: none; }
+.pane.snug .favs { min-width: 35px; }
+.pane.snug .page { padding: 60px 24px 80px; }
+.pane.tight .topbar { flex-wrap: wrap; }
+.pane.tight .topbar .crumbs { flex-basis: 50%; }
+.pane.tight .tools .bar, .pane.tight .favs { display: none; }
+@keyframes slide-over { from { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { main.pair > .book-pane { animation: none; } }
 .scroll { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-top: env(safe-area-inset-top); }
 .corner { position: sticky; top: 0; height: 0; padding: 0 8px; z-index: 1; }
 .corner > * { top: 6px; position: relative; }

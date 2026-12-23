@@ -6,7 +6,7 @@ import '../text/text.css';
 import '../text/ink.css';
 import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { AppWindow, ArrowLeft, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
+import { AppWindow, ArrowLeft, Columns2, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
 import { pasted, pastedSheet, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
@@ -18,7 +18,9 @@ import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf
 import { Notebook } from '../data/notebook';
 import type { Item, StrokeRec } from '../data/types';
 import { windowOf, type Win } from '../data/window-id';
-import { cameFrom, follow, go, leaveRow, link, SCREENS, takeTitle, takeWords } from '../route';
+import { beside as openBeside, cameFrom, closeBeside, follow, go, leaveRow, link, SCREENS, takeTitle, takeWords, useRoute } from '../route';
+import { makePage, ownBook } from '../data/own-notebook';
+import { pair, usedHere } from './side';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
 import { InkLayer, type PadAt } from '../text/ink-layer';
@@ -122,6 +124,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
     const key = (e: KeyboardEvent) => {
       const on = document.activeElement;
+      if (!usedHere(root.current)) return;
       if (e.defaultPrevented || layer.reading || (on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey, chosen = layer.hasSelection;
       if (chosen && (k === 'delete' || k === 'backspace')) layer.remove();
@@ -134,6 +137,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     // While typing, the text takes what is pasted. Otherwise pictures and handwriting land on the page.
     const paste = (e: ClipboardEvent) => {
       const on = document.activeElement;
+      if (!usedHere(root.current)) return;
       if ((on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]') || layer.reading) return;
       const { pictures, ink } = pasted(e.clipboardData), sheet = pastedSheet(e.clipboardData);
       if (sheet) showSheet(sheet);
@@ -166,6 +170,15 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     return () => { gone = true; closed(); remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
+  const route = useRoute(), paired = route.at === 'page' && route.id === id && !!route.book;
+  useEffect(() => { if (!paired) return; pair.put = showSheet; return () => { pair.put = null; }; }, [paired, id]);
+  /** Its own notebook beside the page. A page without one gets one, with an empty first page. */
+  const pairUp = () => {
+    if (paired) return closeBeside(id);
+    const own = ownBook(id);
+    if (own) openBeside(id, own.id);
+    else void makePage(id).then(made => { if (made) openBeside(id, made.page.notebook); }).catch(failing('The notebook could not be made.'));
+  };
   const showSheet = (win: Win) => void making().then(m => { if (ink.current) m.showPage(ink.current, win); }).catch(failing('The page could not be shown.'));
   const keepSketch = (sketch: string) => void making().then(m => editor.current && m.toNotebook(editor.current, id, sketch)).then(said => { if (said) notify(said); }).catch(failing('The sketch could not be moved.'));
   const newSheet = () => void making().then(m => ink.current && m.newWindow(ink.current, id)).then(said => { if (said) notify(said); }).catch(failing('The page could not be made.'));
@@ -221,6 +234,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
         {base && !getItem(cameFrom() ?? null) && !SCREENS[cameFrom() ?? ''] && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
         <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
         <DeskButton item={item} />
+        <IconButton icon={Columns2} label={paired ? 'Close the notebook beside' : 'Its notebook beside'} pressed={paired} onClick={pairUp} />
         {!reading && <>
           {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
           <IconButton icon={PenLine} label="Write by hand" pressed={penOn} disabled={!ready} onClick={penBar} />
