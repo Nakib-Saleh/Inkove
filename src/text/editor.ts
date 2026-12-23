@@ -9,7 +9,7 @@ import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
 import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/docs';
-import { pasted } from '../ink/clipboard';
+import { clip, pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
 import { homeHref, targetOf, type Target } from '../data/links';
@@ -19,7 +19,7 @@ import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
 import { jotPlugin, jotsOf, JotStep } from './jots';
-import { awayLinks, byName, hrefOf, linkPlugin, nameNow } from './links';
+import { awayLinks, linkPlugin, linkTyped, putLink, signNow, type Sign } from './links';
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
@@ -45,15 +45,18 @@ export interface Outside {
 }
 
 /** Text only counts as Markdown when something in it would look different. */
-const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
+export const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
 /** Only letters and numbers, so that every program's way of writing links to headings matches. */
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
 
 const titleHint = (title: Node) => title.attrs.level ? `Toggle heading ${title.attrs.level as number}` : 'Toggle';
 
+/** What the bars and menus around the text use of its editor. Typed text on notebook pages has the same ones. */
+export type Editing = Pick<PageEditor, 'view' | 'run' | 'mark' | 'setLink' | 'focus' | 'editMath' | 'addMath' | 'addMathBlock' | 'writeMath' | 'closeMath' | 'askLink' | 'pickLink' | 'closeSlash' | 'slashKey'>;
+
 export class PageEditor {
   readonly view: EditorView;
-  private slash: { from: number; sign: string } | null = null;
+  private slash: Sign | null = null;
   private dismissed = -1;
   private mathAt: number | null = null;
   private timer = 0;
@@ -178,41 +181,21 @@ export class PageEditor {
   }
 
   /* ---------- what the menus show ---------- */
-  private slashNow() {
-    if (!this.slash) return null;
-    const { state } = this.view, { $from, empty } = state.selection, { from } = this.slash;
-    if (!empty || from >= state.doc.content.size || $from.pos <= from || $from.start() > from || from === this.dismissed) return null;
-    const text = state.doc.textBetween(from, $from.pos, '', ' ');
-    const { sign } = this.slash, fits = sign === '/' ? text.length < 24 && !/^\/\s|\s{2}/.test(text) : text.length < 90 && !/^@\s|\s{2}/.test(text);
-    return text.startsWith(sign) && fits ? { from, to: $from.pos, sign, text: text.slice(sign.length) } : null;
-  }
+  private slashNow() { return signNow(this.view.state, this.slash, this.dismissed); }
   /** Opens the list of things to link to after [[ or @, and takes [[Name]] when there is something with that name. */
   private typedLink(from: number, text: string) {
-    const { state } = this.view, { $from, $to } = state.selection;
-    if ($from.parent.type.spec.code || m.code.isInSet(state.storedMarks ?? $from.marks())) return false;
-    const before = state.doc.textBetween($from.start(), from, '', ' '), open = this.slashNow();
-    if (open?.sign === '[[' && (text === ']' ? open.text.endsWith(']') : text === ']]')) {
-      const item = byName(open.text.replace(/\]$/, ''));
-      if (item && $from.pos === $to.pos) { this.pickLink(item); return true; }
-    }
-    if (text === '@' && (!before || /[\s([]$/.test(before))) this.slash = { from, sign: '@' };
-    else if (text === '[' && before.endsWith('[')) this.slash = { from: from - 1, sign: '[[' };
-    else if (text === '[[') this.slash = { from, sign: '[[' };
-    else return false;
-    this.dismissed = -1;
+    const { opens, picks } = linkTyped(this.view.state, from, text, this.slashNow());
+    if (picks) { this.pickLink(picks); return true; }
+    if (opens) { this.slash = opens; this.dismissed = -1; }
     return false;
   }
   /** Opens the list of things to link to from a button. */
   askLink() { this.slash = { from: this.view.state.selection.from, sign: '@' }; this.dismissed = -1; this.view.dispatch(this.view.state.tr.insertText('@').scrollIntoView()); this.focus(); }
   /** Puts a link to an item in place of what was typed after [[ or @. */
   pickLink(item: Item) {
-    const now = this.slashNow(), { state } = this.view, from = now?.from ?? state.selection.from, to = now?.to ?? state.selection.to, name = nameNow(item), end = from + name.length;
+    const now = this.slashNow(), { selection } = this.view.state;
     this.slash = null;
-    const tr = state.tr.replaceWith(from, to, schema.text(name, m.link.create({ href: hrefOf(item), title: name }).addToSet(state.doc.resolve(from).marks().filter(x => x.type !== m.link))));
-    const next = tr.doc.resolve(end), after = next.parent.textBetween(next.parentOffset, next.parent.content.size, '', ' ');
-    if (!/^[\s.,;:!?)\]]/.test(after)) tr.insertText(' ', end);
-    tr.setSelection(TextSelection.create(tr.doc, end + (/^[.,;:!?)\]]/.test(after) ? 0 : 1)));
-    this.view.dispatch(tr.scrollIntoView()); this.focus();
+    this.view.dispatch(putLink(this.view.state, item, now?.from ?? selection.from, now?.to ?? selection.to)); this.focus();
   }
   private rectOf(from: number, to: number): Rect {
     const a = this.view.coordsAtPos(from), b = this.view.coordsAtPos(to, -1), left = Math.min(a.left, b.left), right = a.top === b.top ? Math.max(a.right, b.right) : Math.max(a.left, b.right) ;
@@ -372,7 +355,7 @@ export class PageEditor {
     if (!data) return false;
     const html = data.getData('text/html'), text = data.getData('text/plain'), files = [...data.files].filter(f => f.type.startsWith('image/'));
     if (view.state.selection.$from.parent.type.spec.code) return false;
-    if (pasted(data).ink) { this.outside.ink.paste(); return true; }
+    if (pasted(data).ink) { if (pasteTyped(view)) return true; this.outside.ink.paste(); return true; }
     if (files.length && !text) { void this.addPictures(files); return true; }
     // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
     if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) {
@@ -512,14 +495,21 @@ export class PageEditor {
 
 const keysOfNodes = new WeakMap<Node, string>();
 /** The same text for blocks with the same contents. Blocks never change, so it is worked out once. */
-function nodeKey(node: Node) {
+export function nodeKey(node: Node) {
   let k = keysOfNodes.get(node);
   if (k === undefined) keysOfNodes.set(node, k = keyOf(node.toJSON() as object));
   return k;
 }
 
+/** Typed text that was copied from a notebook page goes in as text. Handwriting copied with it is left out. */
+export function pasteTyped(view: EditorView) {
+  const docs = clip().flatMap(i => i.rec.typed ? [i.rec.typed.doc] : []);
+  if (!docs.length) return false;
+  try { view.dispatch(view.state.tr.replaceSelection(sliceOf(n.doc.create(null, docs.flatMap(d => [...schema.nodeFromJSON(d).children])))).scrollIntoView()); } catch (error) { console.error(error); }
+  return true;
+}
 /** What to paste for a whole page: its first and last lines join the text around them. */
-function sliceOf(doc: Node) {
+export function sliceOf(doc: Node) {
   const { content } = doc;
   return new Slice(content, content.firstChild?.type === n.paragraph ? 1 : 0, content.lastChild?.type === n.paragraph ? 1 : 0);
 }

@@ -3,11 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, Code, FileText, Heading1, Heading2, Heading3, Image, List, ListOrdered, ListTodo, Minus, Quote, Radical, Sigma, Table, Type, type LucideIcon } from 'lucide-react';
 import { insertBlock, newTable, setCode, setHeading, setList, setQuote, setText, setToggle } from '../text/commands';
-import type { PageEditor, Rect } from '../text/editor';
+import type { Editing, Rect } from '../text/editor';
 import { schema } from '../text/schema';
 
 /** `turns` marks what an existing line can be turned into. */
-export interface Choice { /** For lists where two things can have the same name, with `where` each of them is. */ id?: string; where?: string; label: string; hint: string; words: string; icon: LucideIcon; run: (e: PageEditor) => void; turns?: boolean }
+export interface Choice { /** For lists where two things can have the same name, with `where` each of them is. */ id?: string; where?: string; label: string; hint: string; words: string; icon: LucideIcon; run: (e: Editing) => void; turns?: boolean }
 export const choices = (addPage: () => void, addPicture: () => void): Choice[] => [
   { label: 'Text', hint: '', words: 'plain paragraph', icon: Type, turns: true, run: e => e.run(setText) },
   { label: 'Heading 1', hint: '#', words: 'h1 title big', icon: Heading1, turns: true, run: e => e.run(setHeading(1)) },

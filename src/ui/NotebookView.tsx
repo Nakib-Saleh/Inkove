@@ -8,7 +8,7 @@ import { getItem, inTrash, rename, useItems } from '../data/library';
 import { Notebook } from '../data/notebook';
 import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
-import { Surface, type SurfaceState } from '../ink/surface';
+import { Surface, type SurfaceState, type TapAt } from '../ink/surface';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
@@ -18,12 +18,22 @@ import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
 import { ReadButton, isReading, useReading } from './reading';
 import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
-import { instead, placeLeft, useRoute, type Route } from '../route';
+import type { TextUndo } from './Typing';
+import { instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
 const Stickers = lazy(() => import('./Stickers'));
 
 const PaperMenu = lazy(() => import('./PaperMenu'));
+const Typing = lazy(() => import('./Typing'));
+/** iPadOS only opens its keyboard within a tap. So while typing still has to be loaded, a hidden field keeps the keyboard open, and what is typed already. */
+function holdKeyboard() {
+  const field = Object.assign(document.createElement('textarea'), { ariaHidden: 'true' });
+  field.style.cssText = 'position:fixed;left:0;top:30%;width:1px;height:1px;opacity:0;font-size:16px';
+  document.body.append(field); field.focus({ preventScroll: true });
+  field.onblur = () => field.remove();
+  return () => field.value;
+}
 /** Pages side by side, one at a time. A choice for this device. */
 const isAcross = () => localStorage.getItem('pages-across') === '1';
 
@@ -69,6 +79,10 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
   const [overview, setOverview] = useState<PagesTab | null>(null), [shelf, setShelf] = useState(false), route = useRoute(), { tool } = useTools(), [paper, setPaper] = useState<Anchor | null>(null);
   const [find, setFind] = useState(false), [exporting, setExporting] = useState(false), slides = doc.pages.some(p => p.slide);
   const [add] = useState(() => Object.assign(document.createElement('button'), { className: 'add-page' }));
+  // Typed text. `typing` is set once there is some, or a tap asks for it, and `inText` while you type.
+  const [typing, setTyping] = useState<{ first: { at: TapAt; typed: () => string } | null } | null>(null), [inText, setInText] = useState<{ canUndo: boolean; canRedo: boolean } | null>(null), text = useRef<TextUndo | null>(null);
+  const [words] = useState(takeWords), findable = slides || doc.hasTyped;
+  const undo = () => { if (!text.current?.undo()) surface.current?.reveal(doc.undo()); }, redo = () => { if (!text.current?.redo()) surface.current?.reveal(doc.redo()); };
   const reading = useReading(doc.id), [across, setAcross] = useState(isAcross);
   useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
@@ -77,6 +91,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     s.openLink = to => openLink(to, doc.id, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
     s.tapped = fingers => {
+      if (fingers === 2 ? text.current?.undo() : text.current?.redo()) return;
       const undo = fingers === 2, can = undo ? doc.canUndo : doc.canRedo, at = undo ? doc.undo() : doc.redo();
       if (at) s.reveal(at); else notify(can ? undo ? 'Undone' : 'Redone' : undo ? 'Nothing to undo' : 'Nothing to redo');
     };
@@ -86,13 +101,16 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     add.textContent = 'Add page';
     add.onclick = () => { doc.addPage(); s.goTo(doc.pages.length - 1); };
     doc.onChange.add(refresh);
+    const typed = () => { if (doc.hasTyped && surface.current === s) { setTyping(t => t ?? { first: null }); refresh(); } };
+    s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
+    doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
     const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
       if (s.reading) {   // only looking around
-        if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
+        if (command && k === 'f' && (doc.hasTyped || doc.pages.some(p => p.slide))) setFind(true);
         else if (command && k === 'g') setOverview('contents');
         else if (command && k === '0') s.fit();
         else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
@@ -100,9 +118,9 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         else if (command || !s.key(k)) return;
         e.preventDefault(); return;
       }
-      if (command && k === 'z') { if (e.shiftKey) s.reveal(doc.redo()); else s.reveal(doc.undo()); }
-      else if (command && k === 'y') s.reveal(doc.redo());
-      else if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
+      if (command && k === 'z') { if (e.shiftKey) redo(); else undo(); }
+      else if (command && k === 'y') redo();
+      else if (command && k === 'f' && (doc.hasTyped || doc.pages.some(p => p.slide))) setFind(true);
       else if (command && k === 'c') { const words = s.wordsText(); if (words) void copyText(words); else s.copy(); }
       else if (command && k === 'g') setOverview('contents');
       else if (command && k === 'd') s.duplicate();
@@ -116,7 +134,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     };
     // Pictures from other apps, or handwriting copied here
     const paste = (e: ClipboardEvent) => {
-      if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]') || s.reading) return;
+      if (e.target instanceof HTMLElement && e.target.matches('input, textarea') || document.querySelector('dialog[open]') || s.reading) return;
       const { pictures, ink } = pasted(e.clipboardData);
       if (pictures.length) void addPictures(pictures, s);
       else if (ink) { setTools({ tool: 'lasso' }); s.paste(); }
@@ -129,7 +147,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
-      doc.onChange.delete(refresh); stopRemote();
+      doc.onChange.delete(refresh); doc.onTyped.delete(typed); stopRemote();
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);
@@ -144,12 +162,12 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         {!reading && <>
           <Toolbar slides={slides} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
           <span className="bar" />
-          <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo} onClick={() => s().reveal(doc.undo())} />
-          <IconButton icon={Redo2} label="Redo" disabled={!doc.canRedo} onClick={() => s().reveal(doc.redo())} />
+          <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo && !inText?.canUndo} onClick={undo} />
+          <IconButton icon={Redo2} label="Redo" disabled={!(inText ? inText.canRedo : doc.canRedo)} onClick={redo} />
           <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
         </>}
         <ReadButton id={doc.id} />
-        {slides && <IconButton icon={Search} label="Find in the slides" pressed={find} onClick={() => setFind(!find)} />}
+        {findable && <IconButton icon={Search} label={doc.hasTyped ? 'Find in this notebook' : 'Find in the slides'} pressed={find} onClick={() => setFind(!find)} />}
         {!reading && <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />}
         <IconButton icon={LayoutGrid} label="Pages" pressed={!!overview} onClick={() => { setShelf(false); setOverview(overview ? null : lastTab()); }} />
       </header>
@@ -160,9 +178,10 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
           {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
         </div>}
         {state?.tape && (reading || tool === 'tape') && <TapeButtons />}
+        {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
         {state && !reading && <SelectionBar state={state} s={s} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
-        {find && slides && <FindBar doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
+        {find && findable && <FindBar start={words} doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
         {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}
         {shelf && !reading && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); s().paste(inks); }} /></Suspense>}
       </div>

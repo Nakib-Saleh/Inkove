@@ -1093,8 +1093,8 @@ export class InkLayer {
     if (b) setClip(this.onScreenAfter(groups, b, { ...STAY, dx: -b.x0, dy: -b.y0 }).flatMap(g => g.strokes).map(r => new Ink(r)));
   }
   /** Pastes in the middle of the screen, ready to be dragged into place. */
-  paste(inks = clip()) {
-    const box = inks.length ? inks.map(i => i.box).reduce(join) : null;
+  paste(all = clip()) {
+    const inks = all.filter(i => !i.rec.typed), box = inks.length ? inks.map(i => i.box).reduce(join) : null;
     if (!box || !this.view) return;
     const s = this.scroller.getBoundingClientRect(), x = s.left + s.width / 2 - (box.x1 - box.x0) / 2 - box.x0, y = s.top + s.height / 2 - (box.y1 - box.y0) / 2 - box.y0;
     this.select(null);

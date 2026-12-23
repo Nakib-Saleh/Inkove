@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { FileText, FileType, Notebook, Plus, Table2 } from 'lucide-react';
 import { baseOf, create, folderOf, getItem, rename, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
-import type { EditorNow, PageEditor } from '../text/editor';
+import type { Editing, EditorNow } from '../text/editor';
 import { linkable } from '../text/links';
 import { follow } from '../route';
 import { BlockMenu, type Choice } from './BlockMenu';
@@ -13,7 +13,7 @@ import { nameOf, routeOf } from './items';
 const MOST = 40;   // more than anyone looks through: typing finds the rest
 const iconOf = (i: Item) => i.kind === 'page' ? FileText : i.kind === 'base' ? Table2 : i.pdf ? FileType : Notebook;
 
-export function LinkPicker({ link, item, editor }: { link: NonNullable<EditorNow['link']>; item: Item; editor: PageEditor }) {
+export function LinkPicker({ link, item, editor }: { link: NonNullable<EditorNow['link']>; item: Item; editor: Editing }) {
   const all = useItems(), things = useMemo(() => linkable().filter(i => i.id !== item.id).map(i => ({ i, name: nameOf(i).toLowerCase(), row: !!baseOf(i) })), [all, item.id]);
   const name = link.text.trim(), found = useMemo(() => {
     const want = name.toLowerCase(), words = want.split(/\s+/);

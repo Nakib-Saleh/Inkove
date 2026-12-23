@@ -13,6 +13,7 @@ import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import { cutsOf } from './cuts';
 import { addGrain, pencilShape } from './pencil';
 import { engine, scaleOf, withPdf } from './pdf';
+import { linesOf as textLines, TypedPages, typedOn, type Placed } from './typed';
 
 type Matrix = [number, number, number, number, number, number];
 const POINT = 72 / 96;   // PDF points per page unit, on plain paper
@@ -141,7 +142,9 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
 
   // A long page becomes several pages of the usual size.
   const parts: { page: PageRec; from: number; to: number }[] = [];
-  for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, (await strokesOf(page.id)).map(r => new Ink(r).box)) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
+  const typed = new Map<string, Placed[]>(), text = new TypedPages(out);
+  for (const page of pages) typed.set(page.id, await typedOn(page));
+  for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, [...(await strokesOf(page.id)).map(r => new Ink(r).box), ...textLines(typed.get(page.id)!)]) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
 
   let pictures = 0, tape = 0;
   for (const [i, { page, from, to }] of parts.entries()) {
@@ -185,7 +188,10 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
       if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
     }
     const grain = new Set<number>();
+    const words = await text.shapes(sheet, typed.get(page.id)!, area), over = words ? inks.filter(i => isTape(i.rec)) : [];   // tape hides typed text too
     if (inks.length) shapes += inkShapes(inks, page, area, grain);
+    shapes += words;
+    if (over.length) shapes += inkShapes(over, page, area, grain);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
       for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
@@ -195,6 +201,7 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update
   }
   progress(parts.length, parts.length);
+  text.finish();
   const bytes = await out.save({ objectsPerTick: 200 });
   return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures, tape };
 }

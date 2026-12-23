@@ -46,5 +46,7 @@ export class Taps {
   no() { if (this.on.size) this.ok = false; else this.barred = true; }
   /** The pen is on the screen, or was just now. */
   pen(time: number) { this.lastPen = time; this.ok = false; this.stop(); }
+  /** A tap with more fingers is still being waited for. */
+  get busy() { return !!this.waiting; }
   stop() { if (this.waiting) clearTimeout(this.waiting.timer); this.waiting = null; }
 }

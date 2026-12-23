@@ -1,10 +1,10 @@
-// "Linked from": the pages that link to this one, with the line around each link. Nothing shows when there are none.
+// "Linked from": the pages and notebooks that link to this one, with the line around each link. Nothing shows when there are none.
 import './linked.css';
 import { useEffect, useState } from 'react';
 import { baseOf, getItem, inTemplate, inTrash, useItems } from '../data/library';
 import { linkedFrom, linesTo, onLinks, type Line } from '../data/backlinks';
 import { penIsDown } from '../ink/pen';
-import { follow, link } from '../route';
+import { follow, link, type Route } from '../route';
 import { Dialog } from './bits';
 import { ItemIcon, nameOf, routeOf } from './items';
 
@@ -37,16 +37,16 @@ function List({ id, onPick }: { id: string; onPick?: () => void }) {
   return (
     <section className="linked" aria-label="Linked from">
       {!onPick && <h2>Linked from</h2>}
-      <ul>{found.slice(0, all ? undefined : FEW).map(({ item, lines }) => (
+      <ul>{found.slice(0, all ? undefined : FEW).map(({ item, lines }) => { const to: Route = item.kind === 'notebook' ? { at: 'notebook', id: item.id, page: lines[0].page } : routeOf(item); return (
         <li key={item.id}>
-          <a href={link(routeOf(item))} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); onPick?.(); follow(routeOf(item), id); }}>
+          <a href={link(to)} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); onPick?.(); follow(to, id); }}>
             <ItemIcon item={item} size={18} />
             <span><strong>{nameOf(item)}</strong>{baseOf(item) && <em>{nameOf(baseOf(item)!)}</em>}
               {lines.filter(l => l.before.trim() || l.after.trim()).slice(0, LINES).map((l, i) => <small key={i}>{l.before}<b>{l.name}</b>{l.after}</small>)}
               {lines.length > LINES && <small>and {lines.length - LINES} more</small>}
             </span>
           </a>
-        </li>))}</ul>
+        </li>); })}</ul>
       {found.length > FEW && !all && <button className="link" onClick={() => setAll(true)}>Show all {found.length}</button>}
     </section>
   );
