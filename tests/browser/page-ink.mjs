@@ -118,5 +118,73 @@ await toEnd();
 all = await areas();
 t.ok('and the handwriting is its own size again', all.find(a => a.key === wide.key)?.k === 1, JSON.stringify(all.find(a => a.key === wide.key)));
 
+/* ---------- editing text never deletes a drawing ---------- */
+await scrollTo(P3);
+const was = (await areas()).find(a => a.key === figure.key).box;
+/** The text of the line that something holds on to. */
+const lineOf = pos => c.js(`page.view.state.doc.resolve(${pos}).parent.textContent`);
+// "Example:" taken away with Backspace, the way you would.
+await c.js(`(() => { layer.allowTyping(); page.view.focus(); let end; page.view.state.doc.descendants((n, p) => { if (end === undefined && n.isTextblock && n.textContent === 'Example:') end = p + 1 + n.content.size; return end === undefined && !n.isTextblock; }); const s = page.view.state; page.view.dispatch(s.tr.setSelection(s.selection.constructor.near(s.doc.resolve(end)))); })()`);
+for (let i = 0; i < 9; i++) await c.key('Backspace');
+await sleep(150);
+const kept = (await areas()).find(a => a.key === figure.key), text = await c.js(`page.view.state.doc.textContent`);
+t.ok('deleting the line beside a drawing leaves the drawing on the page', !text.includes('Example:') && !!kept, text.slice(0, 260));
+t.ok('beside the line that took its place, where it was', kept && near(kept.box.y0, was.y0, 3) && near(kept.box.x0, was.x0, 2) && (await lineOf(kept.pos)).startsWith('A test is right'), JSON.stringify([kept?.box, was]));
+await c.js('page.undo()'); await sleep(150);
+const home = (await areas()).find(a => a.key === figure.key);
+t.ok('one undo brings the line back, and the drawing beside it', (await c.js(`page.view.state.doc.textContent`)).includes('Example:') && home && await lineOf(home.pos) === 'Example:' && near(home.box.y0, was.y0, 2), JSON.stringify([home, was]));
+// A mark on words goes with them.
+const words1 = await c.js(`(() => { let at; page.view.state.doc.descendants((n, p) => { if (at === undefined && n.isTextblock && n.textContent.startsWith(${JSON.stringify(P1.slice(0, 20))})) at = [p, p + n.nodeSize]; return at === undefined && !n.isTextblock; }); return at; })()`);
+await c.js(`page.view.dispatch(page.view.state.tr.delete(${words1[0]}, ${words1[1]}))`); await sleep(120);
+t.ok('a mark on words goes with its words', !(await areas()).some(a => a.key === mark.key));
+await c.js('page.undo()'); await sleep(120);
+t.ok('and comes back with them', (await areas()).some(a => a.key === mark.key));
+
+/* ---------- no holes ---------- */
+/** Blocks of handwriting with nothing in them. */
+const holes = () => c.js(`(() => { let k = 0; page.view.state.doc.descendants(n => { if (n.type.name === 'ink' && !n.attrs.small && !n.attrs.strokes.length) k++; }); return k; })()`);
+/** Room made with the pen alone, before a paragraph. */
+const pull = async (x, y, by) => { await c.pen('mousePressed', x, y); await sleep(600); for (let i = 1; i <= 15; i++) { await c.pen('mouseMoved', x, y + i * by / 15); await sleep(8); } await c.pen('mouseReleased', x, y + by); await sleep(120); };
+/** Types at the end of a paragraph, from the keyboard. */
+const typeAfter = async (start, text) => { await c.js(`(() => { layer.allowTyping(); page.view.focus(); let end; page.view.state.doc.descendants((n, p) => { if (end === undefined && n.isTextblock && n.textContent.startsWith(${JSON.stringify(start)})) end = p + 1 + n.content.size; return end === undefined && !n.isTextblock; }); const s = page.view.state; page.view.dispatch(s.tr.setSelection(s.selection.constructor.near(s.doc.resolve(end)))); })()`); await c.type(text); await sleep(150); };
+await c.js(`document.activeElement.blur()`);
+await scrollTo(P2.slice(0, 20));
+const room = await holes(), p4 = await rectOf(P4.slice(0, 20));
+await pull(p4.x0 + 80, p4.y0, 60);
+t.ok('room made and not written in stays while nothing is typed', await holes() === room + 1);
+const typedIn = await rectOf(P4.slice(0, 20));
+await typeAfter(P4.slice(0, 20), ' Yes.');
+const typedNow = await rectOf(P4.slice(0, 20));
+t.ok('typing somewhere else closes it', await holes() === room && (await c.js('page.view.state.doc.textContent')).includes('16%. Yes.'));
+t.ok('and the line typed in stays where it was on the screen', near(typedNow.y0, typedIn.y0, 2), JSON.stringify([typedNow.y0, typedIn.y0]));
+await c.js('page.undo()'); await sleep(150);
+t.ok('one undo brings the room back', await holes() === room + 1 && !(await c.js('page.view.state.doc.textContent')).includes('Yes.'));
+await typeAfter(P4.slice(0, 20), ' Yes.');
+// Erasing all of a drawing leaves its room while the pen is at it.
+await c.js(`document.activeElement.blur()`);
+await scrollTo(P2.slice(0, 20));
+const p4c = await rectOf(P4.slice(0, 20)), known = new Set((await areas()).map(a => a.key));
+await pull(p4c.x0 + 80, p4c.y0, 80);
+const fresh = (await areas()).find(a => a.kind === 'block' && !known.has(a.key));
+await c.draw(c.line(p4c.x0 + 40, p4c.y0 + 30, p4c.x0 + 240, p4c.y0 + 36), 120); await sleep(100);
+t.ok('the pen writes in the room it made', !!fresh && (await areas()).find(a => a.key === fresh.key)?.n === 1, JSON.stringify(fresh));
+await c.click('Eraser');
+const inIt = (await areas()).find(a => a.key === fresh.key).box;
+await c.draw(c.line(inIt.x0 + 100, inIt.y0 - 12, inIt.x0 + 100, inIt.y1 + 12), 120); await sleep(100);
+t.ok('erasing all of a drawing leaves its room while the pen is at it', await holes() === room + 1, JSON.stringify([await holes(), room, (await areas()).find(a => a.key === fresh.key)]));
+await c.click('Ballpoint');
+await typeAfter(P4.slice(0, 20), ' Sure.');
+t.ok('and typing closes it', await holes() === room);
+// Room that is left when the page closes is not kept.
+await c.js(`document.activeElement.blur()`);
+await scrollTo(P2.slice(0, 20));
+const p4b = await rectOf(P4.slice(0, 20));
+await pull(p4b.x0 + 80, p4b.y0, 60);
+t.ok('room made again', await holes() === room + 1);
+const at = await c.js('location.hash');
+await c.js('window.page = window.layer = null; history.back()'); await sleep(800);
+await c.js(`location.hash = ${JSON.stringify(at)}`); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(300);
+t.ok('closing the page closes room with nothing in it', await holes() === room, String(await holes()));
+
 t.done(c.errors);
 await c.close();

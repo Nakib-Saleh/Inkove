@@ -12,7 +12,7 @@
 import { onGlass, setPenDown } from '../ink/pen';
 import { closeHistory } from 'prosemirror-history';
 import type { Node } from 'prosemirror-model';
-import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
+import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { newId, type InkStyle, type Jot, type Pen, type StrokeRec } from '../data/types';
 import { clip, setClip } from '../ink/clipboard';
@@ -31,7 +31,8 @@ import { colorAt, shownAt } from '../ink/take';
 import { flipTape, freshTape, isPeeled, isTape, onTape, overTape } from '../ink/tape';
 import { Taps } from '../ink/taps';
 import { eraserLifted, isPen, onTools, setTools, takingColor, tookColor, tools, wrote } from '../ink/tools';
-import { BookStep } from './bookstep';
+import { BookStep, DONE } from './bookstep';
+import { coKey } from './collab';
 import { afterBlock, insertBlock, lineInToggle } from './commands';
 import { boxOf, inkOf, Piece } from './ink-piece';
 import { InkStep, strokeChange } from './inkstep';
@@ -72,6 +73,10 @@ function bolder(s: StrokeRec) {
   return b;
 }
 const attrs = (node: Node) => node.attrs as InkAttrs;
+/** Changes made with the pen, and by this layer: not typing. */
+const INK = 'ink', fromPen = (tr: Transaction) => tr.setMeta(INK, true);
+/** A change typed in the text: not the pen's, nor one from another device or another version, nor an undo. */
+const typedIn = (t: Transaction) => t.docChanged && !t.getMeta('appendedTransaction') && !t.getMeta(INK) && !t.getMeta(DONE) && !t.getMeta('history$') && t.getMeta('addToHistory') !== false && !t.getMeta('remote') && !t.getMeta('live');
 /** How wide the text was where a block was written. For handwriting from before blocks knew it: as wide as the ink, so that it only shrinks when it would not fit. 0 when empty. */
 const widthOf = ({ w, strokes }: InkAttrs) => w || Math.ceil(boxOf(strokes)?.x1 ?? 0);
 /** What the pen can only tap, and not write on. The small bar in the corner of a window is on the paper: a stroke can begin there. */
@@ -220,20 +225,53 @@ export class InkLayer {
         },
         handleDOMEvents: { focus: () => { this.typed = true; this.session++; this.select(null); this.outside.pen(false); return false; } },
       },
-      // A copied block needs an id of its own, or opening the copy would open the first one.
-      appendTransaction: (trs, _, state) => {
+      appendTransaction: (trs, old, state) => {
         if (!trs.some(t => t.docChanged)) return null;
+        // A copied block needs an id of its own, or opening the copy would open the first one.
         const seen = new Set<string>(), again: number[] = [];
         state.doc.descendants((c, pos) => { if (c.type === n.ink) { if (seen.has(c.attrs.id as string)) again.push(pos); seen.add(c.attrs.id as string); } return !c.isTextblock; });
-        return again.length ? again.reduce((tr, pos) => tr.setNodeAttribute(pos, 'id', newId()), state.tr) : null;
+        let tr = again.length ? again.reduce((t, pos) => t.setNodeAttribute(pos, 'id', newId()), state.tr) : null;
+        // Room with nothing written in it closes once typing starts, somewhere else. Not while the page is edited live: it may be about to be written in there.
+        if (!this.reads && !this.live && this.view?.hasFocus() && !coKey.getState(state)?.on && trs.some(typedIn)) {
+          const holes = this.holes(state.doc);
+          if (holes.length) { tr = this.close(tr ?? state.tr, holes); this.keepPlace(old, trs, tr); }
+        }
+        return tr;
       },
       view: view => {
         this.view = view;
-        return { update: (_, old) => { if (old.doc !== view.state.doc || jotsOf(old) !== jotsOf(view.state)) this.render(); } };
+        return {
+          update: (_, old) => {
+            // The line typed in stays where it was on the screen when room above it closed.
+            if (this.steady) { const { pos, top } = this.steady; this.steady = null; if (pos <= view.state.doc.content.size) this.scroller.scrollTop += view.coordsAtPos(pos).top - top; }
+            if (old.doc !== view.state.doc || jotsOf(old) !== jotsOf(view.state)) this.render();
+          },
+        };
       },
     });
   }
   start(view: EditorView) { this.view = view; this.sized.observe(view.dom); this.measure(); this.columns(); this.render(); }
+  /** Blocks of handwriting with nothing in them: left by erasing, or room that was made and not written in. Small sketches are kept. */
+  private holes(doc: Node) {
+    const out: number[] = [];
+    doc.descendants((c, pos) => { if (c.type === n.ink && !c.attrs.small && !(c.attrs.strokes as StrokeRec[]).length) out.push(pos); return !c.isTextblock && c.type !== n.ink; });
+    return out;
+  }
+  private close(tr: Transaction, holes: number[]) {
+    for (const pos of holes.reverse()) { const at = tr.mapping.map(pos); if (tr.doc.resolve(at).parent.childCount > 1) tr.delete(at, at + 1); }
+    return tr;
+  }
+  /** Closes the room that has nothing written in it, as one step to undo. When the page closes. */
+  closeHoles() {
+    const { view } = this, holes = view && !view.isDestroyed ? this.holes(view.state.doc) : [];
+    if (holes.length) view.dispatch(fromPen(this.close(view.state.tr, holes)));
+  }
+  /** Where the line that is typed in begins, in the page after the change, and where it was on the screen: it stays there while room above it closes. */
+  private steady: { pos: number; top: number } | null = null;
+  private keepPlace(old: EditorState, trs: readonly Transaction[], tr: Transaction) {
+    const start = old.selection.$head.start();
+    this.steady = { pos: tr.mapping.map(trs.reduce((p, t) => t.mapping.map(p), start)), top: this.view.coordsAtPos(start).top };
+  }
   destroy() {
     this.live?.action.end(true); this.live = null; setPenDown(false);
     cancelAnimationFrame(this.frame); this.taps.stop();
@@ -304,9 +342,11 @@ export class InkLayer {
     if (j.pos > doc.content.size || !lineAt(doc, j)) return null;
     const $pos = doc.resolve(j.pos), dom = j.to === 'block' ? view.nodeDOM(j.pos) : $pos.depth ? view.nodeDOM($pos.before()) : null;
     if (!(dom instanceof HTMLElement) || dom.offsetParent === null) return null;
-    if (j.side || j.to === 'block') { const r = dom.getBoundingClientRect(); return { x: r.left, y: r.top }; }
+    // What holds on to a line, and not to the start of it, was beside a line that was joined to the one before: it stays beside where that text went.
+    const inside = j.to === 'line' && j.pos !== $pos.start();
+    if (j.side || j.to === 'block') { const r = dom.getBoundingClientRect(); return { x: r.left, y: inside ? view.coordsAtPos(j.pos, 1).top : r.top }; }
     const c = view.coordsAtPos(j.pos, 1);
-    return { x: c.left, y: c.top };
+    return { x: inside ? view.coordsAtPos($pos.start(), 1).left : c.left, y: c.top };
   }
 
   private soon() { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (!this.live) { this.fill(); this.windows.wake(); } if (this.chosen.size) this.report(); }); }
@@ -783,7 +823,7 @@ export class InkLayer {
   }
   /** Puts a block where the cursor is, or in the middle of the screen while the pen is used, or where it was dropped. `more` adds to the same step. */
   putBlock(node: Node, more: (tr: Transaction) => void = () => {}, at?: Point) {
-    const { view } = this, spot = this.spotHere(at), put = (tr: Transaction) => { more(tr); view.dispatch(closeHistory(tr).scrollIntoView()); };
+    const { view } = this, spot = this.spotHere(at), put = (tr: Transaction) => { more(tr); view.dispatch(fromPen(closeHistory(tr)).scrollIntoView()); };
     if (spot) put(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, put);
     this.render();
   }
@@ -810,7 +850,7 @@ export class InkLayer {
     const { view } = this;
     if (!made.length || view.isDestroyed) return;
     const id = newId(), node = n.ink.create({ id, strokes: made, h: Math.ceil(y + 4), w: Math.max(this.col, Math.ceil(wide + 8)) }), spot = this.spotHere();
-    const dispatch = (tr: Transaction) => view.dispatch(closeHistory(tr).scrollIntoView());
+    const dispatch = (tr: Transaction) => view.dispatch(fromPen(closeHistory(tr)).scrollIntoView());
     if (spot) dispatch(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, dispatch);
     this.render();
     this.select(new Map([[id, new Set(made.map(s => s.id))]]));
@@ -819,7 +859,7 @@ export class InkLayer {
   private newBlock(spot: Spot | null, small: boolean, box?: Box): { area: Area; first: Transaction } {
     const { view } = this, id = newId(), node = n.ink.create({ id, small, w: small ? 0 : this.col });
     let first!: Transaction;
-    const dispatch = (tr: Transaction) => { first = closeHistory(tr); view.dispatch(first); };
+    const dispatch = (tr: Transaction) => { first = fromPen(closeHistory(tr)); view.dispatch(first); };
     if (spot) dispatch(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, dispatch);
     if (small) { if (!this.padEl) this.openPad(id, [], box); this.padId = id; this.render(); }
     return { area: this.areas.find(a => a.key === (small ? 'pad' : id))!, first };
@@ -847,7 +887,7 @@ export class InkLayer {
       if ($pos.parent.childCount > 1) tr.delete(pos, pos + 1); else tr.replaceWith(pos, pos + 1, n.paragraph.create());
     }
     if (first) tr.setMeta('appendedTransaction', first); else closeHistory(tr);
-    this.view.dispatch(tr);
+    this.view.dispatch(fromPen(tr));
   }
   /** What changed on the notebook page in a window. Strokes there never change: one that is different is a new one. */
   private bookStep(win: WindowView, strokes: StrokeRec[]) {
@@ -919,7 +959,7 @@ export class InkLayer {
       end: cancelled => {
         this.clearWet();
         if (cancelled || view.state.doc.content.size < pos) return;
-        view.dispatch(closeHistory(view.state.tr.insert(pos, n.ink.create({ id: newId(), h: Math.round(to - top), w: this.col }))));
+        view.dispatch(fromPen(closeHistory(view.state.tr.insert(pos, n.ink.create({ id: newId(), h: Math.round(to - top), w: this.col })))));
       },
     };
   }
@@ -1123,7 +1163,7 @@ export class InkLayer {
       if (settle !== undefined) {
         // A block of its own between the lines, just big enough. It keeps its place across the page.
         const id = newId();
-        this.view.dispatch(first = closeHistory(this.view.state.tr.insert(settle, n.ink.create({ id, h: Math.ceil(box.y1 - box.y0 + 20), w: this.col }))));
+        this.view.dispatch(first = fromPen(closeHistory(this.view.state.tr.insert(settle, n.ink.create({ id, h: Math.ceil(box.y1 - box.y0 + 20), w: this.col })))));
         target = this.areas.find(a => a.key === id)!;
         const o = this.origin(target), sx = Math.max(0, o.x - box.x0), sy = o.y + 10 - box.y0;
         strokes = all.map(s => ({ ...s, pts: moved(s.pts, sx, sy) }));
@@ -1281,11 +1321,11 @@ export class InkLayer {
     const pos = this.blockOf(this.padId);
     if (pos < 0) return;
     const b = boxOf(this.strokesAt(pos));
-    this.view.dispatch(closeHistory(this.view.state.tr.setNodeAttribute(pos, 'small', false).setNodeAttribute(pos, 'h', Math.ceil((b?.y1 ?? 26) + ROOM)).setNodeAttribute(pos, 'w', Math.max(this.col, Math.ceil((b?.x1 ?? 0) + 8)))));
+    this.view.dispatch(fromPen(closeHistory(this.view.state.tr.setNodeAttribute(pos, 'small', false).setNodeAttribute(pos, 'h', Math.ceil((b?.y1 ?? 26) + ROOM)).setNodeAttribute(pos, 'w', Math.max(this.col, Math.ceil((b?.x1 ?? 0) + 8))))));
   }
   discard() {
     const pos = this.blockOf(this.padId);
-    if (pos >= 0) this.view.dispatch(closeHistory(this.view.state.tr.replaceWith(pos, pos + 1, n.paragraph.create())));
+    if (pos >= 0) this.view.dispatch(fromPen(closeHistory(this.view.state.tr.replaceWith(pos, pos + 1, n.paragraph.create()))));
   }
 }
 

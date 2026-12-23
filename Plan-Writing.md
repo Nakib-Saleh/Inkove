@@ -49,7 +49,7 @@ How: each drawing remembers how wide the text was where it was written, and is s
 
 **Done when:** you can put a drawing between two typed paragraphs with the pen alone, without the keyboard.
 
-### 3. Editing text never deletes a drawing
+### 3. Editing text never deletes a drawing (built)
 
 - A drawing beside the text, or a note on the paper beside it, stays when its line is deleted. It moves to the line that takes its place.
 - Marks on words (underlines, circles, highlights) still go with their words.
@@ -58,9 +58,9 @@ How: new handwriting remembers whether it was drawn on words or beside them. Old
 
 **Done when:** deleting lines next to drawings leaves every drawing on the page.
 
-### 4. No holes
+### 4. No holes (built)
 
-- Room with nothing written in it closes up when you start typing somewhere else or close the page. That covers the room left after erasing, and Make room that was not used. While you are still writing there, it stays.
+- Room with nothing written in it closes up when you start typing somewhere else or close the page. That covers the room left after erasing, and room made by holding the pen that was not used. While you are still writing there, it stays.
 - It goes with your next change, so one undo brings it back.
 - The space kept under a drawing for its next line stays. It is what lets you go on writing there later.
 

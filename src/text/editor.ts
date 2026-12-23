@@ -499,7 +499,8 @@ export class PageEditor {
     }
     // Handwriting on the text: new and changed notes come from the other version.
     const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
-    const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });
+    // Also what is somewhere else there: a mark whose line was changed or deleted, or a drawing that stayed when its line went.
+    const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side || w.to !== j.to || w.pos !== tr.mapping.map(j.pos, j.to === 'line' ? -1 : 1); });
     const add = target.jots.filter(j => { const o = now.get(j.id); return !o || drop.includes(o); }).filter(j => j.pos <= tr.doc.content.size);
     if (drop.length || add.length) {
       if (drop.length) tr.step(new JotStep(drop, []));
@@ -513,6 +514,8 @@ export class PageEditor {
   private reload() { if (!this.dirty) this.outside.stale(); }
   destroy() {
     if (this.mathAt !== null) this.closeMath(false);
+    // Room with nothing written in it is not kept. Not while the page is edited live: the other device may be about to write there.
+    if (!this.outside.ink.reading && !this.shared.shared()) this.outside.ink.closeHoles();
     this.shared.close();
     this.flush();
     this.stops.forEach(f => f());
