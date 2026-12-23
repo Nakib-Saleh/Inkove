@@ -15,6 +15,12 @@
 .typed .ink-block.small { margin: 4px 0 4px -8px; border-radius: 10px; cursor: pointer; }
 @media (hover: hover) { .typed .ink-block.small:hover { background: var(--hover); } }
 
+/* held between two paragraphs, the pen can make room there */
+.room-line { position: absolute; left: 0; top: -1px; height: 2px; border-radius: 1px; background: #2383e2; pointer-events: none; animation: room-in .12s ease-out; }
+/* on the line itself, in the gap between the paragraphs, so that it covers no words */
+.room-line span { position: absolute; left: 0; top: 50%; transform: translateY(-50%); padding: 1px 8px; border-radius: 9px; background: #2383e2; color: #fff; font-size: 12px; line-height: 17px; white-space: nowrap; }
+@keyframes room-in { from { opacity: 0; } }
+
 /* the pens, only while you write */
 .pen-bar { position: absolute; z-index: 8; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; width: max-content; max-width: calc(100% - 16px); padding: 4px 6px; border-radius: 14px; background: var(--float); box-shadow: var(--shadow); animation: rise .16s ease-out; }
 .pen-bar.above { top: calc(60px + env(safe-area-inset-top)); bottom: auto; }

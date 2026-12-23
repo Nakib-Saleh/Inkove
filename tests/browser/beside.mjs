@@ -54,7 +54,8 @@ await c.shot('beside-put.png');
 await c.js(`document.querySelector('.page-pane [aria-label="Undo"]').click()`); await sleep(300);
 t.ok('one undo in the page takes the window away, and only it', await wins() === before && (await c.js(`page.view.state.doc.textContent`)).includes('Line 5'), await c.js(`page.view.state.doc.textContent`));
 // Dragging across: ink chosen in the notebook and let go over the page goes in where it was let go, and stays in the notebook.
-await c.click('Select with lasso');
+// The lasso is still the tool: pressing it again would open its choices.
+if (!await c.js(`document.querySelector('.book-pane [aria-label="Select with lasso"]')?.getAttribute('aria-pressed') === 'true'`)) await c.click('Select with lasso');
 await c.draw(u => [s.x + 150 + 120 * Math.cos(u * 6.4), s.y + 160 + 50 * Math.sin(u * 6.4)], 220); await sleep(200);
 const kept = await c.js(`JSON.stringify(doc.ink(doc.pages[0].id).map(i => Array.from(i.rec.pts.slice(0, 4))))`);
 const to = await c.js(`(() => { const r = [...page.view.dom.children].find(e => e.textContent === 'Line 2').getBoundingClientRect(); return { x: r.left + 60, y: r.top + r.height / 2 }; })()`);

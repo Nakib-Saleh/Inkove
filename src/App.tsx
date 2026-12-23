@@ -47,8 +47,11 @@ function DropZone({ route }: { route: Route }) {
 export function App() {
   const route = useRoute(), [side, setSide] = useState(() => !narrow() && localStorage.getItem('sidebar') !== 'hidden');
   const [search, setSearch] = useState(false), [settings, setSettings] = useState(false);
-  const show = (to: boolean) => { setSide(to); if (!narrow()) localStorage.setItem('sidebar', to ? 'shown' : 'hidden'); };
-  const picked = () => { if (narrow()) setSide(false); };   // on small screens it covers the page
+  // With a notebook beside a page the sidebar is folded away, so that both have room. Show sidebar lays it over them for a moment.
+  const paired = route.at === 'page' && !!route.book, [peek, setPeek] = useState(false), shown = paired ? peek : side;
+  useEffect(() => setPeek(false), [paired]);
+  const show = (to: boolean) => { if (paired) { setPeek(to); return; } setSide(to); if (!narrow()) localStorage.setItem('sidebar', to ? 'shown' : 'hidden'); };
+  const picked = () => { setPeek(false); if (narrow()) setSide(false); };   // on small screens it covers the page
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || (e.key.toLowerCase() !== 'k' && e.key.toLowerCase() !== 'p')) return;
@@ -65,15 +68,15 @@ export function App() {
   }, []);
   useEffect(() => { const t = setTimeout(() => void loadPage().catch(() => {}), 2500); return () => clearTimeout(t); }, []);
   const asking = useAsking(), came = cameFrom(), left = getItem(came ?? null), from = left ? nameOf(left) : came && SCREENS[came];
-  const fast = useFastSync(), lead = (!side || from) && <span className="lead">
-    {!side && <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />}
-    {!side && fast?.live && <i className="fast-dot" aria-hidden />}
+  const fast = useFastSync(), lead = (!shown || from) && <span className="lead">
+    {!shown && <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />}
+    {!shown && fast?.live && <i className="fast-dot" aria-hidden />}
     {from && <IconButton icon={ArrowLeft} label={`Back to "${from}"`} onClick={() => history.back()} />}
   </span>;
   return (
-    <div className={`app ${side ? 'with-side' : ''}`}>
-      {side && <><Sidebar onClose={() => show(false)} onSearch={() => setSearch(true)} onSettings={() => setSettings(true)} onPick={picked} /><div className="shade" onClick={() => setSide(false)} /></>}
-      <main className={route.at === 'page' && route.book ? 'pair' : undefined}>
+    <div className={`app${shown ? ' with-side' : ''}${paired && shown ? ' peek' : ''}`}>
+      {shown && <><Sidebar onClose={() => show(false)} onSearch={() => setSearch(true)} onSettings={() => setSettings(true)} onPick={picked} /><div className="shade" onClick={() => paired ? setPeek(false) : setSide(false)} /></>}
+      <main className={paired ? 'pair' : undefined}>
         {route.at === 'notebook' ? <NotebookView id={route.id} lead={lead} />
           : route.at === 'page' ? <>
             <div className="pane page-pane"><Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense></div>

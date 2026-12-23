@@ -124,7 +124,7 @@ async function put(from: string, wish: ToPut, say: (s: Said) => void) {
 function open(item: Item, at: Spot | undefined) {
   // Windows close the way the Escape key does it, and on a narrow screen the sidebar goes too.
   document.querySelectorAll('dialog[open]').forEach(d => d.dispatchEvent(new Event('cancel', { cancelable: true })));
-  if (innerWidth < 1000) document.querySelector<HTMLElement>('.with-side > .shade')?.click();
+  document.querySelector<HTMLElement>(innerWidth < 1000 ? '.with-side > .shade' : '.peek > .shade')?.click();
   const now = routeNow(), to = routeOf(item), was = now.at === 'trash' ? 'trash' : now.id ?? 'all', view = isOpen(was);
   if (view?.id === item.id && !at) return false;
   follow(to, was, view ? view.where() : scroller() && { top: scroller()!.scrollTop });

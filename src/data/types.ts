@@ -69,8 +69,11 @@ export interface ThumbRec { id: string; data: ArrayBuffer }
 
 /** What is on a typed page, in the shape that `src/text/schema.ts` describes. `files` lists the pictures in it, and `jots` the handwriting that is not in the text itself. */
 export interface DocRec { id: string; doc: DocJson; files: string[]; jots?: Jot[] }
-/** Handwriting that belongs to a place in the text. `to` is what it holds on to: a word, the start of a line, or a block without text such as a formula. `side` puts it on the paper beside the text. */
-export interface Jot { id: string; pos: number; to: 'word' | 'line' | 'block'; side: boolean; strokes: StrokeRec[] }
+/**
+ * Handwriting that belongs to a place in the text. `to` is what it holds on to: a word, the start of a line, or a block without text such as a formula.
+ * `side` puts it on the paper beside the text. `w` is set on a drawing that touches no words: how wide the text was, so that it shrinks where the text is narrower.
+ */
+export interface Jot { id: string; pos: number; to: 'word' | 'line' | 'block'; side: boolean; strokes: StrokeRec[]; w?: number }
 export interface DocJson { type: string; attrs?: Record<string, unknown>; content?: DocJson[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] }
 /** The words on a typed page, for searching, and how it starts, for its cover. `ink` is true when there is handwriting to show there. They can always be made again. */
 /** `links` are the ids of the items that the page links to or shows, and of the notebook pages it shows. */

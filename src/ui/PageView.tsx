@@ -6,7 +6,7 @@ import '../text/text.css';
 import '../text/ink.css';
 import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { AppWindow, ArrowLeft, Columns2, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
+import { AppWindow, ArrowLeft, Columns2, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2 } from 'lucide-react';
 import { waiting } from '../data/db';
 import { pasted, pastedSheet, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
@@ -91,7 +91,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const menu = useItemMenu(item.id), covered = useKeyboard(editor), id = item.id, style = item.ink ?? 'page';
   const root = useRef<HTMLDivElement>(null), lane = useRef<HTMLDivElement>(null), ink = useRef<InkLayer | null>(null);
   // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
-  const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
+  const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
   const [sel, setSel] = useState<Selection | null>(null), [shelf, setShelf] = useState(false), { tool } = useTools(), held = useClip().length > 0;
   const reading = useReading(item.id), [frame, setFrame] = useState<WindowAt | null>(null), [picking, setPicking] = useState(false);
   const openBook = (book: string, page: string) => follow({ at: 'notebook', id: book, page }, id);
@@ -108,7 +108,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   useEffect(() => {
     if (!ready || !ink.current) return;
     ink.current.reading = reading;
-    if (reading) { setPad(null); setPen(false); setMouse(false); setRoom(false); setPlus(null); setAddress(null); }
+    if (reading) { setPad(null); setPen(false); setMouse(false); setPlus(null); setAddress(null); }
   }, [reading, ready]);
 
   useEffect(() => {
@@ -118,7 +118,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const scrolled = () => { top = scroll.scrollTop; };
     scroll.addEventListener('scroll', scrolled, { passive: true });
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
-      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => { setPad(at); if (!at) setLarge(false); }), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => { setPad(at); if (!at) setLarge(false); }), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
       tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
     });
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
@@ -218,7 +218,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const layer = ink.current;
     if (!layer || !ready) return;
     layer.mouse = !penOn; setMouse(!penOn);
-    if (penOn) { setPen(false); layer.room = false; setRoom(false); layer.clearSelection(); if (!matchMedia('(pointer: coarse)').matches) layer.allowTyping(); } else layer.penIn();
+    if (penOn) { setPen(false); layer.clearSelection(); if (!matchMedia('(pointer: coarse)').matches) layer.allowTyping(); } else layer.penIn();
   };
   const bar = () => root.current?.querySelector('.topbar')?.clientHeight ?? 52;
   // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
@@ -272,7 +272,6 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       </div>
       {!reading && (penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
         <Toolbar slides={false} tape={tapes} onStickers={() => setShelf(!shelf)} />
-        <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
       </div>}
       {taped && (reading || (penOn && tool === 'tape')) && <TapeButtons on={tapes} />}
       {!reading && shelf && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); ink.current?.paste(inks); }} /></Suspense>}

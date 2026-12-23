@@ -108,10 +108,22 @@ await start('page'); t.ok('the choice is gone once the page has something on it'
 {
   const w = await bring('Two events are'), had = await c.js('page.view.state.doc.childCount');
   await c.draw(c.line(300, w.y1 - 1, 340, w.y1), 80);   // brings the pens
-  await c.click('Make room: drag down between two lines');
-  await c.draw(c.line(400, w.y0 - 4, 400, w.y0 + 100), 200); await sleep(60);
-  const now = await words('Two events are');
-  t.ok('making room pushes the text down', await c.js('page.view.state.doc.childCount') === had + 1 && near(now.y0 - w.y0, 194, 12), String(now.y0 - w.y0));
+  const strokes = () => c.js('layer.areas.reduce((n, a) => n + a.strokes.length, 0)'), drawn = await strokes();
+  // Resting the pen between two paragraphs shows a line there. Moved sideways from there, it writes.
+  await c.pen('mousePressed', 400, w.y0 - 4); await sleep(600);
+  t.ok('held still between two paragraphs, the pen shows a line there', await c.js(`!!document.querySelector('.room-line')`));
+  for (let i = 1; i <= 20; i++) { await c.pen('mouseMoved', 400 + i * 5, w.y0 - 4); await sleep(8); }
+  await c.pen('mouseReleased', 500, w.y0 - 4); await sleep(80);
+  t.ok('moved sideways, the line goes and the pen writes', !await c.js(`!!document.querySelector('.room-line')`) && await strokes() === drawn + 1 && await c.js('page.view.state.doc.childCount') === had);
+  await undo();
+  // Pulled down from there, it makes room.
+  await c.pen('mousePressed', 400, w.y0 - 4); await sleep(600);
+  for (let i = 1; i <= 26; i++) { await c.pen('mouseMoved', 400, w.y0 - 4 + i * 4); await sleep(8); }
+  await c.pen('mouseReleased', 400, w.y0 + 100); await sleep(80);
+  const now = await words('Two events are'), room = await c.js(`layer.areas.find(a => a.kind === 'block' && !a.strokes.length)?.h`);
+  t.ok('pulled down, it makes room, and writes nothing', await c.js('page.view.state.doc.childCount') === had + 1 && await strokes() === drawn && !await c.js(`!!document.querySelector('.room-line')`));
+  const top = await c.js(`(() => { let top; page.view.state.doc.forEach((n, p) => { if (n.textContent.startsWith('Two events are')) top = page.view.nodeDOM(p).getBoundingClientRect().top; }); return top; })()`);
+  t.ok('the text moves down to where the pen let go', near(top, w.y0 + 100, 3) && near(now.y0 - w.y0, room, 2), JSON.stringify([top, w.y0 + 100, room, now.y0 - w.y0]));
   await c.draw(c.line(300, w.y0 + 40, 420, w.y0 + 70), 100); await sleep(40);
   t.ok('and the pen writes in that room', (await areas()).filter(a => a.kind === 'block').length === 2);
   // Erasing

@@ -44,6 +44,8 @@ const n = schema.nodes;
 const HOLD_MS = 450, HOLD_MOVE = 3.5, PALM_MS = 350;
 const ROOM = 64;             // empty space kept under handwriting in a block, for the next line
 const LANE = 420;            // the paper beside the text is this many units wide on every screen
+const MIN_ROOM = 40;         // the least room the pen makes between two paragraphs
+const FULL = 720;            // how wide the text is on a wide screen (text.css): what is put in is made for that, and shown smaller where the text is narrower
 const SMALL = 0.42, SMALL_TALL = 170, SMALL_PAD = 8;
 const PAD_BAR = 44;
 
@@ -52,9 +54,9 @@ interface Spot { from: number; to: number }
 /** A place that strokes belong to. x and y are where its zero point is, inside `on`. */
 interface Area { key: string; kind: 'jot' | 'side' | 'block' | 'small' | 'pad' | 'window'; on: HTMLElement; x: number; y: number; k: number; strokes: StrokeRec[]; pos: number; h: number; jot?: Jot; win?: WindowView }
 interface Action { move(events: PointerEvent[]): void; end(cancelled: boolean): void }
-interface InkAttrs { id: string; strokes: StrokeRec[]; h: number; small: boolean }
+interface InkAttrs { id: string; strokes: StrokeRec[]; h: number; small: boolean; w: number }
 export interface PadAt { x: number; y: number; w: number; h: number }
-export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; roomMade: () => void; selected?: (s: Selection | null) => void; tapped?: (fingers: number) => void; follow?: (link: string) => void; /** A window's name was tapped, or its menu. */ openWindow?: (book: string, page: string) => void; windowMenu?: (view: WindowView, button: HTMLElement) => void }
+export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; selected?: (s: Selection | null) => void; tapped?: (fingers: number) => void; follow?: (link: string) => void; /** A window's name was tapped, or its menu. */ openWindow?: (book: string, page: string) => void; windowMenu?: (view: WindowView, button: HTMLElement) => void }
 
 /** How a small picture of handwriting is scaled to fit in the text. */
 function smallShape(strokes: StrokeRec[]) {
@@ -70,6 +72,8 @@ function bolder(s: StrokeRec) {
   return b;
 }
 const attrs = (node: Node) => node.attrs as InkAttrs;
+/** How wide the text was where a block was written. For handwriting from before blocks knew it: as wide as the ink, so that it only shrinks when it would not fit. 0 when empty. */
+const widthOf = ({ w, strokes }: InkAttrs) => w || Math.ceil(boxOf(strokes)?.x1 ?? 0);
 /** What the pen can only tap, and not write on. The small bar in the corner of a window is on the paper: a stroke can begin there. */
 const onControl = (t: EventTarget | null, pen = false) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a, .linked a, .base') && !(pen && t.closest('.window-bar'));
 const isDark = () => document.documentElement.dataset.theme === 'dark';
@@ -115,10 +119,10 @@ export class InkLayer {
   private told = 'null';
   /** Called when the page got another size, so that the bars around the text can follow. */
   moved = () => {};
+  /** How wide the text is. Handwriting that was written where the text was wider is shown smaller. */
+  private col = 0;
   /** The mouse writes too, for a laptop without a pen. */
   mouse = false;
-  /** The next pen stroke makes room between two blocks. */
-  room = false;
   /** Read mode: the pen scrolls like a finger, and neither the text nor the handwriting can change. */
   private reads = false;
   get reading() { return this.reads; }
@@ -127,7 +131,7 @@ export class InkLayer {
     this.reads = on;
     if (on) {
       if (this.live) { this.live.action.end(true); this.live = null; setPenDown(false); this.wet.style.pointerEvents = ''; }
-      this.clearWet(); this.select(null); this.mouse = false; this.room = false;
+      this.clearWet(); this.select(null); this.mouse = false;
       if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) document.activeElement.blur();
       this.outside.pen(false);
     }
@@ -183,7 +187,18 @@ export class InkLayer {
     theme.observe(document.documentElement, { attributeFilter: ['data-theme'] }); this.stops.push(() => theme.disconnect());
     this.stops.push(onPictures(() => { this.pieces.forEach(p => p.refresh()); this.render(); }));   // a picture that was loading is there
   }
-  private resized() { if (this.live || !this.view) return; this.measure(); this.render(); this.moved(); }
+  private resized() {
+    if (!this.view) return;
+    // Not under the pen: once it lifts.
+    if (this.live) { this.late = true; return; }
+    this.late = false; this.measure(); this.columns(); this.render(); this.moved();
+  }
+  /** The page got another size while the pen was down. */
+  private late = false;
+  /** Keeps the width of the text, which the heights of the blocks of handwriting follow. */
+  private columns() { const col = this.view.dom.clientWidth; if (col && col !== this.col) { this.col = col; this.body.style.setProperty('--col', `${col}px`); } }
+  /** How much smaller a block is shown than it was written. Handwriting from before blocks knew their width only shrinks when it would not fit. */
+  private fit(node: Node) { const w = widthOf(attrs(node)); return this.col && w ? Math.min(1, this.col / w) : 1; }
   private sized = new ResizeObserver(() => this.resized());
   private get lane() { return this.paperBeside.offsetParent ? this.paperBeside : null; }
   /** True while the page is for the pen, and typing is off. */
@@ -218,7 +233,7 @@ export class InkLayer {
       },
     });
   }
-  start(view: EditorView) { this.view = view; this.sized.observe(view.dom); this.measure(); this.render(); }
+  start(view: EditorView) { this.view = view; this.sized.observe(view.dom); this.measure(); this.columns(); this.render(); }
   destroy() {
     this.live?.action.end(true); this.live = null; setPenDown(false);
     cancelAnimationFrame(this.frame); this.taps.stop();
@@ -259,16 +274,17 @@ export class InkLayer {
       if (this.padId === id && this.padEl && !out.some(a => a.kind === 'pad')) out.push({ key: 'pad', kind: 'pad', on: this.padEl, x: 0, y: 0, k: 1, strokes, pos, h });
       if (!dom || dom.offsetParent === null) return false;
       const r = dom.getBoundingClientRect();
-      if (!small) { out.push({ key: unique(id), kind: 'block', on: ink, ...this.toLayer(r.left, r.top), k: 1, strokes, pos, h }); return false; }
-      const { k, box } = smallShape(strokes);
-      out.push({ key: unique(id), kind: 'small', on: ink, ...this.toLayer(r.left + SMALL_PAD - box.x0 * k, r.top + SMALL_PAD - box.y0 * k), k, strokes: strokes.map(bolder), pos, h });
+      if (!small) { out.push({ key: unique(id), kind: 'block', on: ink, ...this.toLayer(r.left, r.top), k: this.fit(node), strokes, pos, h }); return false; }
+      // A small picture is made narrower when the text is.
+      const { k, box, w } = smallShape(strokes), f = Math.min(1, r.width / w);
+      out.push({ key: unique(id), kind: 'small', on: ink, ...this.toLayer(r.left + (SMALL_PAD - box.x0 * k) * f, r.top + (SMALL_PAD - box.y0 * k) * f), k: k * f, strokes: strokes.map(bolder), pos, h });
       return false;
     });
     const beside: { a: Area; b: Box }[] = [], lane = this.lane?.getBoundingClientRect();
     for (const jot of jotsOf(view.state)) {
       const line = this.lineRect(jot), b = boxOf(jot.strokes);
       if (!line || !b) continue;
-      if (!jot.side) out.push({ key: jot.id, kind: 'jot', on: ink, ...this.toLayer(line.x, line.y), k: 1, strokes: jot.strokes, pos: jot.pos, h: 0, jot });
+      if (!jot.side) out.push({ key: jot.id, kind: 'jot', on: ink, ...this.toLayer(line.x, line.y), k: jot.w && this.col ? Math.min(1, this.col / jot.w) : 1, strokes: jot.strokes, pos: jot.pos, h: 0, jot });
       else if (lane) beside.push({ b, a: { key: jot.id, kind: 'side', on: ink, ...this.toLayer(lane.left, line.y), k: lane.width / LANE, strokes: jot.strokes, pos: jot.pos, h: 0, jot } });
     }
     // When the text gets shorter, notes beside it would land on each other. The lower one makes way.
@@ -399,8 +415,7 @@ export class InkLayer {
     else if (frame && !win) { if (this.chosen.size) this.select(null); action = bar && this.tapOr(p, e, () => null, { press: bar }); }   // its page is gone, or still being read
     else {
       if (this.chosen.size) this.select(null);
-      if (this.room && inPad !== 'pad') action = this.makeRoom(p);
-      else if (e.button === 5 || tool === 'eraser') action = this.erase(p, inPad, e.button !== 5);
+      if (e.button === 5 || tool === 'eraser') action = this.erase(p, inPad, e.button !== 5);
       else action = this.tapOr(p, e, () => this.begin(e, p, inPad), bar ? { press: bar } : undefined);
     }
     if (!action) return;
@@ -415,7 +430,7 @@ export class InkLayer {
     this.edge = null;
     if (tool === 'lasso') return this.lasso(p, inPad);
     if (tool === 'laser') return study()?.point(this.root, e) ?? null;
-    if (tool !== 'tape') return this.write(e, isPen(tool) ? tool : 'ball', inPad);
+    if (tool !== 'tape') { const writing = this.write(e, isPen(tool) ? tool : 'ball', inPad); return inPad ? writing : this.roomOr(p, writing); }
     return study()?.tape(e, pens.tape, k, win?.page?.paper.color ?? (isDark() ? 'dark' : 'white'), { at, draw: (box, f) => this.drawWet(box, f, win), clear: () => { this.clearWet(); }, put: line => { this.give(line, 'tape', pens.tape.color, pens.tape.size * k, inPad); wrote('tape', pens.tape.color); } }) ?? null;
   }
   /** The tape or link that is under a place on the screen. */
@@ -470,6 +485,7 @@ export class InkLayer {
     if (!live) return;
     this.live = null; setPenDown(false); this.wet.style.pointerEvents = '';
     live.action.end(false); this.soon();
+    if (this.late) this.resized();
   }
   private up(e: PointerEvent, cancelled: boolean) {
     if (!this.live || e.pointerId !== this.live.id) return;
@@ -482,6 +498,7 @@ export class InkLayer {
     this.wrote = e.timeStamp;
     action.end(cancelled);
     this.soon();
+    if (this.late) this.resized();
   }
 
   private clearWet() {
@@ -501,7 +518,7 @@ export class InkLayer {
   /** Where the window is that is being written in. Looked up once for each stroke. */
   private edge: DOMRect | null = null;
 
-  private write(e: PointerEvent, pen: Pen, inPad: string): Action {
+  private write(e: PointerEvent, pen: Pen, inPad: string): Action & { drop(): void } {
     // In a window everything is as big as the page is shown there, and has the colours of its paper.
     const { win } = this.areas.find(a => a.key === inPad) ?? {}, zoom = win?.k ?? 1, look = tools().pens[pen], size = look.size * zoom, dark = win ? win.page!.paper.color === 'dark' : isDark(), stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null, color = shownColor(look.color, dark ? 'dark' : 'white');
     const box = newBox(), pad = padOf(pen, size), marker = pen === 'marker', start = at(e), { frames, slowFrames } = timings;
@@ -542,6 +559,35 @@ export class InkLayer {
         if (shaping.neat || cancelled || !this.scribble(line, pen, inPad)) { this.give(line, pen, look.color, size, inPad, shaping.neat?.rec); wrote(pen, look.color); }
         this.clearWet(); this.wet.classList.remove('behind'); this.wet.style.mixBlendMode = '';
       },
+      /** It was not writing after all: nothing is kept. */
+      drop: () => { down = false; clearTimeout(hold); timings.strokes--; this.clearWet(); this.wet.classList.remove('behind'); this.wet.style.mixBlendMode = ''; },
+    };
+  }
+  /**
+   * Held still for a moment in the space between two paragraphs, the pen shows a line there. Pulled down from it, it makes room:
+   * the text below moves down. Moved any other way, it writes, so resting the pen there changes nothing.
+   */
+  private roomOr(p: Point, writing: Action & { drop(): void }): Action {
+    const gap = this.gapNear(p);
+    if (!gap || gap.pos >= this.view.state.doc.content.size || Math.abs(p.y - gap.y) > 10) return writing;
+    let line: HTMLElement | null = null, room: Action | null = null;
+    const timer = window.setTimeout(() => {
+      line = document.createElement('div'); line.className = 'room-line';
+      const label = document.createElement('span'), there = this.toLayer(gap.x0, gap.y);
+      label.textContent = 'Pull down to make room';
+      line.append(label); line.style.transform = `translate(${there.x}px, ${there.y}px)`; line.style.width = `${gap.x1 - gap.x0}px`;
+      this.ink.append(line);
+    }, HOLD_MS);
+    const hide = () => { clearTimeout(timer); line?.remove(); line = null; };
+    return {
+      move: events => {
+        if (room) { room.move(events); return; }
+        const q = at(events[events.length - 1]), dx = q.x - p.x, dy = q.y - p.y, down = dy > 0 && Math.abs(dx) < dy;
+        if (line && down && dy > 10) { hide(); writing.drop(); room = this.makeRoom(gap.pos); room.move(events); return; }
+        if (Math.hypot(dx, dy) > HOLD_MOVE && !(line && down)) hide();
+        writing.move(events);
+      },
+      end: cancelled => { hide(); if (room) room.end(cancelled); else writing.end(cancelled); },
     };
   }
   /** Takes away the handwriting that was scribbled over. */
@@ -590,7 +636,7 @@ export class InkLayer {
   }
   /** The text right below a block of handwriting: where it begins, and how far to the right it goes. */
   private below(a: Area) {
-    const edge = this.origin(a).y + a.h, text = this.textIn(edge + 1, edge + 110);
+    const edge = this.origin(a).y + a.h * a.k, text = this.textIn(edge + 1, edge + 110);
     return text.length ? { edge, top: Math.min(...text.map(r => r.y0)), right: Math.max(...text.map(r => r.x1)) } : null;
   }
   /** Whether a stroke in a block moves the text below it down. Something drawn beside that text never does. */
@@ -620,7 +666,7 @@ export class InkLayer {
     const lane = this.lane?.getBoundingClientRect();
     if (lane && c.x > lane.left - 6) return { area: this.closest(this.areas.filter(a => a.kind === 'side'), box, a => this.going(a) ? [50, 30, 44] : [14, 12]) ?? this.newJot(c, box, true) };
 
-    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return start.y > y - 8 && start.y < y + a.h + 2; }), drawn = block && this.onScreen(block);
+    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return start.y > y - 8 && start.y < y + a.h * a.k + 2; }), drawn = block && this.onScreen(block);
     if (block && (!drawn || hits({ x0: start.x, y0: start.y, x1: start.x, y1: start.y }, around(drawn, 8, 8)))) return { area: block };
     // A tall letter (b, d, h, k, l, t) begins above the handwriting it belongs to. It comes down beside it, so it goes with it,
     // and doesn't start a new block on the line above, which would push that handwriting down.
@@ -631,8 +677,7 @@ export class InkLayer {
     });
     if (tall) return { area: tall };
     // A figure beside the text is one thing, although it is next to several lines or reaches below them.
-    const free = (b: Box | null) => !!b && !this.textIn(b.y0, b.y1).some(r => hits(r, b));
-    const figure = free(box) ? this.closest(this.areas.filter(a => a.kind === 'jot' && free(this.onScreen(a))), box, a => this.going(a) ? [36, 30] : [12, 10]) : undefined;
+    const figure = this.free(box) ? this.closest(this.areas.filter(a => a.kind === 'jot' && this.free(this.onScreen(a))), box, a => this.going(a) ? [36, 30] : [12, 10]) : undefined;
     if (figure) return { area: figure };
     let onText = false;
     if (block) {
@@ -647,6 +692,18 @@ export class InkLayer {
     if (above) return { area: above };
     const on = this.areas.find(a => { const b = a.kind === 'jot' && this.onScreen(a); return b && hits(b, box); });
     return { area: on ?? this.newJot(c, box, false) };
+  }
+  /** True when nothing typed is under this box on the screen. */
+  private free(b: Box | null) { return !!b && !this.textIn(b.y0, b.y1).some(r => hits(r, b)); }
+  /** True for a drawing beside the words rather than a mark on them: its middle is on no words, and it covers little text. A circle has its words in the middle. */
+  private beside(b: Box) {
+    const c = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 };
+    let on = 0;
+    for (const r of this.textIn(b.y0, b.y1)) {
+      if (c.x >= r.x0 && c.x <= r.x1 && c.y >= r.y0 && c.y <= r.y1) return false;
+      on += Math.max(0, Math.min(r.x1, b.x1) - Math.max(r.x0, b.x0)) * Math.max(0, Math.min(r.y1, b.y1) - Math.max(r.y0, b.y0));
+    }
+    return on < (b.x1 - b.x0) * (b.y1 - b.y0) * 0.3;
   }
   /** The line, or block without text, that is nearest to a place on the screen. */
   private lineNear(p: Point) {
@@ -664,11 +721,13 @@ export class InkLayer {
   private newJot(c: Point, box: Box, side: boolean): Area {
     // An underline belongs to the words above it, not to the next line.
     const { view } = this, flat = !side && box.y1 - box.y0 < 14 && box.x1 - box.x0 > 18, up = flat ? 9 : 0, line = this.lineNear({ x: c.x, y: c.y - up });
+    // A drawing beside the words holds on to its line rather than to a word. It shrinks with the text where the text is narrower.
+    const drawing = !side && !flat && this.beside(box);
     let pos = 1, to: Jot['to'] = 'line';
     if (line && !line.node.isTextblock) { pos = line.pos; to = 'block'; }
     else if (line) {
       pos = line.pos + 1;
-      if (!side && line.node.content.size) {
+      if (!side && !drawing && line.node.content.size) {
         const { rect, node } = line, within = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
         const hit = view.posAtCoords({ left: within(box.x0 + Math.min(8, (box.x1 - box.x0) / 2), rect.left + 2, rect.right - 2), top: within(c.y - up, rect.top + 6, rect.bottom - 6) });
         const offset = hit ? within(hit.pos - pos, 0, node.content.size) : 0;
@@ -676,7 +735,7 @@ export class InkLayer {
         to = 'word';
       }
     }
-    const jot: Jot = { id: newId(), pos, to, side, strokes: [] }, there = this.lineRect(jot) ?? { x: box.x0, y: box.y0 }, lane = this.lane?.getBoundingClientRect();
+    const jot: Jot = { id: newId(), pos, to, side, strokes: [], ...(drawing && this.col && { w: this.col }) }, there = this.lineRect(jot) ?? { x: box.x0, y: box.y0 }, lane = this.lane?.getBoundingClientRect();
     return { key: jot.id, kind: side ? 'side' : 'jot', on: this.ink, ...this.toLayer(side ? lane!.left : there.x, there.y), k: side ? lane!.width / LANE : 1, strokes: [], pos, h: 0, jot };
   }
 
@@ -728,19 +787,19 @@ export class InkLayer {
     if (spot) put(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, put);
     this.render();
   }
-  /** Handwriting from another device, from (0, 0): a new block at the cursor, in one step. When it is wider than the text it is made smaller. */
+  /** Handwriting from another device, from (0, 0): a new block at the cursor, in one step. When it is wider than the text on a wide screen it is made smaller. */
   putInk(strokes: StrokeRec[], w: number, h: number) {
     if (this.reads || !strokes.length) return false;
-    const EDGE = 6, k = Math.min(1, (this.view.dom.clientWidth - 2 * EDGE) / w);
+    const EDGE = 6, k = Math.min(1, (Math.max(this.col, FULL) - 2 * EDGE) / w);
     const made = strokes.map((r, i) => ({ ...r, id: newId(), page: '', order: i, size: r.size * k, pts: moved(r.pts, EDGE, EDGE, k) }));
-    this.putBlock(n.ink.create({ id: newId(), strokes: made, h: Math.ceil(h * k + 2 * EDGE) }));
+    this.putBlock(n.ink.create({ id: newId(), strokes: made, h: Math.ceil(h * k + 2 * EDGE), w: Math.max(this.col, Math.ceil(w * k + 2 * EDGE)) }));
     return true;
   }
   /** An empty block of handwriting, from the menu. */
   addBlock() { this.newBlock(this.spotHere(), false); }
   /** Puts stored pictures in a new block at the cursor, chosen, so they can be moved and resized right away. */
   async addPictures(srcs: string[]) {
-    const wide = Math.min(this.view.dom.clientWidth, 640) * 0.9, made: StrokeRec[] = [];
+    const wide = Math.min(Math.max(this.col, FULL), 640) * 0.9, made: StrokeRec[] = [];
     let y = 6;
     for (const src of srcs) {
       const img = await loadPicture(src);
@@ -750,7 +809,7 @@ export class InkLayer {
     }
     const { view } = this;
     if (!made.length || view.isDestroyed) return;
-    const id = newId(), node = n.ink.create({ id, strokes: made, h: Math.ceil(y + 4) }), spot = this.spotHere();
+    const id = newId(), node = n.ink.create({ id, strokes: made, h: Math.ceil(y + 4), w: Math.max(this.col, Math.ceil(wide + 8)) }), spot = this.spotHere();
     const dispatch = (tr: Transaction) => view.dispatch(closeHistory(tr).scrollIntoView());
     if (spot) dispatch(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, dispatch);
     this.render();
@@ -758,7 +817,7 @@ export class InkLayer {
   }
   /** Makes a block of handwriting. The text below moves down, and nothing that was written moves. */
   private newBlock(spot: Spot | null, small: boolean, box?: Box): { area: Area; first: Transaction } {
-    const { view } = this, id = newId(), node = n.ink.create({ id, small });
+    const { view } = this, id = newId(), node = n.ink.create({ id, small, w: small ? 0 : this.col });
     let first!: Transaction;
     const dispatch = (tr: Transaction) => { first = closeHistory(tr); view.dispatch(first); };
     if (spot) dispatch(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, dispatch);
@@ -779,6 +838,8 @@ export class InkLayer {
       const { before, after } = strokeChange(node.attrs.strokes as StrokeRec[], strokes), h = node.attrs.h as number;
       const tall = push && area.kind === 'block' && bottom + ROOM > area.h ? Math.ceil(bottom + ROOM) : h;
       if (before.length || after.length || tall !== h) tr.step(new InkStep(area.pos, before, after, tall !== h ? [h, tall] : null));
+      // Handwriting from before blocks knew their width keeps the size it has on the screen now, so that it doesn't shrink under the pen.
+      if (!node.attrs.w && area.kind === 'block' && this.col) tr.setNodeAttribute(area.pos, 'w', Math.round(this.col / area.k));
     }
     if (drop.length || add.length) tr.step(new JotStep(drop, add));
     for (const pos of [...gone].sort((a, b) => b - a)) {
@@ -844,24 +905,21 @@ export class InkLayer {
   }
 
   /** Drag down between two blocks to push the text apart. */
-  private makeRoom(start: Point): Action {
-    const { view } = this, page = view.dom.getBoundingClientRect(), edges: { pos: number; y: number }[] = [];
-    view.state.doc.forEach((_, pos) => edges.push({ pos, y: (view.nodeDOM(pos) as HTMLElement).getBoundingClientRect().top }));
-    edges.push({ pos: view.state.doc.content.size, y: page.bottom });
-    const edge = edges.reduce((a, b) => Math.abs(b.y - start.y) < Math.abs(a.y - start.y) ? b : a);
-    let to = edge.y + 90;
-    const draw = () => this.drawWet({ x0: page.left - 4, x1: page.right + 4, y0: edge.y - 4, y1: to + 4 }, ctx => {
-      ctx.fillStyle = 'rgba(35,131,226,.1)'; ctx.fillRect(page.left, edge.y, page.width, to - edge.y);
-      ctx.fillStyle = '#2383e2'; ctx.fillRect(page.left, edge.y - 1, page.width, 2);
+  /** Makes room before the block at `pos`, as far down as the pen goes. */
+  private makeRoom(pos: number): Action {
+    const { view } = this, page = view.dom.getBoundingClientRect(), top = (view.nodeDOM(pos) as HTMLElement).getBoundingClientRect().top;
+    let to = top + MIN_ROOM;
+    const draw = () => this.drawWet({ x0: page.left - 4, x1: page.right + 4, y0: top - 4, y1: to + 4 }, ctx => {
+      ctx.fillStyle = 'rgba(35,131,226,.1)'; ctx.fillRect(page.left, top, page.width, to - top);
+      ctx.fillStyle = '#2383e2'; ctx.fillRect(page.left, top - 1, page.width, 2);
     });
     draw();
     return {
-      move: events => { to = Math.max(edge.y + 60, edge.y + 90 + events[events.length - 1].clientY - start.y); draw(); },
+      move: events => { to = Math.max(top + MIN_ROOM, at(events[events.length - 1]).y); draw(); },
       end: cancelled => {
         this.clearWet();
-        if (cancelled) return;
-        this.room = false; this.outside.roomMade();
-        view.dispatch(closeHistory(view.state.tr.insert(edge.pos, n.ink.create({ id: newId(), h: Math.round(to - edge.y) }))));
+        if (cancelled || view.state.doc.content.size < pos) return;
+        view.dispatch(closeHistory(view.state.tr.insert(pos, n.ink.create({ id: newId(), h: Math.round(to - top), w: this.col }))));
       },
     };
   }
@@ -1065,7 +1123,7 @@ export class InkLayer {
       if (settle !== undefined) {
         // A block of its own between the lines, just big enough. It keeps its place across the page.
         const id = newId();
-        this.view.dispatch(first = closeHistory(this.view.state.tr.insert(settle, n.ink.create({ id, h: Math.ceil(box.y1 - box.y0 + 20) }))));
+        this.view.dispatch(first = closeHistory(this.view.state.tr.insert(settle, n.ink.create({ id, h: Math.ceil(box.y1 - box.y0 + 20), w: this.col }))));
         target = this.areas.find(a => a.key === id)!;
         const o = this.origin(target), sx = Math.max(0, o.x - box.x0), sy = o.y + 10 - box.y0;
         strokes = all.map(s => ({ ...s, pts: moved(s.pts, sx, sy) }));
@@ -1114,7 +1172,7 @@ export class InkLayer {
       const b = boxOf(g.strokes)!;
       if (g.a.kind === 'pad') return true;
       if (g.a.win) return over(g.a, { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
-      if (g.a.kind === 'block') { const { y } = this.origin(g.a), middle = (b.y0 + b.y1) / 2; return middle > y && middle < y + g.a.h; }
+      if (g.a.kind === 'block') { const { y } = this.origin(g.a), middle = (b.y0 + b.y1) / 2; return middle > y && middle < y + g.a.h * g.a.k; }
       return hits(b, around(this.onScreen(from[i].a, from[i].strokes)!, 24, 24));
     });
   }
@@ -1123,7 +1181,7 @@ export class InkLayer {
     const c = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, lane = this.lane?.getBoundingClientRect(), win = this.areas.find(a => a.win && over(a, c));
     if (win) return { area: win };
     if (lane && c.x > lane.left - 6) return { area: this.closest(this.areas.filter(a => a.kind === 'side'), box, () => [14, 12]) ?? this.newJot(c, box, true) };
-    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return c.y > y && c.y < y + a.h; });
+    const block = this.areas.find(a => { if (a.kind !== 'block') return false; const { y } = this.origin(a); return c.y > y && c.y < y + a.h * a.k; });
     if (block) return { area: block };
     const spot = this.emptyAt({ x: c.x, y: box.y0 });
     if (spot instanceof Object) return this.newBlock(spot, false);
@@ -1178,9 +1236,11 @@ export class InkLayer {
   private block(node: Node, getPos: () => number | undefined): NodeView {
     const dom = document.createElement('div');
     const show = () => {
-      const { id, strokes, h, small } = attrs(node), s = small ? smallShape(strokes) : null;
+      const { id, strokes, h, small } = attrs(node), s = small ? smallShape(strokes) : null, css = dom.style;
       dom.dataset.id = id; dom.className = small ? 'ink-block small' : 'ink-block';
-      dom.style.height = `${s ? s.h : h}px`; dom.style.width = s ? `${s.w}px` : '';
+      // Where the text is narrower than where it was written, it is shown smaller: by the width of the text in --col, which the layer keeps.
+      if (s) { css.width = `min(${s.w}px, 100%)`; css.aspectRatio = `${s.w} / ${s.h}`; css.height = ''; }
+      else { const wide = widthOf(attrs(node)); css.width = css.aspectRatio = ''; css.height = wide ? `min(${h}px, calc(var(--col, 100000px) * ${+(h / wide).toFixed(6)}))` : `${h}px`; }
       dom.setAttribute('role', 'img'); dom.setAttribute('aria-label', small ? 'Sketch. Tap to open it.' : 'Handwriting');
     };
     show();
@@ -1221,7 +1281,7 @@ export class InkLayer {
     const pos = this.blockOf(this.padId);
     if (pos < 0) return;
     const b = boxOf(this.strokesAt(pos));
-    this.view.dispatch(closeHistory(this.view.state.tr.setNodeAttribute(pos, 'small', false).setNodeAttribute(pos, 'h', Math.ceil((b?.y1 ?? 26) + ROOM))));
+    this.view.dispatch(closeHistory(this.view.state.tr.setNodeAttribute(pos, 'small', false).setNodeAttribute(pos, 'h', Math.ceil((b?.y1 ?? 26) + ROOM)).setNodeAttribute(pos, 'w', Math.max(this.col, Math.ceil((b?.x1 ?? 0) + 8)))));
   }
   discard() {
     const pos = this.blockOf(this.padId);
