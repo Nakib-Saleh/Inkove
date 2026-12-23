@@ -51,7 +51,7 @@ function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
   if (rules) {
     for (const strong of [false, true]) {
       const lines: string[] = [];
-      for (let top = Math.floor(box.y0 / tall) * tall; top < box.y1; top += tall)
+      for (let top = Math.floor(box.y0 / tall) * tall; top < box.y1 - 1; top += tall)
         for (const r of rules) if (!!r.strong === strong && top + r.y < box.y1 && top + r.y + (r.down ? r.long : 1) > box.y0) lines.push(`${n(r.x)} ${n(top + r.y)} ${r.down ? `0.9 ${n(r.long)}` : `${n(r.long)} 0.9`} re\n`);
       if (lines.length) out.push(rgb(strong ? look.strong : look.rule), ...lines, 'f\n');
     }

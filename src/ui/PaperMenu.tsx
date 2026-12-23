@@ -19,7 +19,7 @@ function Sample({ paper }: { paper: Paper }) {
   const ref = useRef<HTMLCanvasElement>(null), { pattern, color, gap, file } = paper;
   useLayoutEffect(() => {
     const draw = () => {
-      const c = ref.current!, dpr = Math.min(3, devicePixelRatio || 1), w = file || pattern === 'cornell' ? 300 : pattern === 'music' ? 210 : 170, h = w * 44 / 58, res = 58 * dpr / w;
+      const c = ref.current!, dpr = Math.min(3, devicePixelRatio || 1), w = file || pattern === 'cornell' ? 300 : pattern === 'music' ? 330 : 170, h = w * 44 / 58, res = 58 * dpr / w;
       c.width = Math.round(58 * dpr); c.height = Math.round(44 * dpr);
       const t = targetOf(c, res);
       t.ctx.setTransform(res, 0, 0, res, 0, 0);

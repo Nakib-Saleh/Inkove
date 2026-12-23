@@ -711,6 +711,7 @@ export class Surface {
   private swipe(base: View, dx: number) {
     const { s } = this.view, b = this.bounds(this.now, s), at = base.tx + dx, over = at > b.x1 ? at - b.x1 : at < b.x0 ? at - b.x0 : 0;
     const beside = this.views[this.now - Math.sign(over)], most = beside ? Math.abs(beside.mid - this.views[this.now].mid) * s : 0;
+    if (!this.loose) this.goal = { ...this.view };
     this.loose = true;
     this.view.tx = at - over + (beside ? Math.max(-most, Math.min(most, over)) : over * 0.3);
     this.apply();

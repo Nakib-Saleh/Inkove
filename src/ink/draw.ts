@@ -74,7 +74,7 @@ export function drawPaper(t: Target, paper: Paper, box: Box, w = box.x1, h = box
   const thick = Math.max(1, Math.round(res * 0.9)) / res, snap = (v: number) => Math.round(v * res) / res;
   const own = paper.file ? pictureOf(paper.file) : null, rules = rulesOf(paper, w, h);
   if (own || rules) {
-    for (let top = Math.max(0, Math.floor(box.y0 / h)) * h; top < box.y1; top += h) {
+    for (let top = Math.max(0, Math.floor(box.y0 / h)) * h; top < box.y1 - 1; top += h) {   // one less: a canvas can be a pixel longer than the page
       if (own) { const b = ownBox(own, w, h); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(own, b.x, top + b.y, b.w, b.h); continue; }
       for (const strong of [false, true]) {   // the lines that divide go over the others
         if (!strong && gap * res < 4) continue;
