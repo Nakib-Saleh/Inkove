@@ -112,16 +112,19 @@ await draw(wave(430, 660, 60)); await tap([600, 400], [680, 410]); t.ok('or fing
 await sleep(700); await c.touchAt('touchStart', [600, 400], [680, 410]); await sleep(30); await c.touchAt('touchEnd'); await draw(wave(520, 660, 60)); await sleep(200);
 t.ok('or a hand that lands just before the pen', await count() === n + 2, `${n} to ${await count()}`);
 // With pages side by side
-await c.js('doc.addPage(1)'); await c.click('Paper'); await c.click('Swipe sideways'); await c.key('Escape'); await sleep(700);
-n = await c.js('doc.pages.length'); const place = () => c.js('JSON.parse(surface.state).page'), page = await place();
-await tap([600, 400], [680, 410]); await sleep(300); t.ok('pages side by side: a tap undoes, and turns no page', await c.js('doc.pages.length') === n - 1 && await place() === page, JSON.stringify([await c.js('doc.pages.length'), n, page, await place()]));
-await c.fingers([c.line(700, 400, 560, 402)], 90); await sleep(500); t.ok('and a swipe undoes nothing', await c.js('doc.pages.length') === n - 1);
+await c.js('doc.addPage(0)'); await c.click('Paper'); await c.click('Swipe sideways'); await c.key('Escape'); await sleep(700);
+await c.js('surface.goTo(1)'); await sleep(700); await draw(wave(560, 300, 90)); await sleep(750);
+const place = () => c.js('JSON.parse(surface.state).page'), there = () => c.js('(doc.ink(doc.pages[1].id) ?? []).length');
+t.ok('pages side by side: there is writing on the second page', await place() === 1 && await there() === 1, JSON.stringify([await place(), await there()]));
+await tap([600, 400], [680, 410]); await sleep(300); t.ok('a tap undoes, and turns no page', await there() === 0 && await place() === 1, JSON.stringify([await there(), await place()]));
+await tap([560, 400], [640, 390], [720, 410]); await sleep(300); t.ok('and redoes', await there() === 1 && await place() === 1);
+await c.fingers([c.line(560, 400, 700, 402)], 90); await sleep(600); t.ok('a swipe turns the page and undoes nothing', await there() === 1 && await place() === 0, JSON.stringify([await there(), await place()]));
 await c.click('Paper'); await c.click('Scroll down'); await c.key('Escape'); await sleep(500);
 await sleep(700); for (let i = 0; i < 80 && await c.js(`!${c.byLabel('Undo')}.disabled`); i++) await c.click('Undo');
 await sleep(300); n = await count(); await tap([600, 400], [680, 410]);
 t.ok('nothing to undo is said', (await toast()).includes('Nothing to undo') && await count() === n, await toast());
 for (let i = 0; i < 80 && await c.js(`!${c.byLabel('Redo')}.disabled`); i++) await c.click('Redo');
-await c.js(`doc.change([...doc.ink(doc.pages[0].id)], [])`);
+await c.js(`doc.change([...doc.ink(doc.pages[0].id)], []); surface.goTo(0)`); await sleep(400);
 
 /* ---------- scribbling ---------- */
 await c.click('Ballpoint'); await sleep(400);
