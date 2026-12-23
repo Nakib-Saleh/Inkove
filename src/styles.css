@@ -112,6 +112,7 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .text-cover { aspect-ratio: 3 / 4; padding: 15px 14px 0; overflow: hidden; background: var(--bg); color: var(--soft); font-size: 9.5px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .text-cover canvas { display: block; margin: 7px 0; }
 .text-cover strong { display: block; margin-bottom: 5px; font-size: 12.5px; font-weight: 700; line-height: 1.25; white-space: normal; color: var(--text); }
+.base-cover p { padding: 3.5px 0; border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; color: var(--soft); max-width: 52ch; }
 .rows li { display: flex; align-items: center; gap: 12px; min-height: 60px; border-bottom: 1px solid var(--line); }
 .rows li > svg { flex: none; color: var(--soft); }

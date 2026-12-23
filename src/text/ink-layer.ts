@@ -62,7 +62,7 @@ function bolder(s: StrokeRec) {
   return b;
 }
 const attrs = (node: Node) => node.attrs as InkAttrs;
-const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a');
+const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a, .base');
 const isDark = () => document.documentElement.dataset.theme === 'dark';
 const STAY: Change = { dx: 0, dy: 0, k: 1, a: 0 };
 /** How far apart two boxes are. 0 when they touch. */
@@ -307,7 +307,7 @@ export class InkLayer {
   /** Right after writing, Safari can miss that the text can be typed in again. Then this puts the cursor where the tap was. */
   private tap = (e: MouseEvent) => {
     const { view } = this, t = e.target, on = document.activeElement;
-    if (!this.typable || this.reads || this.live || performance.now() - this.dragged < 500 || view.hasFocus() || !(t instanceof Element) || !view.dom.contains(t) || t.closest('button, input, a, .ink-block, .math, .math-block') || on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement) return;
+    if (!this.typable || this.reads || this.live || performance.now() - this.dragged < 500 || view.hasFocus() || !(t instanceof Element) || !view.dom.contains(t) || t.closest('button, input, a, .ink-block, .math, .math-block, .base') || on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement) return;
     if (lineInToggle(view, t, e.clientY)) return;
     const hit = view.posAtCoords({ left: e.clientX, top: e.clientY });
     if (hit) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))));
