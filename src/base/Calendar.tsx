@@ -38,6 +38,7 @@ export function Calendar({ base, view, fields, shown, rows, reading, scroller, o
     const row = addRow(base.id, { ...madeFor(fields, view.filter), title, ...setting(by, d) });
     if (!filtered([row], fields, view.filter).length) notify('Added, but the filter of this view hides it.');
   };
+  const keep = () => { const el = input.current, t = el?.value.trim(); if (day?.day && t) { el!.value = ''; add(day.day, t); } };
   const chip = (r: Item) => <Chip key={r.id} row={r} colour={colour} onTake={take} onOpen={onOpen} />, never = on.get(NEVER) ?? [], list = day ? on.get(day.day) ?? [] : [];
   return (
     <div className="base-calendar" ref={el => { root.current = el; return steady(el); }}>
@@ -53,12 +54,12 @@ export function Calendar({ base, view, fields, shown, rows, reading, scroller, o
             <b>{Number(d.slice(8))}</b>{part.map(chip)}{its.length > part.length && <small>{its.length - part.length} more</small>}
           </div>); })}
       </div>
-      {day && <Popover anchor={day.anchor} onClose={() => setDay(null)} className="base-pop day-list" label={day.day ? dateText(day.day, true) : 'Without a date'}>
+      {day && <Popover anchor={day.anchor} onClose={tap => { if (tap) keep(); setDay(null); }} className="base-pop day-list" label={day.day ? dateText(day.day, true) : 'Without a date'}>
         <h3>{day.day ? dateText(day.day, true) : 'Without a date'}</h3>
         {!day.day && !reading && <p className="quiet">Drag one to its day.</p>}
         {list.length > 0 && <div className="pop-list" ref={steady}>{list.slice(0, 200).map(chip)}</div>}
         {day.day && !reading && <input ref={input} className="find" aria-label="Name of the new page" placeholder="New page on this day" autoComplete="off" enterKeyHint="done"
-          onBlur={e => { const t = e.target.value.trim(); if (t) { e.target.value = ''; add(day.day, t); } }}
+          onBlur={keep}
           onKeyDown={e => { const t = e.currentTarget.value.trim(); if (e.key !== 'Enter' || e.nativeEvent.isComposing) return; e.preventDefault(); if (t) { e.currentTarget.value = ''; add(day.day, t); } else setDay(null); }} />}
       </Popover>}
     </div>

@@ -130,7 +130,7 @@ export class Notebook {
   /** Changes what is on the page without saving, for erasing while the pen is still moving. */
   swap(removed: Ink[], added: Ink[]) {
     if (this.anyTyped(removed, added)) { this.swapTyped(removed.filter(typed), added.filter(typed)); removed = removed.filter(plain); added = added.filter(plain); }
-    const gone = new Set(removed);
+    const gone = new Set(removed.map(i => i.rec.id));   // by id: a page that was read again has the same strokes as new objects
     for (const page of new Set([...removed, ...added].map(i => i.rec.page))) {
       const mine = added.filter(i => i.rec.page === page), lost = removed.filter(i => i.rec.page === page);
       const list = this.inks.get(page);
@@ -140,7 +140,7 @@ export class Notebook {
       }
       const top = list.length ? list[list.length - 1].rec.order : -Infinity;
       const onTop = !lost.length && mine.every(i => i.rec.order >= top);
-      let next = lost.length ? list.filter(i => !gone.has(i)) : list;
+      let next = lost.length ? list.filter(i => !gone.has(i.rec.id)) : list;
       if (mine.length) {
         next = next.concat(mine);
         if (!onTop) next.sort((a, b) => a.rec.order - b.rec.order);
@@ -297,7 +297,7 @@ export class Notebook {
     const page = this.page(id);
     if (!page) return;
     const inks = await this.all(id);
-    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, h: sheetOf(page) } : null;
+    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, mark: undefined, h: sheetOf(page) } : null;
     const remove = () => {
       if (spare) this.inks.set(spare.id, []);
       const rest = this.pages.filter(p => p.id !== id);

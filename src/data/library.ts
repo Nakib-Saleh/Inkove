@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { database, filesOfPage, filesOfStrokes, pagesOf, save, SYNCED, type Tx } from './db';
 import { onRemote } from '../sync/events';
+import { keep } from './keep';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
 let items = new Map<string, Item>();
@@ -87,18 +88,18 @@ export const DEFAULT_PAPER: Paper = { pattern: 'lined', color: 'white' };
 export const lastPaper = (): Paper => {
   try { return JSON.parse(localStorage.getItem('paper') ?? '') as Paper; } catch { return DEFAULT_PAPER; }
 };
-export const rememberPaper = (paper: Paper) => localStorage.setItem('paper', JSON.stringify(paper));
+export const rememberPaper = (paper: Paper) => keep('paper', JSON.stringify(paper));
 /** The page size chosen last, or null for A4 upright. New notebooks start with it. */
 export function lastSize(): { w: number; h: number } | null {
   try { const s = JSON.parse(localStorage.getItem('page-size') ?? 'null') as { w: number; h: number } | null; return s && s.w > 0 && s.h > 0 ? { w: s.w, h: s.h } : null; } catch { return null; }
 }
-export const rememberSize = (size: { w: number; h: number } | null) => size ? localStorage.setItem('page-size', JSON.stringify(size)) : localStorage.removeItem('page-size');
+export const rememberSize = (size: { w: number; h: number } | null) => size ? keep('page-size', JSON.stringify(size)) : localStorage.removeItem('page-size');
 
 /** The way of writing on typed pages that was chosen last. New pages start with it. */
 export function lastInk(): InkStyle {
   try { const s = localStorage.getItem('ink-style'); return s === 'beside' || s === 'popup' ? s : 'page'; } catch { return 'page'; }
 }
-export function setInk(id: string, ink: InkStyle) { localStorage.setItem('ink-style', ink); update(id, { ink }); }
+export function setInk(id: string, ink: InkStyle) { keep('ink-style', ink); update(id, { ink }); }
 
 export function create(kind: Item['kind'], parent: string | null, more: Partial<Item> = {}): Item {
   const now = Date.now(), size = kind === 'notebook' ? lastSize() : null;
