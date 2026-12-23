@@ -1,6 +1,6 @@
 // Typed text on a notebook page, as something that can be chosen, moved, copied and undone together
 // with ink. To that code a box of text looks like a picture: its `pts` are two corners.
-import type { BoxRec, StrokeRec } from '../data/types';
+import type { BoxRec, PageRec, StrokeRec } from '../data/types';
 import { Ink } from './ink';
 
 export const typedInk = (b: BoxRec) => new Ink({
@@ -15,4 +15,4 @@ export const isTyped = (s: StrokeRec) => !!s.typed;
 export function setTall({ rec: { pts }, box }: Ink, h: number) { pts[4] = pts[1] + h; box.y1 = pts[4] + 0.5; }
 
 /** How a box is drawn on a canvas. Set by `text/box-paint.ts` once there is typed text to draw. */
-export const painter: { draw?: (ctx: CanvasRenderingContext2D, ink: Ink, dark: boolean) => void } = {};
+export const painter: { draw?: (ctx: CanvasRenderingContext2D, ink: Ink, dark: boolean) => void; pageOf?: (ink: Ink) => PageRec | undefined } = {};

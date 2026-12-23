@@ -9,7 +9,7 @@ import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
 import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/docs';
-import { pasted } from '../ink/clipboard';
+import { clip, pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
 import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
@@ -41,11 +41,14 @@ export interface Outside {
 }
 
 /** Text only counts as Markdown when something in it would look different. */
-const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
+export const looksLikeMarkdown = (s: string) => /^(#{1,6} |[-*+] |\d+[.)] |> |```|~~~|\|.+\|)/m.test(s) || /\$\$|\\[([]|\$[^$\s][^$\n]*\$|\*\*\S|\]\(\S/.test(s);
 /** Only letters and numbers, so that every program's way of writing links to headings matches. */
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
 
 const titleHint = (title: Node) => title.attrs.level ? `Toggle heading ${title.attrs.level as number}` : 'Toggle';
+
+/** What the bars and menus around the text use of its editor. Typed text on notebook pages has the same ones. */
+export type Editing = Pick<PageEditor, 'view' | 'run' | 'mark' | 'setLink' | 'focus' | 'editMath' | 'addMath' | 'addMathBlock' | 'writeMath' | 'closeMath'>;
 
 export class PageEditor {
   readonly view: EditorView;
@@ -339,7 +342,7 @@ export class PageEditor {
     if (!data) return false;
     const html = data.getData('text/html'), text = data.getData('text/plain'), files = [...data.files].filter(f => f.type.startsWith('image/'));
     if (view.state.selection.$from.parent.type.spec.code) return false;
-    if (pasted(data).ink) { this.outside.ink.paste(); return true; }
+    if (pasted(data).ink) { if (pasteTyped(view)) return true; this.outside.ink.paste(); return true; }
     if (files.length && !text) { void this.addPictures(files); return true; }
     // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
     if (html && text && !html.includes('data-pm-slice') && looksLikeMarkdown(text) && !/<(h[1-6]|ul|ol|table|strong|b|em|blockquote|img|math)[\s>]|class="katex/i.test(html)) {
@@ -460,14 +463,21 @@ export class PageEditor {
 
 const keysOfNodes = new WeakMap<Node, string>();
 /** The same text for blocks with the same contents. Blocks never change, so it is worked out once. */
-function nodeKey(node: Node) {
+export function nodeKey(node: Node) {
   let k = keysOfNodes.get(node);
   if (k === undefined) keysOfNodes.set(node, k = keyOf(node.toJSON() as object));
   return k;
 }
 
+/** Typed text that was copied from a notebook page goes in as text. Handwriting copied with it is left out. */
+export function pasteTyped(view: EditorView) {
+  const docs = clip().flatMap(i => i.rec.typed ? [i.rec.typed.doc] : []);
+  if (!docs.length) return false;
+  try { view.dispatch(view.state.tr.replaceSelection(sliceOf(n.doc.create(null, docs.flatMap(d => [...schema.nodeFromJSON(d).children])))).scrollIntoView()); } catch (error) { console.error(error); }
+  return true;
+}
 /** What to paste for a whole page: its first and last lines join the text around them. */
-function sliceOf(doc: Node) {
+export function sliceOf(doc: Node) {
   const { content } = doc;
   return new Slice(content, content.firstChild?.type === n.paragraph ? 1 : 0, content.lastChild?.type === n.paragraph ? 1 : 0);
 }

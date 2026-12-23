@@ -80,7 +80,7 @@ export function turned(rec: StrokeRec, angle: number, cx: number, cy: number): P
     const x = (pts[0] + pts[3]) / 2 - cx, y = (pts[1] + pts[4]) / 2 - cy, dx = x * c - y * s - x, dy = x * s + y * c - y;
     out[0] += dx; out[3] += dx; out[1] += dy; out[4] += dy;
     const turn = Math.atan2(Math.sin((rec.turn ?? 0) + angle), Math.cos((rec.turn ?? 0) + angle));
-    return { pts: out, turn: Math.abs(turn) < 1e-4 ? undefined : turn };
+    return { pts: out, turn: rec.typed || Math.abs(turn) < 1e-4 ? undefined : turn };   // typed text stays level
   }
   for (let i = 0; i < pts.length; i += 3) { const x = pts[i] - cx, y = pts[i + 1] - cy; out[i] = cx + x * c - y * s; out[i + 1] = cy + x * s + y * c; }
   return { pts: out };

@@ -3,6 +3,7 @@ import { sheetOf, type PageRec, type Paper, type PaperColor, type Pattern, type 
 import { isFill, type Ink } from './ink';
 import { pictureBox, pictureOf } from './pictures';
 import { edgeOf, isClosed } from './shapes';
+import { painter } from './typed';
 import { hits, type Box, type Path } from './stroke';
 
 /** `strong` is for lines that divide the page, and for music staves. */
@@ -133,6 +134,7 @@ export function layered(inks: Ink[]) {
 export const goesOnTop = (rec: StrokeRec) => rec.pen !== 'marker' && !rec.src && !rec.fill;
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
+  if (ink.rec.typed) { painter.draw?.(t.ctx, ink, paper === 'dark'); return; }
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
   if (isFill(ink.rec)) { drawFill(t.ctx, ink.rec, paper); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';
@@ -195,7 +197,7 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
 /** How much of a page its small picture shows: the first sheet, and not all of a very tall one. */
 export const thumbHeight = (page: PageRec) => Math.min(sheetOf(page), page.w * 2);
 /** A small picture of a page, `width` CSS pixels wide. */
-export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null) {
+export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null, typed?: ((ctx: CanvasRenderingContext2D) => void) | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), res = width * dpr / page.w;
   let base: HTMLCanvasElement | null = null;
   if (page.slide && picture) {
@@ -206,6 +208,8 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
     ctx.drawImage(picture, 0, 0, base.width, base.height);
   }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(thumbHeight(page) * res);
-  paint(targetOf(canvas, res, base), page, inks);
+  const t = targetOf(canvas, res, base);
+  paint(t, page, inks);
+  if (typed) { t.ctx.setTransform(res, 0, 0, res, 0, 0); typed(t.ctx); }
   if (base) base.width = base.height = 0;
 }

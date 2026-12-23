@@ -69,6 +69,23 @@ export interface SurfaceState { page: number; pages: number; scale: number; fit:
 /** A place where searched words were found. */
 export interface Hit { page: string; boxes: Box[] }
 
+/** Where a finger or the mouse tapped a page: in page units, and in the window. `el` is the page on the screen. */
+export interface TapAt { page: PageRec; el: HTMLElement; x: number; y: number; cx: number; cy: number; mouse: boolean }
+/** Typed text on the pages, made by `text/boxes.ts`, which is only loaded once there is some. */
+export interface TextLayer {
+  /** Shows the text of these pages. True when there is more to do. */
+  show(near: { page: PageRec; el: HTMLElement }[]): boolean;
+  /** Whether this is part of the text that is being typed, which then gets the finger or the mouse. */
+  holds(target: EventTarget | null): boolean;
+  /** Ends typing, because something else begins. */
+  leave(): void;
+  tap(at: TapAt): void;
+  /** The pages moved on the screen. */
+  moved(): void;
+  /** Hides text while a picture of it is dragged. */
+  lift(inks: Ink[]): void;
+}
+
 /** Timings of the pen, kept so a test report can show how writing feels on a real device. */
 export const timings = {
   delay: [] as number[], draw: [] as number[], render: [] as number[], touches: [] as string[],
@@ -123,6 +140,14 @@ export class Surface {
   /** Called when two fingers (undo) or three (redo) tapped the page. */
   tapped = (_fingers: number) => {};
   private taps = new Taps(n => { if (!this.reads && tools().writing.taps) this.tapped(n); });
+  /** Typed text on the pages, once there is some. Until then a tap where text could go is given to `onType`. */
+  typed: TextLayer | null = null;
+  onType = (_at: TapAt) => {};
+  private single = false;         // one finger, alone and at rest: it may be a tap
+  private own = false;            // that finger is in the text that is being typed
+  private hushed = false;         // a menu or a field elsewhere was open, so this tap only closes it
+  private tapDue: Point | null = null;
+  private hidden = 0;             // pixels at the bottom that the on-screen keyboard covers
   private stops: (() => void)[] = [];
   private state = '';
   private fitting = true;
@@ -151,7 +176,11 @@ export class Surface {
     on('wheel', this.wheel, { passive: false });
     // Without this iPadOS treats fast pen strokes as handwriting-to-text and drops some of them.
     for (const type of ['touchstart', 'touchmove'] as const)
-      on(type, e => { if (!onButton(e.target)) e.preventDefault(); }, { passive: false });
+      on(type, e => { if (!onButton(e.target) && !(this.typed?.holds(e.target) && !fromPen(e))) e.preventDefault(); }, { passive: false });
+    // iPadOS only brings up its keyboard from here.
+    on('touchend', () => { const p = this.tapDue; this.tapDue = null; if (p) this.tapAt(p, false); });
+    const open = (e: PointerEvent) => { if (e.pointerType !== 'pen') { const a = document.activeElement; this.hushed = !!document.querySelector('.popover:not(.blocks), dialog[open]') || (!!a && a.matches('input, textarea') && !a.closest('.typing-ui, .typing')); } };
+    addEventListener('pointerdown', open, true); this.stops.push(() => removeEventListener('pointerdown', open, true));
     on('contextmenu', e => e.preventDefault());
 
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
@@ -278,6 +307,7 @@ export class Surface {
   /** Places pages at scale S, on whole device pixels so nothing is blurred. */
   private layout() {
     const { S } = this;
+    this.world.style.setProperty('--s', `${S}`);   // typed text is laid out at full size, and scaled with this
     for (const v of this.views) {
       v.x = this.snap((v.mid - v.page.w / 2) * S); v.y = this.snap(v.top * S);
       const css = v.el.style;
@@ -313,7 +343,7 @@ export class Surface {
       if (!this.loose) { const b = this.bounds(this.now, v.s); v.tx = Math.max(b.x0, Math.min(b.x1, v.tx)); v.ty = Math.max(b.y0, Math.min(b.y1, v.ty)); }
     } else {
       const total = this.total * v.s, wide = this.widest * v.s, above = this.above;
-      const minY = this.H - total - BOTTOM, slack = wide / 2 + this.beside - this.W / 2;
+      const minY = this.H - this.hidden - total - BOTTOM, slack = wide / 2 + this.beside - this.W / 2;
       v.ty = minY > above ? above : Math.min(above, Math.max(minY, v.ty));
       v.tx = this.W / 2 + (slack > 0 ? Math.max(-slack, Math.min(slack, v.tx - this.W / 2)) : 0);
     }
@@ -323,6 +353,7 @@ export class Surface {
     this.world.style.transform = `translate3d(${v.tx}px, ${v.ty}px, 0)${k === 1 ? '' : ` scale(${k})`}`;
     this.quietSince = performance.now();
     this.placeFrame();
+    this.typed?.moved();
     this.report();
     this.schedule();
   }
@@ -385,6 +416,7 @@ export class Surface {
     for (const v of this.views) for (const s of v.strips) if (s.canvas && !wanted.has(s)) this.dropStrip(s);
     if (!moving) this.doc.keepOnly(new Set(this.shown(this.H * 3).map(v => v.page.id)));
     if (this.job?.strip && !close.some(([, s]) => s === this.job!.strip)) this.dropJob();
+    if (this.typed?.show(near)) this.schedule();
 
     const until = performance.now() + (moving ? 4 : 9);
     for (;;) {
@@ -527,7 +559,7 @@ export class Surface {
     if (complete) for (const s of current) s.drawn = v.version;   // these canvases were up to date and still are
     // Undo and erasing can take away ink that is selected.
     if (this.selected?.page === c.page && !this.lifted) {
-      const all = new Set(inks);
+      const all = new Set(this.doc.things(c.page));
       if (!this.selected.inks.every(i => all.has(i))) this.select(null);
     }
     this.schedule();
@@ -680,7 +712,7 @@ export class Surface {
   /** How far the view can move on one page. Below the last page there is room for the button to add one. */
   private bounds(i: number, s: number) {
     const v = this.views[i], side = this.bare(v) ? 0 : SIDE, y1 = this.restY(v, s) - v.top * s, end = this.H - (v.top + v.page.h) * s, fits = this.H >= v.page.h * s;
-    const y0 = Math.min(y1, i === this.views.length - 1 ? end - BOTTOM : fits ? y1 : end - (side && TOP));
+    const y0 = Math.min(y1, i === this.views.length - 1 ? end - BOTTOM : fits ? y1 : end - (side && TOP)) - this.hidden;
     const x = this.W / 2 - v.mid * s, slack = Math.max(0, v.page.w * s / 2 + side - this.W / 2);
     return { x0: x - slack, x1: x + slack, y0, y1 };
   }
@@ -772,13 +804,57 @@ export class Surface {
     return true;
   }
 
+  /* ---------- typed text ---------- */
+  /** A tap with a finger or a click of the mouse, on a place where nothing else wants it. */
+  private tapAt(p: Point, mouse: boolean) {
+    if (this.live || this.hushed || this.taps.busy) return;
+    if (this.selected || this.words) { this.clearSelection(); return; }   // the first tap only lets go of what is chosen
+    const v = this.pageAt(p.y), at = v && this.toPage(v)(p);
+    if (!v || !at || at.x < 0 || at.y < 0 || at.x > v.page.w || at.y > v.page.h) { this.typed?.leave(); return; }
+    const tap: TapAt = { page: v.page, el: v.el, ...at, cx: p.x + this.left, cy: p.y + this.topEdge, mouse };
+    if (this.typed) this.typed.tap(tap); else if (!this.reads) this.onType(tap);
+  }
+  /** Which page is at a place in the window. */
+  placeAt(cx: number, cy: number): TapAt | null {
+    this.locate();
+    const p = { x: cx - this.left, y: cy - this.topEdge }, v = this.pageAt(p.y);
+    return v ? { page: v.page, el: v.el, ...this.toPage(v)(p), cx, cy, mouse: true } : null;
+  }
+  get scale() { return this.view.s; }
+  sheetOf(page: string) { return this.views.find(v => v.page.id === page)?.el; }
+  wake() { this.schedule(); }
+  /** Moves the pages a little, so that the place where you type stays on the screen. */
+  nudge(dx: number, dy: number) { if (this.live || this.gesture?.moved) return; this.stopMotion(); this.view.tx += dx; this.view.ty += dy; this.apply(); this.detailDue = true; }
+  /** The on-screen keyboard covers this much. Pages can then be moved up that far more. */
+  cover(px: number) { if (px === this.hidden) return; this.hidden = px; if (!this.loose) this.apply(); }
+  /** What is chosen turned out to have another size, or is gone. */
+  reframe() {
+    const sel = this.selected;
+    if (!sel || this.lifted) return;
+    const all = new Set(this.doc.things(sel.page));
+    if (sel.inks.every(i => all.has(i))) this.select(sel.inks); else if (this.doc.ink(sel.page)) this.select(null);
+  }
+  /** With the mouse a click is for typing, so a pen only starts to write once the mouse moves, or is held still for a moment. */
+  private orTap(e: PointerEvent, start: () => Action | null): Action {
+    const p = this.at(e);
+    let action: Action | null = null;
+    return {
+      move: events => { const q = this.at(events[events.length - 1]); if (!action) { if (Math.hypot(q.x - p.x, q.y - p.y) < 3) return; action = start(); } action?.move(events); },
+      end: cancelled => {
+        if (!action && !cancelled && performance.now() - e.timeStamp > 400) action = start();
+        if (action) action.end(cancelled); else if (!cancelled) this.tapAt(p, true);
+      },
+    };
+  }
+
   /* ---------- fingers ---------- */
-  private fingerDown(e: PointerEvent) {
+  private fingerDown(e: PointerEvent, own = false) {
+    this.single = !this.gesture && !this.motion && !this.live && e.width < 60 && !this.taps.busy; this.own = own;
     if (this.panPen !== null && e.pointerId !== this.panPen) return;   // a hand resting while the pen reads
     keep(timings.touches, `${Math.round(e.width)}x${Math.round(e.height)}${this.live ? ' while writing' : ''}`, 60);
     if (this.live || e.timeStamp - this.lastPen < PALM_MS) return;   // a resting hand
     if (this.gesture?.turns && !this.stopTurn()) return;
-    this.host.setPointerCapture(e.pointerId);
+    if (!own) this.host.setPointerCapture(e.pointerId);   // in the text, the finger may only want to put the cursor somewhere
     this.locate();
     this.stopMotion();
     this.fingers.set(e.pointerId, { x: e.clientX - this.left, y: e.clientY - this.topEdge });
@@ -800,7 +876,9 @@ export class Surface {
     const now = this.pinchOf(), dx = now.mx - g.mx, dy = now.my - g.my;
     if (!g.moved) {
       // Start from here, so the page does not jump by the distance it took to notice.
-      if (Math.hypot(dx, dy) > 7 || Math.abs(now.pinch - g.pinch) > 7) this.startGesture({ ...g, moved: true, turns: this.mayTurn(e, dx, dy) });
+      if (Math.hypot(dx, dy) <= 7 && Math.abs(now.pinch - g.pinch) <= 7) return;
+      if (this.own && e.timeStamp - g.began > 250) { this.fingers.clear(); this.gesture = null; return; }   // choosing words, not scrolling
+      this.startGesture({ ...g, moved: true, turns: this.mayTurn(e, dx, dy) });
       return;
     }
     if (g.turns) { this.swipe(g.base, dx); keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12); return; }
@@ -815,7 +893,11 @@ export class Surface {
     if (this.fingers.size) { this.startGesture(g); return; }
     this.gesture = null;
     if (g.turns || (this.loose && !g.moved)) { this.endSwipe(g, e, cancelled); return; }
-    if (!g.moved) { this.schedule(); return; }
+    if (!g.moved) {
+      // Soon after writing it may be the hand.
+      if (this.single && !this.own && !cancelled && e.timeStamp - g.began < 400 && g.began - this.lastPen > 900) { if (e.pointerType === 'touch') this.tapDue = this.at(e); else this.tapAt(this.at(e), true); }
+      this.schedule(); return;
+    }
     const last = g.trail[g.trail.length - 1], first = g.trail.find(p => last.t - p.t < 90), dt = last && first ? last.t - first.t : 0;
     if (!cancelled && !g.pinch && first && dt > 8 && e.timeStamp - last.t < 60) {
       const vx = (last.x - first.x) / dt, vy = (last.y - first.y) / dt;
@@ -839,6 +921,9 @@ export class Surface {
   /* ---------- pen and mouse ---------- */
   private down = (e: PointerEvent) => {
     if (onButton(e.target)) return;
+    const own = e.pointerType !== 'pen' && !!this.typed?.holds(e.target);
+    if (own && e.pointerType === 'touch') { this.fingerDown(e, true); return; }
+    if (own) return;
     if (e.pointerType === 'touch') { if (this.live || this.motion) this.taps.no(); this.taps.down(e); this.fingerDown(e); return; }
     this.taps.pen(e.timeStamp);
     if (this.reads) {
@@ -850,6 +935,7 @@ export class Surface {
     const eraserEnd = e.button === 5;
     if (this.live || (e.button > 0 && !eraserEnd)) return;
     e.preventDefault();
+    this.typed?.leave();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.host.setPointerCapture(e.pointerId);
     this.locate();
@@ -898,7 +984,7 @@ export class Surface {
     }
     const v = this.pageAt(p.y);
     if (!v || Math.abs(p.x - this.view.tx - v.mid * this.S) > v.page.w * this.S / 2 + 40) return null;
-    return tool === 'eraser' ? this.erase(p, e.button !== 5) : tool === 'lasso' ? this.lasso(v, p) : tool === 'text' ? this.pickWords(v, p) : isPen(tool) ? this.write(v, tool, e) : null;
+    return tool === 'eraser' ? this.erase(p, e.button !== 5) : tool === 'lasso' ? this.lasso(v, p) : tool === 'text' ? this.pickWords(v, p) : isPen(tool) ? e.pointerType === 'mouse' ? this.orTap(e, () => this.write(v, tool, e)) : this.write(v, tool, e) : null;
   }
   /** Turns screen positions into page units, using the exact place the page is drawn at. */
   private toPage(v: PageView) {
@@ -1028,7 +1114,7 @@ export class Surface {
       },
       end: cancelled => {
         this.clearWet();
-        if (!cancelled) this.select(pickedBy(this.doc.ink(v.page.id) ?? [], loop.points.map(this.toPage(v)), loop.tap, 9 / this.S));
+        if (!cancelled) this.select(pickedBy(this.doc.things(v.page.id), loop.points.map(this.toPage(v)), loop.tap, 9 / this.S));
       },
     };
   }
@@ -1092,7 +1178,7 @@ export class Surface {
         if (!started) {
           if (Math.hypot(p.x - start.x, p.y - start.y) < 3) return;
           started = true;
-          this.lifted = new Set(sel.inks);
+          this.lifted = new Set(sel.inks); this.typed?.lift(sel.inks);
           this.repaint(v, b);
           this.report();
         }
@@ -1101,7 +1187,7 @@ export class Surface {
       },
       end: cancelled => {
         if (!started) { if (!cancelled && part === 'move') this.tapInside(v, start); return; }
-        this.lifted = null;
+        this.lifted = null; this.typed?.lift([]);
         const { dx, dy, k, a } = now;
         if (cancelled || (!dx && !dy && !a && k === 1)) { this.repaint(v, b); this.clearWet(); this.select(sel.inks); return; }
         // Dropping over another page moves the ink to that page.
@@ -1118,7 +1204,7 @@ export class Surface {
   }
   /** A tap inside the frame chooses the shape or picture under it, so that something in or on a chosen shape can be reached. */
   private tapInside(v: PageView, p: Point) {
-    const next = pickedBy(this.doc.ink(v.page.id) ?? [], [this.toPage(v)(p)], true, 9 / this.S);
+    const next = pickedBy(this.doc.things(v.page.id), [this.toPage(v)(p)], true, 9 / this.S);
     if (next.length && !this.selected?.inks.includes(next[0])) this.select(next);
   }
   private dragCorner(corner: number, start: Point): Action {
@@ -1292,6 +1378,7 @@ export class Surface {
   }
 }
 
+const fromPen = (e: TouchEvent) => (e.changedTouches[0] as Touch & { touchType?: string } | undefined)?.touchType === 'stylus';
 const onButton = (t: EventTarget | null) => t instanceof Element && !!t.closest('button');
 // Safari frees canvas memory late unless the canvas is shrunk first.
 const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };

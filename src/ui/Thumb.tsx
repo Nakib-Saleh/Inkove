@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { pagesOf, strokesOf } from '../data/db';
+import { boxesOf, pagesOf, strokesOf } from '../data/db';
 import { startOf } from '../data/docs';
 import type { Notebook } from '../data/notebook';
 import type { Item, PageRec, StrokeRec } from '../data/types';
 import { drawInk, drawThumb, layered, PAPER, thumbHeight } from '../ink/draw';
 import { loadPicture, onPictures, ready } from '../ink/pictures';
 import { Ink } from '../ink/ink';
+import { typedInk } from '../ink/typed';
 import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
 
@@ -19,6 +20,9 @@ function whenSeen(el: Element, draw: () => void) {
 /** Waits for the pictures on a page, and for its own paper. */
 const allReady = (page: PageRec, recs: StrokeRec[]) => Promise.all([ready(recs), page.paper.file && loadPicture(page.paper.file)]);
 
+/** What draws the typed text of a page, if there is any. */
+const typedOn = async (page: PageRec, inks: Ink[]) => inks.length ? (await import('../text/box-paint')).pagePainter(page, inks) : null;
+
 /** The first page of a notebook. `changed` is when the notebook was last edited. */
 export function Cover({ notebook, changed }: { notebook: string; changed: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -30,11 +34,12 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
       own = page.paper.file;
       const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
       await allReady(page, recs);
+      const typed = await typedOn(page, (await boxesOf(page.id)).map(typedInk));
       const c = ref.current;
       if (!gone && c) {
         const wide = page.w / thumbHeight(page) > 0.8;   // wider than the cover: shown whole, on the colour that is behind pages everywhere else
         c.classList.toggle('wide', wide); c.style.background = wide ? '' : PAPER[page.paper.color].page;
-        drawThumb(c, page, inks, 190, picture);
+        drawThumb(c, page, inks, 190, picture, typed);
       }
       picture?.close();
     };
@@ -81,15 +86,17 @@ export function PageThumb({ doc, page }: { doc: Notebook; page: PageRec }) {
       // Read from storage unless the page is open, so long notebooks do not fill the memory.
       const picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
       const inks = doc.ink(page.id) ?? (await strokesOf(page.id)).map(r => new Ink(r));
-      await allReady(page, inks.map(i => i.rec));
-      if (!gone && ref.current) drawThumb(ref.current, page, inks, 140, picture);
+      await Promise.all([allReady(page, inks.map(i => i.rec)), doc.typedReady]);
+      const typed = await typedOn(page, doc.typed(page.id));
+      if (!gone && ref.current) drawThumb(ref.current, page, inks, 140, picture, typed);
       picture?.close();
     };
     const stop = whenSeen(ref.current!, () => void draw());
     const changed = (c: { page: string }) => { if (c.page === page.id && seen) { clearTimeout(timer); timer = window.setTimeout(() => void draw(), 300); } };
-    doc.onInk.add(changed);
+    const text = (pages: Set<string>) => { if (pages.has(page.id)) changed({ page: page.id }); };
+    doc.onInk.add(changed); doc.onTyped.add(text);
     const stopPictures = onPictures(ids => { if (seen && page.paper.file && ids?.includes(page.paper.file)) void draw(); });
-    return () => { gone = true; clearTimeout(timer); stop(); stopPictures(); doc.onInk.delete(changed); };
+    return () => { gone = true; clearTimeout(timer); stop(); stopPictures(); doc.onInk.delete(changed); doc.onTyped.delete(text); };
   }, [doc, page]);
   return <canvas ref={ref} aria-hidden="true" style={{ background: PAPER[page.paper.color].page, aspectRatio: `${page.w} / ${thumbHeight(page)}` }} />;
 }

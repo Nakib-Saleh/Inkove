@@ -5,7 +5,7 @@ import type { Command, Transaction } from 'prosemirror-state';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable } from 'prosemirror-tables';
 import { blockAt, blockNear, copyBlock, deleteBlock, dropAt, lineBelow, lineOf, moveBlock, select, shiftBlock, type Block, type Drop } from '../text/blocks';
 import { alignColumn } from '../text/commands';
-import type { EditorNow, PageEditor } from '../text/editor';
+import type { Editing, EditorNow, PageEditor } from '../text/editor';
 import { schema } from '../text/schema';
 import { mathHtml } from '../text/views';
 import { anchorOf, IconButton, Menu, type Anchor } from './bits';
@@ -16,7 +16,7 @@ type Body = RefObject<HTMLDivElement | null>;
 
 /* ---------- selected text ---------- */
 const STYLES: [string, LucideIcon, string][] = [['strong', Bold, 'Bold'], ['em', Italic, 'Italic'], ['underline', Underline, 'Underline'], ['strike', Strikethrough, 'Strikethrough'], ['highlight', Highlighter, 'Highlight'], ['code', Code, 'Code']];
-export function FormatBar({ chosen, link, onLink, editor }: { chosen: NonNullable<EditorNow['chosen']>; link: string | null; onLink: (address: string | null) => void; editor: PageEditor }) {
+export function FormatBar({ chosen, link, onLink, editor }: { chosen: NonNullable<EditorNow['chosen']>; link: string | null; onLink: (address: string | null) => void; editor: Editing }) {
   const { x, y, w, h } = chosen.rect, wide = 334;
   const area = document.querySelector('.text-scroll')?.getBoundingClientRect(), top = area?.top ?? 50, edge = (area?.left ?? 0) + wide / 2 + 8, floor = (visualViewport?.height ?? innerHeight) - 54, above = y - 52, below = y + h + (coarse() ? 26 : 8);
   // iPadOS puts its own menu above selected text, so ours goes below it there.
@@ -39,7 +39,7 @@ export function FormatBar({ chosen, link, onLink, editor }: { chosen: NonNullabl
 /* ---------- formulas ---------- */
 /** What each button shows and what it writes. `|` is where the cursor goes. */
 const PIECES: [string, string][] = [['x^{2}', '^{|}'], ['x_{i}', '_{|}'], ['\\tfrac{a}{b}', '\\frac{|}{}'], ['\\sqrt{x}', '\\sqrt{|}'], ['\\sum', '\\sum_{|}^{}'], ['\\int', '\\int_{|}^{}'], ['\\pi', '\\pi '], ['\\theta', '\\theta '], ['\\times', '\\times '], ['\\le', '\\le '], ['\\to', '\\to '], ['\\infty', '\\infty '], ['[\\,\\cdots]', '\\begin{bmatrix} | & \\\\ & \\end{bmatrix}']];
-export function FormulaBox({ math, body, editor }: { math: NonNullable<EditorNow['math']>; body: Body; editor: PageEditor }) {
+export function FormulaBox({ math, body, editor, moved }: { math: NonNullable<EditorNow['math']>; body: Body; editor: Editing; moved?: number }) {
   const input = useRef<HTMLTextAreaElement>(null), box = useRef<HTMLDivElement>(null), [at, setAt] = useState({ left: 0, top: 0 }), caret = useRef<number | null>(null);
   useLayoutEffect(() => { const t = input.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }, []);
   useLayoutEffect(() => {
@@ -48,7 +48,7 @@ export function FormulaBox({ math, body, editor }: { math: NonNullable<EditorNow
     if (caret.current !== null) { t.setSelectionRange(caret.current, caret.current); caret.current = null; }
     const w = box.current!.offsetWidth;
     setAt({ left: Math.max(0, Math.min(outer.width - w, math.block ? (outer.width - w) / 2 : r.left - outer.left)), top: r.bottom - outer.top + 8 });
-  }, [math.tex, math.dom, math.block, body]);
+  }, [math.tex, math.dom, math.block, body, moved]);
   useEffect(() => { const t = setTimeout(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 250); return () => clearTimeout(t); }, []);
   useEffect(() => {
     const outside = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) editor.closeMath(false); };
@@ -74,7 +74,7 @@ export function FormulaBox({ math, body, editor }: { math: NonNullable<EditorNow
 }
 
 /* ---------- tables ---------- */
-export function TableBar({ table, body, editor }: { table: NonNullable<EditorNow['table']>; body: Body; editor: PageEditor }) {
+export function TableBar({ table, body, editor }: { table: NonNullable<EditorNow['table']>; body: Body; editor: Editing }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
     // Below the table when that is on the screen, or else above it.

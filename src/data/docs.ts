@@ -98,6 +98,18 @@ export async function startOf(id: string): Promise<{ text: string; ink: StrokeRe
 }
 export async function allTexts() { return new Map((await (await database()).getAll('texts')).map(t => [t.id, t.text])); }
 
+/** Typed text on a page of a notebook. */
+export interface Written { page: string; text: string }
+/** The typed text in every notebook, by the notebook's id, in the order of its pages. */
+export async function typedTexts(): Promise<Map<string, Written[]>> {
+  const db = await database(), boxes = await db.getAll('boxes'), out = new Map<string, Written[]>();
+  if (!boxes.length) return out;
+  const tx = db.transaction('pages'), pages = new Map((await Promise.all([...new Set(boxes.map(b => b.page))].map(id => tx.store.get(id)))).flatMap(p => p ? [[p.id, p] as const] : []));
+  const at = (page: string) => pages.get(page)?.order ?? 0;
+  for (const b of boxes.sort((x, y) => at(x.page) - at(y.page) || x.y - y.y)) { const p = pages.get(b.page); if (p) out.set(p.notebook, [...out.get(p.notebook) ?? [], { page: b.page, text: b.text }]); }
+  return out;
+}
+
 /* ---------- pictures ---------- */
 const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp' };
 export const pictureType = (name: string) => TYPES[/\.(\w+)$/.exec(name)?.[1].toLowerCase() ?? ''];
