@@ -4,6 +4,7 @@ import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo
 import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
+import { keep } from '../data/keep';
 import { getItem, inTrash, rename, useItems } from '../data/library';
 import { Notebook } from '../data/notebook';
 import type { Item } from '../data/types';
@@ -107,7 +108,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
     doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
     const stopRemote = onRemote(a => doc.remote(a)), closed = opened({ id: doc.id, where: () => s.position(), show: at => { if (doc.page(at.page!)) s.jumpTo({ page: at.page!, offset: at.offset }); } });
-    const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
+    const remember = () => { const at = s.position(); if (at) keep(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
@@ -191,7 +192,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       </div>
       {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
       {paper && !reading && <Suspense><PaperMenu anchor={paper} doc={doc} page={page.id} bar={innerHeight - (host.current?.clientHeight ?? innerHeight)} across={across}
-        onAcross={on => { localStorage.setItem('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
+        onAcross={on => { keep('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
     </div>
   );
 }

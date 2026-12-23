@@ -13,6 +13,7 @@ import type { Selection } from '../ink/surface';
 import { isTape, tapeIn } from '../ink/tape';
 import { setTools, useTools } from '../ink/tools';
 import { fieldsOf } from '../data/bases';
+import { keep } from '../data/keep';
 import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import type { Item, StrokeRec } from '../data/types';
 import { cameFrom, follow, go, leaveRow, link, SCREENS, takeTitle, takeWords } from '../route';
@@ -143,7 +144,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
       else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
-    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
+    const remember = () => { if (editor.current) keep(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
     return () => { gone = true; closed(); remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; tapeIn(''); };
   }, [id]);
