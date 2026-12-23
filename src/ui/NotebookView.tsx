@@ -22,7 +22,7 @@ import { ReadButton, isReading, useReading } from './reading';
 import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
 import type { TextUndo } from './Typing';
-import { instead, placeLeft, takeWords, useRoute, type Route } from '../route';
+import { cameFrom, instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
 const Stickers = part(() => import('./Stickers'));
@@ -94,6 +94,9 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     const s = surface.current = new Surface(host.current!, doc, setState, placeIn(doc, route) ?? readPlace(doc.id), add, isAcross());
     s.openLink = to => openLink(to, doc.id, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
+    // Opened large from a window on a typed page: pinching closed, or Escape, goes back to the same place there.
+    const fromPage = () => getItem(cameFrom() ?? null)?.kind === 'page';
+    s.pinchedShut = () => { if (fromPage()) history.back(); };
     s.tapped = fingers => {
       if (fingers === 2 ? text.current?.undo() : text.current?.redo()) return;
       const undo = fingers === 2, can = undo ? doc.canUndo : doc.canRedo, at = undo ? doc.undo() : doc.redo();
@@ -119,6 +122,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         else if (command && k === '0') s.fit();
         else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
         else if (command && k === '-') s.zoomBy(0.8);
+        else if (k === 'escape' && fromPage() && !document.querySelector('.popover, .overview, .findbar')) history.back();
         else if (command || !s.key(k)) return;
         e.preventDefault(); return;
       }
@@ -132,7 +136,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
       else if (command && k === '-') s.zoomBy(0.8);
       else if (k === 'delete' || k === 'backspace') s.remove();
-      else if (k === 'escape') s.clearSelection();
+      else if (k === 'escape') { if (fromPage() && !document.querySelector('.selbar, .popover, .overview, .findbar')) history.back(); else s.clearSelection(); }
       else if (command || !s.key(k)) return;
       e.preventDefault();
     };

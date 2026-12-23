@@ -23,6 +23,8 @@ import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
 import { InkLayer, type PadAt } from '../text/ink-layer';
 import { jotsOf } from '../text/jots';
+import { watchPinch } from '../text/large';
+import { windowAt } from '../text/window-node';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
 import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
@@ -91,6 +93,16 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const [sel, setSel] = useState<Selection | null>(null), [shelf, setShelf] = useState(false), { tool } = useTools(), held = useClip().length > 0;
   const reading = useReading(item.id), [frame, setFrame] = useState<WindowAt | null>(null), [picking, setPicking] = useState(false);
   const openBook = (book: string, page: string) => follow({ at: 'notebook', id: book, page }, id);
+  // Opening large: a window opens its notebook at that page, and handwriting in the page opens in the pad on the whole screen.
+  const [large, setLarge] = useState(false), larger = useRef((_el: Element) => {});
+  larger.current = el => {
+    const layer = ink.current;
+    if (!layer) return;
+    if (el.matches('.window')) { const v = windowAt(el); if (v?.page && v.doc) openBook(v.doc.id, v.page.id); return; }
+    const sketch = (el as HTMLElement).dataset.id;
+    if (sketch && !reading) { setLarge(true); layer.open(sketch); }
+  };
+  useEffect(() => watchPinch(root.current!, t => t instanceof Element ? t.closest<HTMLElement>('.window, .ink-block') : null, true, el => larger.current(el)), []);
   useEffect(() => {
     if (!ready || !ink.current) return;
     ink.current.reading = reading;
@@ -104,7 +116,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const scrolled = () => { top = scroll.scrollTop; };
     scroll.addEventListener('scroll', scrolled, { passive: true });
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
-      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => { setPad(at); if (!at) setLarge(false); }), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
       tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
     });
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
@@ -232,7 +244,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
           <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><ItemIcon item={c} size={18} />{nameOf(c)}</a></li>)}</ul>}
           {ready && <LinkedFrom id={id} />}
-          {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} onKeep={keepSketch} />}
+          {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} onKeep={keepSketch} onLarge={sketch => { const el = root.current?.querySelector(`.ink-block[data-id="${CSS.escape(sketch)}"]`); if (el) larger.current(el); }} />}
           {ready && !reading && now.table && <TableBar table={now.table} body={body} editor={ready} />}
           {ready && !reading && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
         </div>
@@ -245,7 +257,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       {!reading && shelf && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); ink.current?.paste(inks); }} /></Suspense>}
       {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} onKeep={ink.current.chosenBlock ? () => { const sketch = ink.current?.chosenBlock; if (sketch) keepSketch(sketch); } : undefined} />}
       {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
-      {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onKeep={keepSketch} onClose={() => setPad(null)} />}
+      {!reading && pad && ink.current && <Pad at={pad} large={large} layer={ink.current} root={root} onKeep={keepSketch} onClose={() => { setPad(null); setLarge(false); }} />}
       {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
       {ready && !reading && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
       {ready && !reading && now.link && <LinkPicker link={now.link} item={item} editor={ready} />}

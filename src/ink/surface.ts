@@ -66,6 +66,7 @@ interface Gesture {
   base: View; mx: number; my: number; pinch: number;
   trail: { t: number; x: number; y: number }[];
   turns?: boolean; again?: boolean;            // swiping to another page, and doing so while the last one was still coming in
+  shut?: boolean;                              // pinched closed while the pages already fitted
 }
 
 /** `ink` is false when only pictures are chosen, which have no colour. `fill` is there with a closed shape: '' is no fill, null is several. `link` is where all of it goes, when tapped. `text` when only typed text is chosen. */
@@ -156,6 +157,8 @@ export class Surface {
   openLink = (_to: string) => {};
   /** Called when two fingers (undo) or three (redo) tapped the page. */
   tapped = (_fingers: number) => {};
+  /** Called when the pages were pinched closed while they already fitted the screen. */
+  pinchedShut = () => {};
   private taps = new Taps(n => { if (!this.reads && tools().writing.taps) this.tapped(n); });
   /** Typed text on the pages, once there is some. Until then a tap where text could go is given to `onType`. */
   typed: TextLayer | null = null;
@@ -931,6 +934,7 @@ export class Surface {
       return;
     }
     if (g.turns) { this.swipe(g.base, dx); keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12); return; }
+    if (g.pinch && !g.shut && g.base.s <= this.fitScale() * 1.02 && now.pinch / g.pinch < 0.6) { g.shut = true; this.pinchedShut(); }
     const z = g.pinch ? this.zoomed(g.base, g.base.s * now.pinch / g.pinch, g.mx, g.my) : g.base;
     this.view = { s: z.s, tx: z.tx + dx, ty: z.ty + dy };
     keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12);

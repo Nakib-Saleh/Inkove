@@ -1,7 +1,7 @@
 // The small menu of a window onto a notebook page, and choosing which part of the page it shows. Loaded when it is used first.
 import './window-ui.css';
 import { useState } from 'react';
-import { BookOpen, Copy, Crop, X } from 'lucide-react';
+import { Copy, Crop, Maximize2, X } from 'lucide-react';
 import type { PageEditor } from '../text/editor';
 import type { WindowView } from '../text/window';
 import { bookName, copyWindow, removeWindow, setWindow } from '../text/window-make';
@@ -17,7 +17,7 @@ export default function WindowMenu({ at, editor, reading, onOpen, onClose }: { a
   if (part && page && doc) return <PartDialog title="Choose the part to show" page={page} area={view.win.area} onClose={onClose} onPick={area => { onClose(); setWindow(editor, dom, { area }); }} />;
   return (
     <Popover anchor={anchor} onClose={onClose} className="menu window-menu" label="Window actions">
-      {page && doc && <button onClick={act(() => onOpen(doc.id, page.id))}><BookOpen size={17} strokeWidth={1.75} />Open in the notebook</button>}
+      {page && doc && <button onClick={act(() => onOpen(doc.id, page.id))}><Maximize2 size={17} strokeWidth={1.75} />Open large</button>}
       {!reading && <>
         {page && doc && <>
           <button onClick={() => setPart(true)}><Crop size={17} strokeWidth={1.75} />Choose the part to show…</button>

@@ -1,13 +1,15 @@
 // The pad for a quick sketch on a typed page.
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { watchPinch } from '../text/large';
 import { ChevronsDownUp, Maximize2, Minimize2, NotebookPen, StretchHorizontal, Trash2 } from 'lucide-react';
 import type { InkLayer, PadAt } from '../text/ink-layer';
 import { IconButton } from './bits';
 
 /** The small pad that pops up over the page. */
-export function Pad({ at, layer, root, onKeep, onClose }: { /** Makes it a page of the notebook of this page. */ onKeep: (sketch: string) => void; at: PadAt; layer: InkLayer; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
+export function Pad({ at, large = false, layer, root, onKeep, onClose }: { /** Makes it a page of the notebook of this page. */ onKeep: (sketch: string) => void; /** Opened on the whole screen. */ large?: boolean; at: PadAt; layer: InkLayer; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null), paper = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; y: number } | null>(null), [place, setPlace] = useState(at), [big, setBig] = useState(false);
-  useLayoutEffect(() => { setPlace(at); setBig(false); }, [at]);
+  const full = () => { const a = area(); return { x: 12, y: a.top + 12, w: a.w - 24, h: a.h - a.top - 24 }; };
+  useLayoutEffect(() => { setPlace(large ? full() : at); setBig(large); }, [at, large]);
   useLayoutEffect(() => { layer.paper(paper.current); return () => layer.paper(null); }, [layer]);
   const area = () => { const r = root.current!; return { w: r.clientWidth, h: r.clientHeight, top: r.querySelector('.topbar')!.clientHeight }; };
   /** Shrinks into its picture on the page. */
@@ -19,7 +21,10 @@ export function Pad({ at, layer, root, onKeep, onClose }: { /** Makes it a page 
     }
     onClose();
   };
-  const size = () => { const a = area(); setPlace(big ? at : { x: 12, y: a.top + 12, w: a.w - 24, h: a.h - a.top - 24 }); setBig(!big); };
+  const size = () => { setPlace(big ? at : full()); setBig(!big); };
+  // Pinching closed on it puts it away, as the button does.
+  const shut = useRef(close); shut.current = close;
+  useEffect(() => watchPinch(box.current!, t => t instanceof Node && box.current?.contains(t) ? box.current : null, false, () => void shut.current()), []);
   return (
     <div className="pad" ref={box} role="dialog" aria-label="Sketch" style={{ left: place.x, top: place.y, width: place.w, height: place.h }}>
       <div className="pad-bar"
