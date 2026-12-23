@@ -24,6 +24,14 @@ const smooth = (what, limit, r) => { console.log(`  ${what}: ${r.text}`); t.ok(`
 const strokes = [];
 for (let n = 0; n < 3; n++) { await spread(); await c.draw(u => [420 + 300 * u, 300 + n * 60 + 40 * Math.sin(u * 8)], 900); strokes.push(await spread()); await sleep(250); }
 smooth('writing on a crowded page', 17, strokes.sort((a, b) => a.bad - b.bad)[0]); await spread();
+// The brush and the pencil have more to work out. Shading makes the widest and longest lines.
+const shading = (type, x, y) => c.mouse(type, Math.round(x), Math.round(y), { pointerType: 'pen', force: .12, tiltX: 65 });
+for (const [name, f, pointer] of [['Brush pen', n => u => [420 + 300 * u, 300 + n * 60 + 40 * Math.sin(u * 8)]], ['Pencil', n => u => [420 + 300 * u, 300 + n * 60 + 40 * Math.sin(u * 8)]], ['Pencil', () => u => [480 + 200 * u, 480 + 70 * Math.sin(u * 60)], shading]]) {
+  await c.click('More tools'); await c.click(name); await still();
+  const times = [];
+  for (let n = 0; n < 3; n++) { await spread(); await c.draw(f(n), pointer ? 1800 : 900, pointer ? { pointer } : {}); times.push(await spread()); await sleep(250); }
+  smooth(pointer ? 'shading on a crowded page' : `writing with the ${name.toLowerCase()} on a crowded page`, 17, times.sort((a, b) => a.bad - b.bad)[0]); await spread();
+}
 await c.fingers([c.line(600, 700, 600, 200)], 500, { steps: 60 }); smooth('scrolling a crowded page', 17, await spread());
 await still(); await spread();
 await c.fingers([c.line(500, 400, 380, 400), c.line(600, 400, 720, 400)], 400, { steps: 50 }); smooth('zooming a crowded page', 17, await spread());

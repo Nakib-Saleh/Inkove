@@ -383,15 +383,17 @@ export class InkLayer {
   private write(e: PointerEvent, pen: Pen, inPad: boolean): Action {
     const look = tools().pens[pen], { size } = look, dark = isDark(), stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null, color = shownColor(look.color, dark ? 'dark' : 'white');
     const box = newBox(), pad = padOf(pen, size), marker = pen === 'marker', start = at(e), { frames, slowFrames } = timings;
-    // Which place it will belong to is known when it ends. Mostly that is where the last stroke went, so the grain is already right.
-    const place = this.areas.find(a => a.key === (inPad ? 'pad' : this.last?.key)), grain = { ...(place ? this.origin(place) : { x: 0, y: 0 }), k: place?.k ?? 1 };
+    // Which handwriting it will belong to is known when it ends. It is most likely what is around it, or else the last that was written on,
+    // so the grain is already right. Only the first stroke in a new place gets its grain moved a little when the pen lifts.
+    const near = (a: Area) => { const b = a.kind !== 'pad' && this.onScreen(a); return !!b && hits({ x0: start.x, y0: start.y, x1: start.x, y1: start.y }, around(b, 8, 8)); };
+    const place = !pencil ? undefined : inPad ? this.areas.find(a => a.kind === 'pad') : this.areas.find(near) ?? this.areas.find(a => a.key === this.last?.key), grain = { ...(place ? this.origin(place) : { x: 0, y: 0 }), k: place?.k ?? 1 };
     let now = start, still = start, straight = marker && look.straight, hold = 0, down = true;
     this.wet.classList.toggle('behind', marker && !inPad);
     const line = (): LinePoint[] => {
       let { x, y } = now;
       const dx = Math.abs(x - start.x), dy = Math.abs(y - start.y);
-      const near = marker && look.straight ? 0.12 : 0.05;
-      if (dy < dx * near) y = start.y; else if (dx < dy * near) x = start.x;   // nearly level or upright
+      const nearly = marker && look.straight ? 0.12 : 0.05;
+      if (dy < dx * nearly) y = start.y; else if (dx < dy * nearly) x = start.x;   // nearly level or upright
       return [{ ...start, w: size }, { x, y, w: size }];
     };
     const asLine = () => straight && Math.hypot(now.x - start.x, now.y - start.y) > 1;   // otherwise it is a dot

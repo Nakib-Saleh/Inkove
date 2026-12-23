@@ -58,7 +58,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
       {TOOLS.filter(({ tool }) => (slides || tool !== 'text') && (lasso || tool !== 'lasso')).map(button)}
       {button(MORE.find(m => m.tool === t.more) ?? MORE[0])}
       <button className="icon more-tools" aria-label="More tools" title="More tools" aria-expanded={!!more} onClick={e => { setOpen(null); setMore(more ? null : anchorOf(e.currentTarget)); }}><ChevronDown size={17} strokeWidth={1.75} /></button>
-      {t.favourites.length > 0 && <><span className="bar" /><div className="favs" role="group" aria-label="Favourites">
+      {t.favourites.length > 0 && <><span className="bar" /><div className="favs" role="group" aria-label="Favourites" style={{ '--n': t.favourites.length } as React.CSSProperties}>
         {t.favourites.map((f, i) => {
           const on = !!now && sameLook(f, now);
           return (

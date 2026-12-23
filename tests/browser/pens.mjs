@@ -78,4 +78,26 @@ await c.js(`[...document.querySelectorAll('dialog button')].find(b => /^Save \\(
   await c.js('surface.goTo(1)'); await sleep(900); await c.until('surface.views[1].canvas && surface.views[1].drawn === surface.views[1].version && !surface.job', 'the exported page'); const b = await look(1);
   const off = a.map((v, i) => Math.abs(v - b[i])), mean = off.reduce((p, q) => p + q, 0) / off.length; t.ok('the PDF looks the same', mean < 0.8 && Math.max(...off) < 30, JSON.stringify([mean, Math.max(...off)])); await c.shot('pens-11-pdf.png');
 }
+
+// The same pens on a typed page
+await c.click('Show sidebar'); await c.click('New page'); await c.until('window.layer?.view && window.page', 'a page'); await sleep(200);
+await c.js(`(() => { page.focus(); const d = new DataTransfer(); d.setData('text/plain', 'Typed words to write on'); page.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); document.activeElement.blur(); })()`); await sleep(150);
+await hand(c, [[[200, 420], [260, 470], [330, 420]]]); await sleep(100);
+await c.click('More tools'); await c.click('Pencil'); await sleep(80); await c.shot('pens-12-typed.png');
+const onPage = async (points, box, lean) => { const { f, ms } = stroke(points, .5), pen = (type, x, y) => c.mouse(type, Math.round(x), Math.round(y), { pointerType: 'pen', force: .12, tiltX: lean }); await pen('mousePressed', ...f(0)); for (let k = 1; k <= 60; k++) { void pen('mouseMoved', ...f(k / 60)); await sleep(ms / 60); } await sleep(60); const wet = await area(...box); await pen('mouseReleased', ...f(1)); await sleep(150);
+  // With a pretended screen of two pixels per point, Chrome puts finished ink on whole points, whichever pen wrote it. A real screen doesn't, so that is left out here.
+  const [x, y] = await c.js(`(() => { const o = layer.origin(layer.areas[0]); return [Math.round(o.x) - o.x, Math.round(o.y) - o.y]; })()`); return differ(wet, await area(box[0] + x, box[1] + y, box[2], box[3])); };
+const strokes = () => c.js(`layer.areas.flatMap(a => a.strokes.map(s => ({ pen: s.pen, size: s.size, w: Math.max(...s.pts.filter((_, i) => i % 3 === 2)) })))`);
+d = await onPage([[360, 420], [420, 470], [480, 420], [540, 470]], [340, 400, 220, 90], 20); t.ok('on a typed page the pencil looks the same after the pen lifts', d.mean < 1 && d.far < .006, JSON.stringify(d));
+d = await onPage([[380, 440], [400, 465], [420, 440], [440, 465], [460, 440], [500, 465]], [340, 400, 220, 100], 65); t.ok('shading too', d.mean < 1.5 && d.far < .01, JSON.stringify(d));
+{ const s = (await strokes()).at(-1); t.ok('leaning makes it wide there too', s.pen === 'pencil' && s.w > s.size * 6, JSON.stringify(s)); }
+await c.click('More tools'); await c.click('Brush pen'); await hand(c, word('hello', 380, 500, 60)); await sleep(80);
+t.ok('the brush writes there too', (await strokes()).at(-1).pen === 'brush' && (await strokes()).length === 4, JSON.stringify(await strokes()));
+await c.click('Undo'); t.ok('and is undone', (await strokes()).length === 3); await c.click('Redo'); await c.shot('pens-13-typed.png');
+await c.js(`document.documentElement.dataset.theme = 'dark'`); await sleep(200); await settings('Brush pen', true); await sleep(80); await c.shot('pens-14-typed-dark.png');
+await c.click('Take a colour from the page');
+{ const [x, y] = await c.js(`(() => { const a = layer.areas.find(a => a.strokes.some(s => s.pen === 'pencil')), o = layer.origin(a), p = a.strokes.find(s => s.pen === 'pencil').pts; return [o.x + p[60], o.y + p[61]]; })()`); await c.draw(() => [x, y], 30); await sleep(60); }
+t.ok('a colour can be taken from a stroke on a typed page', (await kept()).pens.brush.color === '#4b5563' && (await strokes()).length === 4, (await kept()).pens.brush.color);
+await sleep(700); await c.js('location.reload()'); await sleep(500); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(250);
+t.ok('it is all there after opening it again', (await strokes()).map(s => s.pen).sort().join() === 'brush,marker,pencil,pencil', JSON.stringify(await strokes()));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);
