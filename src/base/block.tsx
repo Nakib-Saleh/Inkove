@@ -3,7 +3,7 @@ import './base.css';
 import { createRoot } from 'react-dom/client';
 import { Maximize2, Redo2, Undo2 } from 'lucide-react';
 import { inTrash, useItem } from '../data/library';
-import { go } from '../route';
+import { follow } from '../route';
 import { IconButton } from '../ui/bits';
 import { useReading } from '../ui/reading';
 import { Base } from './Base';
@@ -17,7 +17,7 @@ function Block({ id, page, scroller }: { id: string; page: string; scroller: HTM
     <div className="base-top">
       {reading ? <div className="base-name"><b>{base.title || 'Untitled'}</b></div> : <BaseName base={base} />}
       {!reading && (canUndo || canRedo) && <><IconButton icon={Undo2} size={18} label="Undo in this database" disabled={!canUndo} onClick={() => undo(id)} /><IconButton icon={Redo2} size={18} label="Redo in this database" disabled={!canRedo} onClick={() => redo(id)} /></>}
-      <IconButton icon={Maximize2} size={18} label="Open the database" onClick={() => go({ at: 'base', id })} />
+      <IconButton icon={Maximize2} size={18} label="Open the database" onClick={() => follow({ at: 'base', id }, page)} />
     </div>
     <Base base={base} small reading={reading} scroller={scroller} />
   </div>;

@@ -6,7 +6,7 @@ import '../text/text.css';
 import '../text/ink.css';
 import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowLeft, Ellipsis, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
+import { ArrowLeft, Ellipsis, Link2, LayoutTemplate, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
 import { pasted, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
@@ -14,7 +14,7 @@ import { setTools, useTools } from '../ink/tools';
 import { fieldsOf } from '../data/bases';
 import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
-import { go, leaveRow, link, takeWords } from '../route';
+import { cameFrom, follow, go, leaveRow, link, takeTitle, takeWords, type Route } from '../route';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
 import { InkLayer, type PadAt } from '../text/ink-layer';
@@ -24,14 +24,17 @@ import { anchorOf, IconButton, notify, type Anchor } from './bits';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
 import { InkStyles } from './InkStyles';
+import { LinkedFrom } from './LinkedFrom';
+import { LinkPicker } from './LinkPicker';
 import { ItemIcon, nameOf, routeOf, useItemMenu } from './items';
 import { Pad } from './Pad';
 import { PasteButton, SelectionBar } from './SelectionBar';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
+import { openTemplates } from './ask-template';
 import { isReading, ReadButton, useReading } from './reading';
 import { Toolbar } from './Toolbar';
 
-const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, chosen: null, math: null, table: null };
+const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: null, chosen: null, math: null, table: null };
 
 /** What a row of a database shows on top of its page. */
 const Details = lazy(() => import('../base/Details').catch((e: unknown) => { console.error(e); return { default: (() => null) as never }; }));
@@ -83,6 +86,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
+    let top = 0;   // kept while scrolling: when this page closes it is already off the screen, and has no place any more
+    const scrolled = () => { top = scroll.scrollTop; };
+    scroll.addEventListener('scroll', scrolled, { passive: true });
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
       pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel,
       tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
@@ -112,7 +118,14 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     addEventListener('keydown', key); addEventListener('paste', paste);
     void PageEditor.open(host.current!, id, {
       ink: layer,
-      openPage: to => go({ at: 'page', id: to }), stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
+      openPage: to => { const there = getItem(to); if (there) follow(routeOf(there), id); },
+      openLink: (to, newTab) => {
+        const there = getItem(to.id), route: Route = to;
+        if (!there) notify('That was deleted.');
+        else if (inTrash(there)) notify(`"${nameOf(there)}" is in the trash.`, { label: 'Open the trash', run: () => go({ at: 'trash' }) });
+        else if (newTab) window.open(link(route), '_blank', 'noopener');
+        else follow(route, id);
+      }, stale: onStale, note: text => notify(text), toTitle: () => { const t = title.current!; t.focus(); t.setSelectionRange(t.value.length, t.value.length); },
       // Writing a formula opens the keyboard, and iPadOS only allows that while the tap is still being handled.
       changed: next => { if (gone) return; if (next.math) flushSync(() => setNow(next)); else setNow(next); },
     }).then(e => {
@@ -121,24 +134,19 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       layer.start(e.view); layer.moved = () => e.tell(); layer.reading = isReading(id);
       if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
-      if (words) e.find(words); else scroll.scrollTop = Number(localStorage.getItem(place)) || 0;
+      if (words) e.find(words); else scroll.scrollTop = top = Number(localStorage.getItem(place)) || 0;
       const { doc } = e.view.state;
-      if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
+      if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
+      else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
-    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
+    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
-  const addPage = () => {
-    const e = editor.current!, page = create('page', id);
-    insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch);
-    go({ at: 'page', id: page.id });
-  };
-  const addBase = () => void import('../base/data').then(m => {
-    const e = editor.current;
-    if (e) insertBlock(schema.nodes.page.create({ id: m.makeBase(id).id }))(e.view.state, e.view.dispatch);
-  });
+  const showPage = (page: Item) => { const e = editor.current!; insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch); };
+  const addPage = () => { const page = create('page', id); showPage(page); go({ at: 'page', id: page.id }); };
+  const addBase = () => void import('../base/data').then(m => { if (editor.current) showPage(m.makeBase(id)); });
   const addPicture = () => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', multiple: true, hidden: true });
     input.onchange = () => { const files = [...input.files ?? []]; input.remove(); if (files.length) void editor.current?.addPictures(files); };
@@ -149,8 +157,12 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     { label: 'Handwriting', hint: '', words: 'draw pen ink write', icon: Signature, run: () => ink.current?.addBlock() },
     { label: 'Sketch', hint: '', words: 'draw pen ink write pop-up pad', icon: PenLine, run: () => ink.current?.openEmpty() },
   ];
+  const linked: Choice[] = [
+    { label: 'Link to a page', hint: '[[', words: 'mention notebook database reference @', icon: Link2, run: e => e.askLink() },
+    { label: 'Page from a template', hint: '', words: 'new subpage template', icon: LayoutTemplate, run: () => openTemplates({ parent: id, pages: true, made: showPage }) },
+  ];
   const database: Choice = { label: 'Database', hint: '', words: 'board calendar table kanban rows tasks assignments', icon: Table2, run: addBase };
-  const list = choices(addPage, addPicture).flatMap(c => c.label === 'Picture' ? [c, ...byHand] : c.label === 'Page' ? [c, database] : [c]);
+  const list = choices(addPage, addPicture).flatMap(c => c.label === 'Picture' ? [c, ...byHand] : c.label === 'Page' ? [c, database, ...linked] : [c]);
   const state = ready?.view.state, jots = state ? jotsOf(state) : [];
   // Notes beside the text stay in sight, also after choosing another way of writing.
   const beside = style === 'beside' || jots.some(j => j.side), blank = !!state && !jots.length && state.doc.childCount === 1 && state.doc.firstChild!.type === schema.nodes.paragraph && !state.doc.firstChild!.content.size;
@@ -171,7 +183,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     <div className={`notebook with-ink${beside ? ' in-beside' : ''}${reading ? ' reading' : ''}`} ref={root} style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
       <header className="topbar">
         {lead}
-        {base && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
+        {base && !getItem(cameFrom() ?? null) && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
         <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
         {!reading && <>
           {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
@@ -195,6 +207,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
           {blank && !reading && <InkStyles item={item} />}
           <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><ItemIcon item={c} size={18} />{nameOf(c)}</a></li>)}</ul>}
+          {ready && <LinkedFrom id={id} />}
           {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
           {ready && !reading && now.table && <TableBar table={now.table} body={body} editor={ready} />}
           {ready && !reading && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
@@ -209,6 +222,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
       {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
       {ready && !reading && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
+      {ready && !reading && now.link && <LinkPicker link={now.link} item={item} editor={ready} />}
       {ready && !reading && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
       {menu.element}
     </div>

@@ -7,7 +7,7 @@ import type { PageEditor, Rect } from '../text/editor';
 import { schema } from '../text/schema';
 
 /** `turns` marks what an existing line can be turned into. */
-export interface Choice { label: string; hint: string; words: string; icon: LucideIcon; run: (e: PageEditor) => void; turns?: boolean }
+export interface Choice { /** For lists where two things can have the same name, with `where` each of them is. */ id?: string; where?: string; label: string; hint: string; words: string; icon: LucideIcon; run: (e: PageEditor) => void; turns?: boolean }
 export const choices = (addPage: () => void, addPicture: () => void): Choice[] => [
   { label: 'Text', hint: '', words: 'plain paragraph', icon: Type, turns: true, run: e => e.run(setText) },
   { label: 'Heading 1', hint: '#', words: 'h1 title big', icon: Heading1, turns: true, run: e => e.run(setHeading(1)) },
@@ -35,9 +35,9 @@ export function matching(list: Choice[], text: string) {
   return want ? list.map(c => ({ c, r: rank(c) })).filter(x => x.r < 3).sort((a, b) => a.r - b.r).map(x => x.c) : list;
 }
 
-export function BlockMenu({ rect, list, keys, onPick, onClose }: { rect: Rect; list: Choice[]; keys: (f: ((key: string) => boolean) | null) => void; onPick: (c: Choice) => void; onClose: () => void }) {
+export function BlockMenu({ rect, list, keys, onPick, onClose, label = 'Add to the page' }: { label?: string; rect: Rect; list: Choice[]; keys: (f: ((key: string) => boolean) | null) => void; onPick: (c: Choice) => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null), [on, setOn] = useState(0), [at, setAt] = useState<{ left: number; top: number; max: number } | null>(null);
-  const now = Math.min(on, list.length - 1), signature = list.map(c => c.label).join();
+  const now = Math.min(on, list.length - 1), signature = list.map(c => c.id ?? c.label).join();
   useEffect(() => setOn(0), [signature]);
   useLayoutEffect(() => {
     // The on-screen keyboard covers part of the page, so only what is above it counts.
@@ -56,8 +56,8 @@ export function BlockMenu({ rect, list, keys, onPick, onClose }: { rect: Rect; l
     return () => keys(null);
   });
   return createPortal(
-    <div ref={ref} className="popover menu blocks" role="listbox" aria-label="Add to the page" style={at ? { left: at.left, top: at.top, maxHeight: at.max } : { visibility: 'hidden', left: 0, top: 0 }} onMouseDown={e => e.preventDefault()}>
-      {list.map((c, i) => <button key={c.label} role="option" aria-selected={i === now} className={i === now ? 'on' : ''} onClick={() => onPick(c)}><c.icon size={18} strokeWidth={1.75} /><span>{c.label}</span><kbd>{c.hint}</kbd></button>)}
+    <div ref={ref} className="popover menu blocks" role="listbox" aria-label={label} style={at ? { left: at.left, top: at.top, maxHeight: at.max } : { visibility: 'hidden', left: 0, top: 0 }} onMouseDown={e => e.preventDefault()}>
+      {list.map((c, i) => <button key={c.id ?? c.label} role="option" aria-selected={i === now} className={i === now ? 'on' : ''} onClick={() => onPick(c)}><c.icon size={18} strokeWidth={1.75} /><span>{c.label}</span>{c.where ? <small>{c.where}</small> : <kbd>{c.hint}</kbd>}</button>)}
       {!list.length && <p className="quiet">Nothing with that name.</p>}
     </div>, document.body);
 }

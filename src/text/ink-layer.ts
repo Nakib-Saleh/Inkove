@@ -62,7 +62,7 @@ function bolder(s: StrokeRec) {
   return b;
 }
 const attrs = (node: Node) => node.attrs as InkAttrs;
-const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a, .base');
+const onControl = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, input, .handle, .formula, .tablebar, .pad-bar, .page-link, .inside-list a, .linked a, .base');
 const isDark = () => document.documentElement.dataset.theme === 'dark';
 const STAY: Change = { dx: 0, dy: 0, k: 1, a: 0 };
 /** How far apart two boxes are. 0 when they touch. */

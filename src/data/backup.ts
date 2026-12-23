@@ -1,10 +1,10 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
-import { relink } from './bases';
 import { boxesOf, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
+import { movedStrokes, relink } from './links';
 import { newId, type BoxRec, type DocRec, type FileRec, type Item, type PageRec, type StickerRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
@@ -100,9 +100,12 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   await saved();
   const db = await database(), here = new Map((await db.getAll('items')).map(i => [i.id, i]));
   const result: Restored = { added: 0, copies: 0, same: 0 };
-  const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [], boxes: BoxRec[] = [];
+  let items: Item[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [], boxes: BoxRec[] = [];
+  const pages: PageRec[] = [];
+  /** The copies made of notes that are here in another version, and of the pages in them. */
+  const copies = new Map<string, string>(), copied = new Set<string>();
   const known = new Set([...here.keys(), ...head.items.map(i => i.id)]);
-  const inBackup = new Map(head.items.map(i => [i.id, i])), copied = new Map<string, string>();
+  const inBackup = new Map(head.items.map(i => [i.id, i])), whole = new Map<string, string>();
   /** The outermost database that something is in, or that it is itself. */
   const baseAround = (item: Item) => { let found: Item | null = null; const seen = new Set<string>(); for (let i: Item | undefined = item; i && !seen.has(i.id); i = i.parent ? inBackup.get(i.parent) : undefined) { seen.add(i.id); if (i.kind === 'base') found = i; } return found; };
   const inTrash = (item: Item) => { const seen = new Set<string>(); for (let i: Item | undefined = item; i && !seen.has(i.id); i = i.parent ? inBackup.get(i.parent) : undefined) { seen.add(i.id); if (i.trashed) return true; } return false; };
@@ -120,14 +123,15 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       const { text, marks } = await written(i.id), doc = text === null ? undefined : await db.get('docs', i.id);
       if (text !== null && doc && (toJson(doc.doc) !== text || toJson(doc.jots ?? []) !== marks)) { other = true; break; }
     }
-    if (other) for (const i of all) if (i === base || !inTrash(i)) copied.set(i.id, newId());
+    if (other) for (const i of all) if (i === base || !inTrash(i)) whole.set(i.id, newId());
   }
+  for (const [id, twin] of whole) { copies.set(id, twin); copied.add(twin); }
   for (const item of head.items) {
-    const twin = copied.get(item.id);
+    const twin = whole.get(item.id);
     if (twin) {
-      const top = !item.parent || !copied.has(item.parent), { text, marks } = await written(item.id);
-      items.push({ ...item, id: twin, trashed: null, parent: top ? item.parent && known.has(item.parent) ? item.parent : null : copied.get(item.parent!)!, ...(top && { order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` }) });
-      if (text !== null) records.push(recordFor(twin, relink(docFrom(text), copied), jotsFrom(marks)));
+      const top = !item.parent || !whole.has(item.parent), { text, marks } = await written(item.id);
+      items.push({ ...item, id: twin, trashed: null, parent: top ? item.parent && known.has(item.parent) ? item.parent : null : whole.get(item.parent!)!, ...(top && { order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` }) });
+      if (text !== null) records.push(recordFor(twin, docFrom(text), jotsFrom(marks)));
       if (top) result.copies++;
       continue;
     }
@@ -142,6 +146,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       const text = await read('text'), marks = await read('marks') ?? '[]', mine = existing && await db.get('docs', item.id);
       if (existing && (text === null || (mine && toJson(mine.doc) === text && toJson(mine.jots ?? []) === marks))) { result.same++; continue; }
       const id = existing ? newId() : item.id;
+      if (existing) { copies.set(item.id, id); copied.add(id); }
       items.push(existing ? { ...item, id, parent, trashed: null, order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` } : { ...item, parent });
       if (text !== null) records.push(recordFor(id, docFrom(text), jotsFrom(marks)));
       if (existing) result.copies++; else result.added++;
@@ -161,15 +166,23 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
       result.added++;
     } else {
       const id = newId();
+      copies.set(item.id, id); copied.add(id);
       items.push({ ...item, id, parent, trashed: null, order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` });
       for (const p of itsPages) {
         const page = { ...p, id: newId(), notebook: id };
-        pages.push(page);
+        pages.push(page); copies.set(p.id, page.id); copied.add(page.id);
         for (const s of ink.get(p.id)!) strokes.push({ ...s, id: newId(), page: page.id, pts: Float32Array.from(s.pts) });
         for (const b of itsBoxes) if (b.page === p.id) boxes.push({ ...b, id: newId(), page: page.id });
       }
       result.copies++;
     }
+  }
+  if (copies.size) {
+    // Copies that belong together stay together: a page inside a copied page goes into the copy, and links between them point to the copies.
+    items = items.map(i => copied.has(i.id) && i.parent && copies.has(i.parent) ? { ...i, parent: copies.get(i.parent)! } : i);
+    records = records.map(d => copied.has(d.id) ? { ...d, doc: relink(d.doc, copies), ...(d.jots && { jots: d.jots.map(j => ({ ...j, strokes: movedStrokes(j.strokes, copies) })) }) } : d);
+    strokes = strokes.map(s => copied.has(s.page) ? movedStrokes([s], copies)[0] : s);
+    boxes = boxes.map(b => copied.has(b.page) ? { ...b, doc: relink(b.doc, copies) } : b);
   }
   const stickers: StickerRec[] = [];
   for (const s of head.stickers ?? []) if (!await db.getKey('stickers', s.id)) stickers.push({ ...s, strokes: s.strokes.map(x => ({ ...x, page: '', pts: Float32Array.from(x.pts) })) });

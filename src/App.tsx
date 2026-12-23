@@ -1,15 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { FileUp, PanelLeft } from 'lucide-react';
+import { ArrowLeft, FileUp, PanelLeft } from 'lucide-react';
 import { folderOf, getItem } from './data/library';
-import { useRoute, type Route } from './route';
+import { cameFrom, useRoute, type Route } from './route';
 import { IconButton, Overlays } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
+import { nameOf } from './ui/items';
 import { NotebookView } from './ui/NotebookView';
 import { addFiles } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Settings } from './ui/Settings';
 import { Sidebar } from './ui/Sidebar';
 import { useFastSync } from './ui/SyncSettings';
+import { openTemplates, useAsking } from './ui/ask-template';
 
 const narrow = () => innerWidth < 1000;
 // The text editor is loaded on its own, a moment after the start, so that notebooks open as fast as before.
@@ -18,6 +20,8 @@ const loadPage = () => import('./ui/PageView'), PageView = lazy(() => loadPage()
 const BaseView = lazy(() => import('./base/BaseView').catch((error: unknown) => { console.error(error); return { default: Updated }; }));
 /** Shown when a part of the app is gone because a newer version has replaced it. */
 const Updated = () => <div className="page"><div className="empty"><p>Inkove was updated. Reload it to open your pages.</p><button className="solid" onClick={() => location.reload()}>Reload</button></div></div>;
+
+const Templates = lazy(() => import('./ui/TemplateBox'));
 
 /** Lets PDFs and Markdown files be dropped anywhere in the window. */
 function DropZone({ route }: { route: Route }) {
@@ -59,9 +63,11 @@ export function App() {
     return () => query.removeEventListener('change', turned);
   }, []);
   useEffect(() => { const t = setTimeout(() => void loadPage().catch(() => {}), 2500); return () => clearTimeout(t); }, []);
-  const fast = useFastSync(), lead = !side && <span className="lead">
-    <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />
-    {fast?.live && <i className="fast-dot" aria-hidden />}
+  const asking = useAsking(), from = getItem(cameFrom() ?? null);
+  const fast = useFastSync(), lead = (!side || from) && <span className="lead">
+    {!side && <IconButton icon={PanelLeft} label={fast?.live ? `Show sidebar. ${fast.label}` : 'Show sidebar'} onClick={() => show(true)} />}
+    {!side && fast?.live && <i className="fast-dot" aria-hidden />}
+    {from && <IconButton icon={ArrowLeft} label={`Back to "${nameOf(from)}"`} onClick={() => history.back()} />}
   </span>;
   return (
     <div className={`app ${side ? 'with-side' : ''}`}>
@@ -73,6 +79,7 @@ export function App() {
           : <div className="scroll">{lead && <div className="corner">{lead}</div>}{route.at === 'trash' ? <Trash /> : <Folder key={route.id} id={route.id} />}</div>}
       </main>
       {search && <SearchBox onClose={() => setSearch(false)} />}
+      {asking && <Suspense fallback={null}><Templates asking={asking} onClose={() => openTemplates(null)} /></Suspense>}
       {settings && <Settings onClose={() => setSettings(false)} />}
       <DropZone route={route} />
       <Overlays />

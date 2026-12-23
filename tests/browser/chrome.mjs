@@ -98,7 +98,7 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     await send('DOM.setFileInputFiles', { files, backendNodeId: node });
   };
   const type = text => send('Input.insertText', { text });
-  const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Backspace: 8 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
+  const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Backspace: 8, Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
   const shot = async name => { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, name), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')); };
   const gone = new Promise(r => { chrome.on('exit', r); });
   const close = async () => {

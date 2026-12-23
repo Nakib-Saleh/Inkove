@@ -1,4 +1,4 @@
-import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, SquarePen, Table2, Trash2 } from 'lucide-react';
+import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, LayoutTemplate, NotebookPen, RotateCcw, SquarePen, Table2, Trash2 } from 'lucide-react';
 import { baseOf, childrenOf, destroy, getItem, inTrash, restore, trail, useItems, useShelf, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { link } from '../route';
@@ -6,10 +6,14 @@ import { anchorOf, confirm, count, IconButton, notify, when } from './bits';
 import { HomeScreenNote } from './HomeScreenNote';
 import { ItemIcon, nameOf, newItem, routeOf, useItemMenu } from './items';
 import { pickFiles } from './pdf';
+import { openTemplates } from './ask-template';
 import { BaseCover, Cover, PageCover } from './Thumb';
 
 export function Trail({ item }: { item: Item }) {
-  return <>{[{ id: 'top', title: 'All notes', href: '#/' }, ...trail(item).map(f => ({ id: f.id, title: nameOf(f), href: link(routeOf(f)) }))].map(f =>
+  const path = trail(item);
+  // What belongs to a template is under Templates, also on a narrow screen, so it's always clear what is being changed.
+  if ((path[0] ?? item).template) return <><span className="keep"><button onClick={() => openTemplates({ parent: null })}>Templates</button><i>/</i></span>{path.map(f => <span key={f.id}><a href={link(routeOf(f))}>{nameOf(f)}</a><i>/</i></span>)}</>;
+  return <>{[{ id: 'top', title: 'All notes', href: '#/' }, ...path.map(f => ({ id: f.id, title: nameOf(f), href: link(routeOf(f)) }))].map(f =>
     <span key={f.id}><a href={f.href}>{f.title}</a><i>/</i></span>)}</>;
 }
 
@@ -29,6 +33,7 @@ export function Folder({ id }: { id: string | null }) {
         <button className="plain" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
         <button className="plain" onClick={() => void newItem('base', id)}><Table2 size={17} strokeWidth={1.75} />New database</button>
         <button className="solid" onClick={() => void newItem('page', id)}><SquarePen size={17} strokeWidth={1.75} />New page</button>
+        <IconButton icon={LayoutTemplate} label="New from template" className="outlined" onClick={() => openTemplates({ parent: id })} />
       </div>
       {!folder && <HomeScreenNote hasNotes={all.length > 0} />}
       {folders.length > 0 && <ul className="folders">{folders.map(f => (
@@ -47,6 +52,7 @@ export function Folder({ id }: { id: string | null }) {
         <div className="row">
           <button className="solid" onClick={() => void newItem('page', id)}><SquarePen size={17} strokeWidth={1.75} />Start a page</button>
           <button className="plain" onClick={() => void newItem('notebook', id)}><NotebookPen size={17} strokeWidth={1.75} />Start a notebook</button>
+          <button className="plain" onClick={() => openTemplates({ parent: id })}><LayoutTemplate size={17} strokeWidth={1.75} />Start from a template</button>
         </div>
       </div>}
       {menu.element}

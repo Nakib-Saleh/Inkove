@@ -104,7 +104,8 @@ await c.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 await c.js(`document.querySelector('.base-scroll').scrollTop = 0`); await sleep(150);
 { const [x, y] = await c.center(cell('Assignment 5', 'Status')); await c.fingers([c.line(x, y, x + 4, y - 300)], 250); await sleep(500); }
 t.ok('a finger that moves scrolls, and opens nothing', await c.js(`document.querySelector('.base-scroll').scrollTop > 100 && !document.querySelector('.popover, .base-rows input')`));
-await c.js(`document.querySelector('.base-scroll').scrollTop = 0`); await sleep(200);
+// The list glides on after the finger, and a tap during that only stops it, like everywhere else. So it is still before the tap.
+await c.js(`new Promise(done => { const s = document.querySelector('.base-scroll'); let calm = 0; const look = () => { calm = s.scrollTop ? 0 : calm + 1; if (s.scrollTop) s.scrollTop = 0; if (calm > 20) done(); else requestAnimationFrame(look); }; look(); })`); await sleep(100);
 await tap(cell('Assignment 5', 'Name'));
 t.ok('a tap starts typing', await c.js(`document.activeElement?.matches('.base-rows .type-box')`)); await c.type(' b'); 
 await tap(cell('Assignment 6', 'Name')); await sleep(300);

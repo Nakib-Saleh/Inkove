@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { saved } from '../data/db';
 import { detailText, fieldsOf } from '../data/bases';
 import { allTexts } from '../data/docs';
-import { baseOf, inTrash, trail, useItems } from '../data/library';
+import { baseOf, inTemplate, inTrash, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { bringWords, go } from '../route';
 import { Dialog } from './bits';
@@ -22,7 +22,7 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
   const found = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean; found: boolean }[] = [];
     for (const item of items) {
-      if (inTrash(item)) continue;
+      if (inTrash(item) || inTemplate(item)) continue;
       const base = baseOf(item);
       if (base && !words.length) continue;   // the rows of databases only show when they are looked for
       const name = nameOf(item).toLowerCase(), typed = texts.get(item.id) ?? '', body = base ? `${fieldsOf(base).map(f => detailText(item, f)).filter(Boolean).join(' · ')}\n${typed}` : typed, low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
