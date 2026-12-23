@@ -158,7 +158,8 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       </header>
       <div className="desk">
         <div className="surface" ref={host} role="application" aria-label="Notebook page" />
-        {state && <div className="where">
+        {/* On a narrow screen there is no room for it between the pens. */}
+        {state && <div className="where"><DeskButton item={item} not={() => s().writing} />
           <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>
           {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
         </div>}

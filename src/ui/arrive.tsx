@@ -24,7 +24,8 @@ const hide = () => { root?.unmount(); root = null; document.querySelector('.desk
 function show(bar: { text: string; open?: () => void; close: () => void; stays?: boolean }) {
   hide();
   const host = Object.assign(document.createElement('div'), { className: 'desk-bar-root' });
-  document.body.append(host);
+  // Nothing outside an open window can be tapped, so then it goes in there.
+  (document.querySelector('dialog[open]') ?? document.body).append(host);
   root = createRoot(host); root.render(<Bar {...bar} />);
 }
 function Bar({ text, open, close, stays }: Parameters<typeof show>[0]) {
@@ -72,7 +73,7 @@ export async function arrive(from: string, wish: Wish, say: (s: Said) => void) {
     say('waiting');
     await penPause(300, 3000);
     if (over()) return;
-    show({ text: `Waiting for a ${KIND[kind]} from ${from}…`, close: no, stays: true });
+    show({ text: `Waiting for a ${KIND[kind]} from ${from}…`, close: () => { no(); say('missing'); }, stays: true });
     const came = await coming(wish, over);
     if (over()) return;
     hide();

@@ -13,11 +13,12 @@ function usePeers(): PeerState[] {
   return peers.map(p => { const n = (names.get(p.name) ?? 0) + 1; names.set(p.name, n); return n > 1 ? { ...p, name: `${p.name} ${n}` } : p; });
 }
 
-export function DeskButton({ item }: { item: Item }) {
+/** `not` says when a touch on it is a resting hand. */
+export function DeskButton({ item, not }: { item: Item; not?: () => boolean }) {
   const peers = usePeers(), [pick, setPick] = useState<Anchor | null>(null), one = peers.length === 1 ? peers[0] : null;
   if (!peers.length) return null;
   return <>
-    <IconButton icon={MonitorSmartphone} label={one ? `Open on ${one.name}` : 'Open on another device'} pressed={pick ? true : undefined} className="desk-button" onClick={e => { if (one) openOn(one, item); else setPick(pick ? null : anchorOf(e.currentTarget)); }} />
+    <IconButton icon={MonitorSmartphone} label={one ? `Open on ${one.name}` : 'Open on another device'} pressed={pick ? true : undefined} className="desk-button" onClick={e => { if (not?.()) return; if (one) openOn(one, item); else setPick(pick ? null : anchorOf(e.currentTarget)); }} />
     {pick && !one && <Menu anchor={pick} onClose={() => setPick(null)} items={peers.map(p => ({ label: `Open on ${p.name}`, icon: MonitorSmartphone, run: () => openOn(p, item) }))} />}
   </>;
 }
