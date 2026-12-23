@@ -10,15 +10,22 @@ import type { Pen } from '../data/types';
 
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 export interface LinePoint { x: number; y: number; w: number }
-interface Sample { x: number; y: number; t: number; p: number | null }
+interface Sample { x: number; y: number; t: number; p: number | null; lean: number }
 interface Node extends Sample { s: number; n: number }
 
 const SPACING = 0.9;      // average samples together until the pen has moved this far (px)
 // How much of the line to look at around each point (px), widest first. The widest one that still
 // explains every sample wins: long for straight lines, short for small curves and corners.
 const WINDOWS = [36, 26, 18, 12, 8, 5];
+const RAW = [5];          // with steadiness off
 const MIN_NEIGHBOURS = 3; // fast strokes have few samples, so always look at this many each side
 const SETTLE = 44;        // points this far behind the pen no longer change
+// Steadiness: how long the string is that pulls the ink behind the pen (px), and how far a point may still be smoothed.
+const STRING = [0, 0, 8, 20], EASE = [0, 0, 0.8, 1.4];
+const EVEN = 6;           // widths that can change a lot are averaged over this many points each side
+
+/** What can be set on a pen that changes the shape of its line. Without it, a pen does what is usual for it. */
+export interface Habits { steady?: number; sharp?: boolean; speed?: boolean; tilt?: boolean }
 
 export const newBox = (): Box => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
 export function grow(b: Box, x: number, y: number, pad: number) {
@@ -73,20 +80,49 @@ export class Stroke {
   line: LinePoint[] = [];      // smoothed centre line
   private margin = 0.55;
 
-  constructor(readonly size: number, readonly pen: Pen = 'ball') {}
+  private steady: number; private sharp: boolean; private speed: boolean; private tilt: boolean;
+  private own: boolean;        // a pen whose width changes a lot, so it is evened out
+  private string = { x: 0, y: 0, gone: 0 };   // the end of the string, and how far the pen has gone
+
+  constructor(readonly size: number, readonly pen: Pen = 'ball', { steady = 1, sharp = pen === 'fountain' || pen === 'brush', speed = true, tilt = false }: Habits = {}) {
+    this.steady = steady; this.sharp = sharp; this.speed = speed; this.tilt = tilt;
+    this.own = pen === 'brush' || pen === 'pencil' || (tilt && pen !== 'marker');
+  }
 
   /** How far the pen has travelled, in pixels. */
   get length() { return this.nodes.length ? this.nodes[this.nodes.length - 1].s : 0; }
 
   // Returns false for a sample that was skipped. Safari sometimes sends samples it already sent,
   // which would drag the line backwards and draw over itself.
-  add(x: number, y: number, t: number, p: number | null = null) {
+  /** `lean` is how far the pen leans over, from 0 for writing to 1 for flat. */
+  add(x: number, y: number, t: number, p: number | null = null, lean = 0) {
     const last = this.raw[this.raw.length - 1];
     if (last && (t < last.t || (t === last.t && x === last.x && y === last.y))) return false;
-    this.raw.push({ x, y, t, p });
+    this.raw.push({ x, y, t, p, lean });
+    if (STRING[this.steady]) {
+      const q = this.string;
+      if (!last) { q.x = x; q.y = y; this.margin = EASE[this.steady]; }
+      else {
+        // The string gets its length on the way, so that the line starts at once and small things keep their shape.
+        q.gone += Math.hypot(x - last.x, y - last.y);
+        const d = Math.hypot(x - q.x, y - q.y), long = Math.min(STRING[this.steady], q.gone * 0.25);
+        if (d <= long) return true;
+        const k = 1 - long / d;
+        q.x += (x - q.x) * k; q.y += (y - q.y) * k;
+      }
+      this.place({ x: q.x, y: q.y, t, p, lean });
+      return true;
+    }
     if (this.raw.length <= 40) this.margin = marginOf(this.raw);
-    this.place({ x, y, t, p });
+    this.place({ x, y, t, p, lean });
     return true;
+  }
+  /** The pen lifts: the end of the string goes to where it stopped. */
+  private catchUp() {
+    const to = this.raw[this.raw.length - 1], n = this.nodes[this.nodes.length - 1];
+    if (!STRING[this.steady] || !to) return;
+    const d = Math.hypot(to.x - n.x, to.y - n.y), steps = Math.ceil(d / 2), from = this.nodes[Math.max(0, this.nodes.length - 6)], pace = n.s > from.s ? (n.t - from.t) / (n.s - from.s) : 1;
+    for (let i = 1; i <= steps; i++) this.place({ x: n.x + (to.x - n.x) * i / steps, y: n.y + (to.y - n.y) * i / steps, t: n.t + d * pace * i / steps, p: n.p, lean: n.lean });
   }
 
   private place(r: Sample) {
@@ -97,16 +133,16 @@ export class Stroke {
     if (nodes.length < 2) return;
     const k = 1 / (n.n + 1), prev = nodes[nodes.length - 2];   // same spot: average it in
     const x = n.x + (r.x - n.x) * k, y = n.y + (r.y - n.y) * k;
-    nodes[nodes.length - 1] = { x, y, t: r.t, p: r.p, n: n.n + 1, s: prev.s + Math.hypot(x - prev.x, y - prev.y) };
+    nodes[nodes.length - 1] = { x, y, t: r.t, p: r.p, lean: r.lean, n: n.n + 1, s: prev.s + Math.hypot(x - prev.x, y - prev.y) };
   }
 
   // Smooths the stroke from point `from` to its end.
   private smooth(from: number) {
-    const nodes = this.nodes, n = nodes.length, m = this.margin, start = Math.max(0, from - SETTLE);
+    const nodes = this.nodes, n = nodes.length, m = this.margin, windows = this.steady ? WINDOWS : RAW, start = Math.max(0, from - SETTLE);
     const wide: { x: number; y: number }[] = [];
     for (let i = start; i < n; i++) {
       let f: { x: number; y: number } = nodes[i];
-      for (const size of WINDOWS) {
+      for (const size of windows) {
         let lo = i, hi = i;
         while (lo > 0 && (i - lo < MIN_NEIGHBOURS || nodes[i].s - nodes[lo].s < size)) lo--;
         while (hi < n - 1 && (hi - i < MIN_NEIGHBOURS || nodes[hi].s - nodes[i].s < size)) hi++;
@@ -126,13 +162,25 @@ export class Stroke {
       const q = !a || !c ? b : !a2 || !c2
         ? { x: (a.x + 2 * b.x + c.x) / 4, y: (a.y + 2 * b.y + c.y) / 4 }
         : { x: (a2.x + 4 * a.x + 6 * b.x + 4 * c.x + c2.x) / 16, y: (a2.y + 4 * a.y + 6 * b.y + 4 * c.y + c2.y) / 16 };
-      line.push({ x: q.x, y: q.y, w: this.width(i) });
+      line.push({ x: q.x, y: q.y, w: this.own ? 0 : this.width(i) });
     }
+    if (this.own) this.even(line, from);
     return line;
+  }
+  private even(line: LinePoint[], from: number) {
+    const n = this.nodes.length, first = Math.max(0, from - EVEN), w: number[] = [];
+    for (let i = first; i < n; i++) w.push(this.width(i));
+    for (let i = from; i < n; i++) {
+      let sum = 0, all = 0;
+      for (let j = Math.max(0, i - EVEN); j <= Math.min(n - 1, i + EVEN); j++) { const k = EVEN + 1 - Math.abs(j - i); sum += w[j - first] * k; all += k; }
+      line[i - from].w = sum / all;
+    }
   }
 
   private width(i: number) {
     if (this.pen === 'marker') return this.size;
+    if (this.pen === 'brush') return this.brush(i);
+    if (this.pen === 'pencil') return this.pencil(i);
     const nodes = this.nodes, a = nodes[Math.max(0, i - 5)], b = nodes[Math.min(nodes.length - 1, i + 5)];
     const fountain = this.pen === 'fountain';
     let w: number;
@@ -142,29 +190,74 @@ export class Stroke {
       const p = Math.pow(sum / count, 0.6);
       w = this.size * (fountain ? 0.2 + 1.5 * p : 0.35 + 1.1 * p);
     } else {
-      const speed = b.t > a.t ? Math.min(1, (b.s - a.s) / (b.t - a.t) / 1.5) : 0;   // 1 is 1.5 px per ms
+      const speed = !this.speed ? 0.3 : b.t > a.t ? Math.min(1, (b.s - a.s) / (b.t - a.t) / 1.5) : 0;   // 1 is 1.5 px per ms
       w = this.size * (fountain ? 1.4 - 0.75 * speed : 1.08 - 0.3 * speed);
     }
+    if (this.tilt) w *= 1 + 1.2 * nodes[i].lean;
     if (!fountain) return w;
     // A fountain nib draws thinner sideways than downwards, and starts and ends in a fine point.
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
     if (len > 0) w *= 1.08 - 0.3 * Math.abs(dx * 0.82 - dy * 0.57) / len;
+    if (!this.sharp) return w;
     const reach = Math.min(24, this.size * 4), edge = Math.min(nodes[i].s, this.length - nodes[i].s) / reach;
     return edge < 1 && this.length > reach ? w * (0.4 + 0.6 * Math.sqrt(edge)) : w;
   }
 
+  /** How fast the pen goes here, in px per ms. */
+  private pace(i: number) {
+    const { nodes } = this, a = nodes[Math.max(0, i - 5)], b = nodes[Math.min(nodes.length - 1, i + 5)];
+    return b.t > a.t ? (b.s - a.s) / (b.t - a.t) : 0;
+  }
+  /** Down is thick and up is thin, the way people letter with a brush. Slow is thicker, and so is leaning over. */
+  private brush(i: number) {
+    const { nodes, size } = this, reach = Math.max(4, Math.min(18, size * 0.8)), n = nodes[i];
+    let a = i, b = i;   // looked at over about its own width, so that it swells and thins gradually
+    while (a > 0 && i - a < 14 && n.s - nodes[a].s < reach) a--;
+    while (b < nodes.length - 1 && b - i < 14 && nodes[b].s - n.s < reach) b++;
+    const dx = nodes[b].x - nodes[a].x, dy = nodes[b].y - nodes[a].y, len = Math.hypot(dx, dy), u = len ? (1 + (dy * 0.96 - dx * 0.28) / len) / 2 : 0.7, down = u * u * (3 - 2 * u);
+    const press = n.p === null ? 1 : 0.35 + 1.5 * Math.pow(n.p, 0.8), slow = this.speed && n.p === null ? 1.14 - 0.4 * Math.min(1, this.pace(i) / 2) : 1;
+    return size * (n.p === null ? 0.3 + 0.82 * down : 0.6 + 0.45 * down) * press * slow * (this.tilt ? 1 + 0.9 * n.lean : 1);
+  }
+  /** Leaning over makes it wide, and `pencil.ts` draws what is wide lighter. */
+  private pencil(i: number) {
+    const { p, lean } = this.nodes[i];
+    return this.size * ((p === null ? 1.12 - 0.36 * Math.min(1, this.pace(i) / 1.6) : 0.6 + 0.9 * Math.pow(p, 0.7)) + (this.tilt ? 7 * lean : 0));
+  }
+  /** Sharp ends: the line begins and ends in a point. A dot stays a dot. */
+  private point(line: LinePoint[]) {
+    if (!this.sharp || this.pen === 'fountain' || this.pen === 'marker' || line.length !== this.nodes.length) return line;
+    const { nodes, size, length } = this, brush = this.pen === 'brush', short = Math.min(1, length / (size * (brush ? 2 : 4)));
+    if (short < 0.4) return line;
+    const start = Math.min(size * (brush ? 1.5 : 5), length * 0.3), end = Math.min(size * (brush ? 2.6 : 8), length * 0.45), thin = 1 - short * (brush ? 0.86 : 0.8);
+    const at = (i: number, edge: number) => { if (edge < 1) line[i] = { ...line[i], w: line[i].w * (thin + (1 - thin) * Math.sin(edge * Math.PI / 2)) }; };
+    for (let i = 0; i < line.length && nodes[i].s < start; i++) at(i, 0.25 + 0.75 * nodes[i].s / start);
+    for (let i = line.length - 1; i >= 0 && length - nodes[i].s < end; i--) at(i, (length - nodes[i].s) / end);
+    return line;
+  }
+
   /** The stroke as it looks right now. Cheap even for long strokes: settled parts are kept. */
-  livePath() {
+  livePath() { return outline(this.live()); }
+  /** Its centre line. The first `line.length` points no longer change, except for the sharp point at the start. */
+  live() {
     const from = Math.max(0, this.nodes.length - SETTLE);
     this.line.length = Math.min(this.line.length, from);
     const missing = this.line.length, end = this.smooth(missing), settled = Math.max(0, from - missing);
     this.line.push(...end.slice(0, settled));
-    return outline(this.line.concat(end.slice(settled)));
+    return this.point(this.line.concat(end.slice(settled)));
   }
 
+  /** What it would be if the pen lifted now, while it can still go on. */
+  soFar() {
+    const { nodes, line } = this;
+    this.nodes = nodes.slice();
+    const all = this.finish();
+    this.nodes = nodes; this.line = line;
+    return all;
+  }
   /** Smooths the whole stroke one last time and returns its centre line. */
   finish() {
-    this.line = this.smooth(0);
+    this.catchUp();
+    this.line = this.point(this.smooth(0));
     if (this.line.length < 3) for (const p of this.line) p.w = Math.max(p.w, this.size * 1.15);
     return this.line;
   }
@@ -216,12 +309,14 @@ export function trace(line: LinePoint[], step: number, path: Path) {
   path.closePath();
 }
 
+/** How many pieces `refine` makes between two points. */
+export const parts = (a: LinePoint, b: LinePoint, step: number, most = Math.ceil(28.8 / step)) => Math.min(most, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / step)));
 /** Adds points along a Catmull-Rom curve where the line's points are far apart. */
 export function refine(line: LinePoint[], step: number): LinePoint[] {
   const out: LinePoint[] = [], most = Math.ceil(28.8 / step);
   for (let i = 0; i < line.length - 1; i++) {
     const p0 = line[Math.max(0, i - 1)], p1 = line[i], p2 = line[i + 1], p3 = line[Math.min(line.length - 1, i + 2)];
-    const n = Math.min(most, Math.max(1, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / step)));
+    const n = parts(p1, p2, step, most);
     for (let k = 0; k < n; k++) {
       const t = k / n, t2 = t * t, t3 = t2 * t;
       const h = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);

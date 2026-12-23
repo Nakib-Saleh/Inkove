@@ -4,7 +4,7 @@ import { ClipboardPaste, Copy, CopyPlus, Image, PaintBucket, Trash2 } from 'luci
 import type { StrokeRec } from '../data/types';
 import { copyAsPicture } from '../ink/picture-of';
 import type { Selection } from '../ink/surface';
-import { INK_COLORS } from '../ink/tools';
+import { INK_COLORS, useTools } from '../ink/tools';
 import { IconButton, notify } from './bits';
 import { Swatches } from './Toolbar';
 
@@ -17,6 +17,7 @@ export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement |
 }
 
 export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () => Chosen; top?: number }) {
+  const palette = useTools().colors.ink;
   const [open, setOpen] = useState<'colour' | 'fill' | null>(null), ref = useRef<HTMLDivElement>(null);
   const at = nextTo(sel.rect, ref.current?.parentElement, 130, top), up = at.top < sel.rect.y && at.top - top > 190;   // the choices open away from the shape, to see what they do
   return (
@@ -30,9 +31,9 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
       {open === 'fill' && sel.fill !== undefined && <div className="under">
         <div className="choice" role="group" aria-label="Fill">{([['', 'No fill'], ['tint', 'See-through'], ['solid', 'Solid']] as const).map(([fill, label]) =>
           <button key={label} aria-pressed={fill === (sel.fill && sel.fill !== 'tint' ? 'solid' : sel.fill)} onClick={() => act().refill(fill === 'solid' ? sel.color ?? INK_COLORS[0] : fill)}>{label}</button>)}</div>
-        {!!sel.fill && sel.fill !== 'tint' && <Swatches colors={INK_COLORS} value={sel.fill} onPick={c => act().refill(c)} />}
+        {!!sel.fill && sel.fill !== 'tint' && <Swatches colors={palette} value={sel.fill} onPick={c => act().refill(c)} />}
       </div>}
-      {sel.ink && open === 'colour' && <div className="under"><Swatches colors={INK_COLORS} value={sel.color} onPick={c => act().recolor(c)} /></div>}
+      {sel.ink && open === 'colour' && <div className="under"><Swatches colors={palette} value={sel.color} onPick={c => act().recolor(c)} /></div>}
     </div>
   );
 }
