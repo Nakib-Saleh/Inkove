@@ -35,7 +35,7 @@ export function LinkPicker({ link, item, editor }: { link: NonNullable<EditorNow
     notify(`"${nameOf(getItem(page.id)!)}" was made`, { label: 'Open', run: () => follow(routeOf(page), item.id) });
   };
   const list: Choice[] = [
-    ...found.map((i): Choice => ({ id: i.id, label: nameOf(i), hint: '', words: '', where: trail(i).map(nameOf).join(' / '), icon: iconOf(i), run: () => editor.pickLink(i) })),
+    ...found.map((i): Choice => ({ id: i.id, label: nameOf(i), hint: '', words: '', where: (baseOf(i) ? [baseOf(i)!] : trail(i)).map(nameOf).join(' / '), icon: iconOf(i), run: () => editor.pickLink(i) })),
     { id: 'new', label: name ? `New page “${name}”` : 'New page', hint: '', words: '', icon: Plus, run: add },
   ];
   return <BlockMenu label="Link to" rect={link.rect} list={list} keys={f => { editor.slashKey = f; }} onPick={c => c.run(editor)} onClose={() => editor.closeSlash()} />;

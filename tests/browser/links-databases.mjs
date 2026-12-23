@@ -28,7 +28,7 @@ await at(`([...document.querySelectorAll('.base-rows .base-row')].find(r => r.te
 const items = await stored('items'), base = items.find(i => i.kind === 'base').id, essay = items.find(i => i.title === 'Essay').id;
 const sum = await newPage('Summary');
 await write('See [['); await sleep(100); { const m = await menu(); t.ok('the list has databases but not their rows', m.some(x => x.startsWith('Assignments')) && !m.some(x => /Essay|Lab report/.test(x)), JSON.stringify(m)); }
-await write('ess'); await sleep(80); await is('a row shows when it is looked for, with its database', menu(), ['Essay Term plan / Assignments', 'New page “ess”']); await c.shot('links-db-1-row.png');
+await write('ess'); await sleep(80); await is('a row shows when it is looked for, with its database', menu(), ['Essay Assignments', 'New page “ess”']); await c.shot('links-db-1-row.png');
 await c.key('Enter'); await sleep(80); await write('in [[assi'); await c.key('Enter'); await sleep(700);
 await is('rows and databases are links like others', shownIn(sum), [`#/page/${essay}`, `#/base/${base}`]); await is('with their names', names(), ['Essay', 'Assignments']);
 

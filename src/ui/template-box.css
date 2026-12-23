@@ -3,6 +3,7 @@ dialog.templates { width: min(760px, calc(100vw - 32px)); }
 .templates .books { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .templates .card { display: block; width: 100%; aspect-ratio: 5 / 6; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line), 0 1px 4px rgba(20, 20, 20, .06); text-align: left; }
 .templates .card .text-cover { height: 100%; aspect-ratio: auto; padding: 12px 11px 0; font-size: 9px; }
+.templates .card .base-cover p { margin: 0; font-size: 9px; }
 .templates .books li > div { align-items: center; min-height: 40px; margin-top: 2px; }
 .templates .books li > .change { justify-content: space-between; margin-top: 0; }
 .templates .books li > div p { margin: 0; padding: 0; color: var(--text); font-size: 14px; }

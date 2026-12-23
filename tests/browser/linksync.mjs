@@ -1,6 +1,6 @@
 // Links and templates on two devices: new names, "Linked from", and templates that arrive from the other one.
 import { checks, open, serve, sleep } from './chrome.mjs';
-const server = await serve(8474, { signal: true }), t = checks('linksync');
+const server = await serve(8484, { signal: true }), t = checks('linksync');
 const a = await open(server.url), b = await open(server.url, { dark: true });
 const fail = async e => { console.log(e.stack ?? e); await b.shot('linksync-failed.png'); t.done([...a.errors, ...b.errors]); await Promise.all([a.close(), b.close()]); server.stop(); process.exit(1); };
 process.on('uncaughtException', fail); process.on('unhandledRejection', fail);
