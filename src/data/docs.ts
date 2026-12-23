@@ -1,6 +1,7 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
 import { database, save, saved, stamps } from './db';
 import { getItem, update } from './library';
+import { linksOf } from './links';
 import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
 import { plainMath } from '../text/plain';
 
@@ -24,7 +25,7 @@ export function filesOf(doc: DocJson): string[] {
 }
 /** The first handwriting near the top of a page. */
 const inkIn = (doc: DocJson) => doc.content?.slice(0, 20).map(n => n.type === 'ink' ? n.attrs!.strokes as StrokeRec[] : []).find(s => s.length);
-export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420), ...(inkIn(doc) && { ink: true }) });
+export const textFor = (id: string, doc: DocJson): TextRec => ({ id, text: wordsOf(doc), start: wordsOf({ ...doc, content: doc.content?.slice(0, 20) }, plainMath).slice(0, 420), ...(inkIn(doc) && { ink: true }), links: linksOf(doc) });
 /** Pictures placed like handwriting, in blocks and in notes on the text. */
 export function placedFiles(doc: DocJson, jots: Jot[] = []): string[] {
   const out = new Set<string>(), add = (strokes: StrokeRec[] | undefined) => strokes?.forEach(s => { if (s.src) out.add(s.src); });

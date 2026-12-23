@@ -1,6 +1,6 @@
 // The editor of one box of typed text on a notebook page. It types like a typed page does, with the
-// same keys, marks and menus. What a page has around its text (names, notes, links between pages,
-// handwriting that sticks to words) is left out: on paper everything around the text is ink.
+// same keys, marks and menus. What a page has around its text (a name, notes, pictures, handwriting
+// that sticks to words) is left out: on paper everything around the text is ink.
 import { toggleMark } from 'prosemirror-commands';
 import { gapCursor } from 'prosemirror-gapcursor';
 import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
@@ -11,9 +11,12 @@ import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { pasted } from '../ink/clipboard';
 import { common } from '../sync/merge';
-import type { DocJson } from '../data/types';
+import { homeHref } from '../data/links';
+import type { DocJson, Item } from '../data/types';
+import { penIsDown } from '../ink/pen';
 import { around, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import { looksLikeMarkdown, nodeKey, pasteTyped, sliceOf, type Editing, type EditorNow, type Rect } from './editor';
+import { awayLinks, linkPlugin, linkTyped, putLink, signNow, type Sign } from './links';
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
@@ -36,7 +39,7 @@ export function isBlank(doc: Node) {
 
 export interface BoxOutside {
   /** The text, the cursor or a menu changed. */
-  tell: () => void; typed: () => void; leave: () => void; note: (text: string) => void; follow: (href: string) => void;
+  tell: () => void; typed: () => void; leave: () => void; note: (text: string) => void; follow: (href: string, newTab: boolean) => void;
   /** The cursor may be off the screen. */
   look: () => void;
   /** Ctrl+Z when nothing is left to undo in the text. */
@@ -45,7 +48,7 @@ export interface BoxOutside {
 
 export class BoxEditor implements Editing {
   readonly view: EditorView;
-  private slash: { from: number } | null = null;
+  private slash: Sign | null = null;
   private dismissed = -1;
   private mathAt: number | null = null;
   private held = false;
@@ -58,9 +61,9 @@ export class BoxEditor implements Editing {
     this.view = new EditorView(host, {
       state: EditorState.create({ doc: doc ?? n.doc.create(null, n.paragraph.create()), plugins: [
         typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
-        keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), new Plugin({ props: { decorations: hint } }),
+        linkPlugin(penIsDown), keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), new Plugin({ props: { decorations: hint } }),
       ] }),
-      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: nothing, goToNote: nothing }),
+      nodeViews: nodeViews({ page: '', editMath: pos => this.editMath(pos), openPage: nothing, goToNote: nothing }),
       attributes: { class: 'typed', 'aria-label': 'Text on the page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       // The page moves, not a scroll bar.
       handleScrollToSelection: () => { outside.look(); return true; },
@@ -71,8 +74,8 @@ export class BoxEditor implements Editing {
         outside.tell();
       },
       handleTextInput: (view, from, _, text) => {
-        if (text === '/' && !view.state.selection.$from.parent.type.spec.code) { const before = view.state.doc.textBetween(view.state.selection.$from.start(), from, '', ' '); if (!before || /\s$/.test(before)) { this.slash = { from }; this.dismissed = -1; } }
-        return false;
+        if (text === '/' && !view.state.selection.$from.parent.type.spec.code) { const before = view.state.doc.textBetween(view.state.selection.$from.start(), from, '', ' '); if (!before || /\s$/.test(before)) { this.slash = { from, sign: '/' }; this.dismissed = -1; } }
+        return this.typedLink(from, text);
       },
       handleKeyDown: (view, e) => {
         const { selection } = view.state, command = (e.ctrlKey || e.metaKey) && !e.altKey, k = e.key.toLowerCase();
@@ -83,25 +86,26 @@ export class BoxEditor implements Editing {
         if (e.key === 'Enter' && selection instanceof NodeSelection && [n.math, n.math_block].includes(selection.node.type)) { this.editMath(selection.from); return true; }
         return false;
       },
-      handleClick: (view, pos, e) => {
+      handleClick: (view, _, e) => {
         if (lineInToggle(view, e.target, e.clientY)) return true;
         if (!(e.target instanceof Element) || !e.target.closest('a') || e.shiftKey) return false;
-        const $pos = view.state.doc.resolve(pos), link = m.link.isInSet([...$pos.nodeAfter?.marks ?? [], ...$pos.nodeBefore?.marks ?? []]);
-        if (link) outside.follow(link.attrs.href as string);
-        return !!link;
+        const href = e.target.closest('a')!.getAttribute('href');
+        if (href) outside.follow(href, e.ctrlKey || e.metaKey);
+        return !!href;
       },
       handleDOMEvents: {
         pointerdown: () => { this.held = true; return false; },
+        click: (_, e) => { if (e.target instanceof Element && e.target.closest('a')) e.preventDefault(); return false; },
         mousedown: (view, e) => { if (e.button || !lineInToggle(view, e.target, e.clientY)) return false; e.preventDefault(); return true; },
         focus: () => { outside.tell(); return false; }, blur: () => { setTimeout(() => outside.tell()); return false; },
       },
       transformPasted: slice => { const f = fitting(slice); if (f.left) outside.note('Pictures and handwriting go on the page itself, not in the text.'); return f.slice; },
       handlePaste: (view, e) => this.paste(view, e),
       clipboardTextParser: (text, $at, plain) => plain || $at.parent.type.spec.code ? undefined as unknown as Slice : sliceOf(parseMarkdown(text)),
-      clipboardTextSerializer: ({ content }) => {
-        const one = content.childCount === 1 && content.firstChild!.isTextblock ? content.firstChild! : null, line = one ? one.content : content;
+      clipboardTextSerializer: slice => {
+        const { content } = slice, one = content.childCount === 1 && content.firstChild!.isTextblock ? content.firstChild! : null, line = one ? one.content : content;
         if (one || content.firstChild?.isInline) return line.textBetween(0, line.size, '\n', leaf => leaf.type === n.math ? `$${leaf.attrs.tex as string}$` : leaf.type === n.hard_break ? '\n' : '');
-        try { return writeMarkdown(n.doc.create(null, content)).trimEnd(); } catch { return content.textBetween(0, content.size, '\n'); }
+        try { return writeMarkdown(n.doc.create(null, awayLinks(slice).content)).trimEnd(); } catch { return content.textBetween(0, content.size, '\n'); }
       },
     });
     const up = () => { this.held = false; outside.tell(); };
@@ -110,12 +114,18 @@ export class BoxEditor implements Editing {
   }
 
   /* ---------- what the menus show ---------- */
-  private slashNow() {
-    if (!this.slash) return null;
-    const { state } = this.view, { $from, empty } = state.selection, { from } = this.slash;
-    if (!empty || from >= state.doc.content.size || $from.pos <= from || $from.start() > from || from === this.dismissed) return null;
-    const text = state.doc.textBetween(from, $from.pos, '', ' ');
-    return text.startsWith('/') && text.length < 24 && !/^\/\s|\s{2}/.test(text) ? { from, to: $from.pos, text: text.slice(1) } : null;
+  private slashNow() { return signNow(this.view.state, this.slash, this.dismissed); }
+  private typedLink(from: number, text: string) {
+    const { opens, picks } = linkTyped(this.view.state, from, text, this.slashNow());
+    if (picks) { this.pickLink(picks); return true; }
+    if (opens) { this.slash = opens; this.dismissed = -1; }
+    return false;
+  }
+  askLink() { this.slash = { from: this.view.state.selection.from, sign: '@' }; this.dismissed = -1; this.view.dispatch(this.view.state.tr.insertText('@').scrollIntoView()); this.focus(); }
+  pickLink(item: Item) {
+    const now = this.slashNow(), { selection } = this.view.state;
+    this.slash = null;
+    this.view.dispatch(putLink(this.view.state, item, now?.from ?? selection.from, now?.to ?? selection.to)); this.focus();
   }
   private rectOf(from: number, to: number): Rect {
     const a = this.view.coordsAtPos(from), b = this.view.coordsAtPos(to, -1), x = Math.min(a.left, b.left), right = a.top === b.top ? Math.max(a.right, b.right) : Math.max(a.left, b.right), y = Math.min(a.top, b.top);
@@ -131,7 +141,8 @@ export class BoxEditor implements Editing {
     const marked = (name: string) => { let all = true, any = false; state.doc.nodesBetween(selection.from, selection.to, c => { if (c.isText) { any = true; if (!m[name].isInSet(c.marks)) all = false; } }); return any && all; };
     return {
       canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0,
-      slash: slash && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
+      slash: slash?.sign === '/' && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
+      link: slash && slash.sign !== '/' && focused ? { text: slash.text.replace(/\]$/, ''), sign: slash.sign, rect: this.rectOf(slash.from, slash.to) } : null,
       chosen: text ? { rect: this.rectOf(selection.from, selection.to), marks: Object.keys(m).filter(marked), href: link?.attrs.href as string | undefined ?? '' } : null,
       math: math && dom instanceof HTMLElement ? { pos: this.mathAt!, tex: math.attrs.tex as string, block: math.type === n.math_block, dom } : null,
       table: tableDom instanceof HTMLElement ? { dom: tableDom, align: (cell?.node.attrs.align as string | undefined) ?? null } : null,
@@ -144,7 +155,7 @@ export class BoxEditor implements Editing {
   mark(name: string) { this.run(toggleMark(m[name], undefined, { removeWhenPresent: false })); }
   setLink(href: string) {
     const { from, to } = this.view.state.selection, tr = this.view.state.tr.removeMark(from, to, m.link), at = href.trim();
-    if (at) tr.addMark(from, to, m.link.create({ href: /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
+    if (at) tr.addMark(from, to, m.link.create({ href: homeHref(at) !== at ? homeHref(at) : /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
     this.view.dispatch(tr); this.focus();
   }
   undo() { if (!undoDepth(this.view.state)) return false; this.run(undo); return true; }

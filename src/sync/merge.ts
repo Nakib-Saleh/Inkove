@@ -264,6 +264,7 @@ function placeOf(doc: Node, a: Anchor, to: Jot['to']): number {
 }
 
 /* ---------- a whole page ---------- */
+const blank = (v: PageVersion) => !v.jots.length && (v.doc.content ?? []).every(n => n.type === 'paragraph' && !n.content?.length);
 /** True when a page with these contents can be opened. */
 export function readable(doc: DocJson) { try { fromJson(doc).check(); return true; } catch { return false; } }
 
@@ -273,11 +274,16 @@ export function readable(doc: DocJson) { try { fromJson(doc).check(); return tru
  */
 export function mergePage(base: PageVersion | null, a: PageVersion, b: PageVersion): PageVersion {
   if (keyOf(a) === keyOf(b)) return a;
+  // A page that was only opened here so far has nothing to keep.
+  if (!base && blank(a)) return b;
+  if (!base && blank(b)) return a;
   const aBlocks = a.doc.content ?? [], bBlocks = b.doc.content ?? [];
   const oBlocks = base?.doc.content ?? common(aBlocks, bBlocks, keyOf).map(([i]) => aBlocks[i]);
   let doc: DocJson = { ...a.doc, content: mergeList(oBlocks, aBlocks, bBlocks) };
   if (!doc.content!.length) doc.content = [{ type: 'paragraph' }];
   if (!readable(doc)) {
+    // A version written by a newer Inkove can have blocks that this one doesn't know. They are kept as they are.
+    if (!readable(a.doc) || !readable(b.doc)) return { doc, jots: mergeById(base?.jots ?? [], a.jots, b.jots) };
     // Should not happen. Keep this side, and add the other side's blocks that are not here.
     const here = new Set(aBlocks.map(keyOf));
     doc = { ...a.doc, content: [...aBlocks, ...bBlocks.filter(n => !here.has(keyOf(n)))] };

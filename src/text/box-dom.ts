@@ -9,6 +9,7 @@ import { EditorState } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { sheetOf, type BoxRec, type PageRec, type Paper } from '../data/types';
 import { gapOf } from '../ink/draw';
+import { linkPlugin } from './links';
 import { schema } from './schema';
 import { nodeViews } from './views';
 
@@ -41,7 +42,7 @@ export function renderBox({ doc, text }: Pick<BoxRec, 'doc' | 'text'>): HTMLElem
     el.append(...text.split('\n').map(line => Object.assign(document.createElement('p'), { textContent: line })));
     return el;
   }
-  const none = () => {}, view = new EditorView(null, { state: EditorState.create({ doc: node }), editable: () => false, attributes: { class: 'typed' }, nodeViews: nodeViews({ editMath: none, openPage: none, goToNote: none }) });
+  const none = () => {}, view = new EditorView(null, { state: EditorState.create({ doc: node, plugins: [linkPlugin(() => false)] }), editable: () => false, attributes: { class: 'typed' }, nodeViews: nodeViews({ page: '', editMath: none, openPage: none, goToNote: none }) });
   const { dom } = view;
   view.destroy();
   dom.removeAttribute('contenteditable');

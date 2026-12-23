@@ -10,6 +10,7 @@ import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import { cutsOf } from './cuts';
+import { addGrain, pencilShape } from './pencil';
 import { engine, scaleOf, withPdf } from './pdf';
 import { linesOf as textLines, TypedPages, typedOn, type Placed } from './typed';
 
@@ -71,11 +72,12 @@ function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
 }
 /** The name of the look that makes a fill see-through. */
 const tintName = (rec: StrokeRec, page: PageRec) => `InkoveTint${Math.round(tintOf(rec, page.paper.color) * 100)}`;
-function inkShapes(inks: Ink[], page: PageRec, area: Box) {
+function inkShapes(inks: Ink[], page: PageRec, area: Box, grain: Set<number>) {
   const out = [`q\n0 ${n(area.y0)} ${n(page.w)} ${n(area.y1 - area.y0)} re\nW n\n`];
   let marker = false, color = '';
-  for (const { rec, box } of layered(inks)) {
-    if (!hits(box, area)) continue;
+  for (const ink of layered(inks)) {
+    const { rec } = ink;
+    if (!hits(ink.box, area)) continue;
     if (rec.src) continue;   // pictures are added on their own
     if (isFill(rec)) {
       const shape = new Shape(), tint = rec.fill === 'tint';
@@ -85,6 +87,7 @@ function inkShapes(inks: Ink[], page: PageRec, area: Box) {
     }
     if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
     if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
+    if (rec.pen === 'pencil') { out.push(pencilShape(ink, rgb(shownColor(rec.color, page.paper.color)), () => new Shape(), s => s.out.join('\n'), grain)); continue; }
     if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
     const shape = new Shape();
     for (const line of linesOf(rec)) trace(simplify(line, 0.06), rec.shape && line.length === 2 ? 1e4 : 3, shape);
@@ -181,11 +184,13 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
       const turn = rec.turn ? `${[c, s, -s, c, mx - mx * c + my * s, my - mx * s - my * c].map(v => v.toFixed(5)).join(' ')} cm ` : '';
       if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
     }
-    if (inks.length) shapes += inkShapes(inks, page, area);
+    const grain = new Set<number>();
+    if (inks.length) shapes += inkShapes(inks, page, area, grain);
     shapes += await text.shapes(sheet, typed.get(page.id)!, area);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
       for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
+      addGrain(context, sheet, place, grain);
       sheet.node.addContentStream(context.register(context.flateStream(`q\n${place.map(v => v.toFixed(6)).join(' ')} cm\n${shapes}Q\n`)));
     }
     if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update

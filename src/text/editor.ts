@@ -12,12 +12,14 @@ import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/do
 import { clip, pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
-import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
-import type { DocJson, Jot } from '../data/types';
+import { homeHref, targetOf, type Target } from '../data/links';
+import { common, keyOf, mergePage, readable, type PageVersion } from '../sync/merge';
+import type { DocJson, Item, Jot } from '../data/types';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
 import { jotPlugin, jotsOf, JotStep } from './jots';
+import { awayLinks, linkPlugin, linkTyped, putLink, signNow, type Sign } from './links';
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
@@ -28,6 +30,8 @@ export interface EditorNow {
   canUndo: boolean; canRedo: boolean;
   /** The / menu: what was typed after it, and where it is on the screen. */
   slash: { text: string; rect: Rect } | null;
+  /** The list of things to link to, opened with [[ or @. */
+  link: { text: string; rect: Rect; sign: string } | null;
   /** The selected text, for the format bar. */
   chosen: { rect: Rect; marks: string[]; href: string } | null;
   /** The formula that is being written. */
@@ -35,7 +39,7 @@ export interface EditorNow {
   table: { dom: HTMLElement; align: string | null } | null;
 }
 export interface Outside {
-  openPage: (id: string) => void; changed: (now: EditorNow) => void; stale: () => void; toTitle: () => void; note: (text: string) => void;
+  openPage: (id: string) => void; openLink: (to: Target, newTab: boolean) => void; changed: (now: EditorNow) => void; stale: () => void; toTitle: () => void; note: (text: string) => void;
   /** Handwriting on the page. */
   ink: InkLayer;
 }
@@ -48,11 +52,11 @@ const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '');
 const titleHint = (title: Node) => title.attrs.level ? `Toggle heading ${title.attrs.level as number}` : 'Toggle';
 
 /** What the bars and menus around the text use of its editor. Typed text on notebook pages has the same ones. */
-export type Editing = Pick<PageEditor, 'view' | 'run' | 'mark' | 'setLink' | 'focus' | 'editMath' | 'addMath' | 'addMathBlock' | 'writeMath' | 'closeMath'>;
+export type Editing = Pick<PageEditor, 'view' | 'run' | 'mark' | 'setLink' | 'focus' | 'editMath' | 'addMath' | 'addMathBlock' | 'writeMath' | 'closeMath' | 'askLink' | 'pickLink' | 'closeSlash' | 'slashKey'>;
 
 export class PageEditor {
   readonly view: EditorView;
-  private slash: { from: number } | null = null;
+  private slash: Sign | null = null;
   private dismissed = -1;
   private mathAt: number | null = null;
   private timer = 0;
@@ -85,7 +89,7 @@ export class PageEditor {
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
-      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      nodeViews: nodeViews({ page: id, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
       dispatchTransaction: tr => {
@@ -96,8 +100,8 @@ export class PageEditor {
         this.tell();
       },
       handleTextInput: (view, from, _, text) => {
-        if (text === '/' && !view.state.selection.$from.parent.type.spec.code) { const before = view.state.doc.textBetween(view.state.selection.$from.start(), from, '', ' '); if (!before || /\s$/.test(before)) { this.slash = { from }; this.dismissed = -1; } }
-        return false;
+        if (text === '/' && !view.state.selection.$from.parent.type.spec.code) { const before = view.state.doc.textBetween(view.state.selection.$from.start(), from, '', ' '); if (!before || /\s$/.test(before)) { this.slash = { from, sign: '/' }; this.dismissed = -1; } }
+        return this.typedLink(from, text);
       },
       handleKeyDown: (_, e) => {
         if (this.slashNow() && this.slashKey && !e.isComposing && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) return this.slashKey(e.key);
@@ -112,6 +116,7 @@ export class PageEditor {
         pointerdown: () => { this.held = true; return false; },
         // On the press, not the click: a second quick tap there would count as a double click and do nothing.
         mousedown: (view, e) => { if (e.button || this.outside.ink.reading || !lineInToggle(view, e.target, e.clientY)) return false; e.preventDefault(); return true; },
+        click: (_, e) => { if (e.target instanceof Element && e.target.closest('a')) e.preventDefault(); return false; },   // `click` below opens links
         focus: () => { this.tell(); return false; }, blur: () => { setTimeout(() => this.tell()); return false; },
       },
       handlePaste: (view, e) => this.paste(view, e),
@@ -131,7 +136,7 @@ export class PageEditor {
         const { content } = slice, one = content.childCount === 1 && content.firstChild!.isTextblock ? content.firstChild! : null;
         const line = one ? one.content : content;
         if (one || content.firstChild?.isInline) return line.textBetween(0, line.size, '\n', leaf => leaf.type === n.math ? `$${leaf.attrs.tex as string}$` : leaf.type === n.hard_break ? '\n' : '');
-        try { return writeMarkdown(n.doc.create(null, content)).trimEnd(); } catch { return content.textBetween(0, content.size, '\n'); }
+        try { return writeMarkdown(n.doc.create(null, awayLinks(slice).content)).trimEnd(); } catch { return content.textBetween(0, content.size, '\n'); }
       },
     });
     const up = () => { this.held = false; this.tell(); }, hidden = () => { if (document.visibilityState === 'hidden') flush(); };
@@ -154,7 +159,7 @@ export class PageEditor {
     return [
       this.outside.ink.plugin(), jotPlugin(jots),
       typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
-      keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), coPlugin(),
+      linkPlugin(() => this.outside.ink.busy), keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), coPlugin(),
       new Plugin({ props: { decorations: state => this.hints(state) } }),
     ];
   }
@@ -176,12 +181,21 @@ export class PageEditor {
   }
 
   /* ---------- what the menus show ---------- */
-  private slashNow() {
-    if (!this.slash) return null;
-    const { state } = this.view, { $from, empty } = state.selection, { from } = this.slash;
-    if (!empty || from >= state.doc.content.size || $from.pos <= from || $from.start() > from || from === this.dismissed) return null;
-    const text = state.doc.textBetween(from, $from.pos, '', ' ');
-    return text.startsWith('/') && text.length < 24 && !/^\/\s|\s{2}/.test(text) ? { from, to: $from.pos, text: text.slice(1) } : null;
+  private slashNow() { return signNow(this.view.state, this.slash, this.dismissed); }
+  /** Opens the list of things to link to after [[ or @, and takes [[Name]] when there is something with that name. */
+  private typedLink(from: number, text: string) {
+    const { opens, picks } = linkTyped(this.view.state, from, text, this.slashNow());
+    if (picks) { this.pickLink(picks); return true; }
+    if (opens) { this.slash = opens; this.dismissed = -1; }
+    return false;
+  }
+  /** Opens the list of things to link to from a button. */
+  askLink() { this.slash = { from: this.view.state.selection.from, sign: '@' }; this.dismissed = -1; this.view.dispatch(this.view.state.tr.insertText('@').scrollIntoView()); this.focus(); }
+  /** Puts a link to an item in place of what was typed after [[ or @. */
+  pickLink(item: Item) {
+    const now = this.slashNow(), { selection } = this.view.state;
+    this.slash = null;
+    this.view.dispatch(putLink(this.view.state, item, now?.from ?? selection.from, now?.to ?? selection.to)); this.focus();
   }
   private rectOf(from: number, to: number): Rect {
     const a = this.view.coordsAtPos(from), b = this.view.coordsAtPos(to, -1), left = Math.min(a.left, b.left), right = a.top === b.top ? Math.max(a.right, b.right) : Math.max(a.left, b.right) ;
@@ -198,7 +212,8 @@ export class PageEditor {
     const table = isInTable(state) && focused ? around(selection instanceof CellSelection ? selection.$anchorCell : selection.$from, n.table) : null, tableDom = table && view.nodeDOM(table.pos), cell = table && around(selection.$from, n.table_cell, n.table_header);
     this.outside.changed({
       canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0,
-      slash: slash && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
+      slash: slash?.sign === '/' && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
+      link: slash && slash.sign !== '/' && focused ? { text: slash.text.replace(/\]$/, ''), sign: slash.sign, rect: this.rectOf(slash.from, slash.to) } : null,
       chosen: text ? { rect: this.rectOf(selection.from, selection.to), marks: Object.keys(m).filter(name => { let all = true, any = false; state.doc.nodesBetween(selection.from, selection.to, c => { if (c.isText) { any = true; if (!m[name].isInSet(c.marks)) all = false; } }); return any && all; }), href: (link as Mark | undefined)?.attrs.href as string ?? '' } : null,
       math: math && dom instanceof HTMLElement ? { pos: this.mathAt!, tex: math.attrs.tex as string, block: math.type === n.math_block, dom } : null,
       table: tableDom instanceof HTMLElement ? { dom: tableDom, align: (cell?.node.attrs.align as string | undefined) ?? null } : null,
@@ -210,7 +225,7 @@ export class PageEditor {
   mark(name: string) { this.run(toggleMark(m[name], undefined, { removeWhenPresent: false })); }
   setLink(href: string) {
     const { from, to } = this.view.state.selection, tr = this.view.state.tr.removeMark(from, to, m.link), at = href.trim();
-    if (at) tr.addMark(from, to, m.link.create({ href: /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
+    if (at) tr.addMark(from, to, m.link.create({ href: homeHref(at) !== at ? homeHref(at) : /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
     this.view.dispatch(tr); this.focus();
   }
   // After writing, undo must not bring the keyboard up, or scroll to where the text cursor was.
@@ -272,7 +287,7 @@ export class PageEditor {
   }
 
   /* ---------- taps, links and finding things ---------- */
-  private click(pos: number, e: MouseEvent) {
+  private click(_: number, e: MouseEvent) {
     const { state } = this.view, last = state.doc.lastChild!, dom = this.view.dom.lastElementChild;
     if (dom && !this.outside.ink.reading && e.clientY > dom.getBoundingClientRect().bottom && !(last.type === n.paragraph && !last.content.size)) {   // below the last line: start a new one
       const tr = state.tr.insert(state.doc.content.size, n.paragraph.create());
@@ -280,11 +295,9 @@ export class PageEditor {
       return true;
     }
     if (!this.outside.ink.reading && lineInToggle(this.view, e.target, e.clientY)) return true;
-    if (!(e.target instanceof Element) || !e.target.closest('a')) return false;
-    const $pos = state.doc.resolve(pos), link = m.link.isInSet([...$pos.nodeAfter?.marks ?? [], ...$pos.nodeBefore?.marks ?? []]);
-    if (!link || e.shiftKey) return false;
-    const href = link.attrs.href as string;
-    if (href.startsWith('#/page/')) this.outside.openPage(href.slice(7));
+    const href = e.target instanceof Element ? e.target.closest('a')?.getAttribute('href') : null, to = targetOf(href);
+    if (!href || e.shiftKey) return false;
+    if (to) this.outside.openLink(to, e.ctrlKey || e.metaKey);
     else if (href.startsWith('#')) { if (!this.goToHeading(href.slice(1))) this.outside.note('No heading on this page matches that link.'); }
     else if (/^(https?|mailto|tel):/i.test(href)) window.open(href, '_blank', 'noopener');
     else this.outside.note(`This link points to a file outside Inkove: ${href}`);
@@ -396,6 +409,7 @@ export class PageEditor {
       if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
       if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
       if (r.found !== null && !this.seen.has(r.found)) {
+        if (!readable(r.doc)) { if (!this.view.isDestroyed) this.outside.stale(); return; }
         // The page here doesn't have what was merged in yet.
         this.seen.add(r.found);
         if (!this.view.isDestroyed) {
@@ -412,10 +426,17 @@ export class PageEditor {
    * Shows a version of this page that came from another device. What was typed here since the
    * last save is merged into it, and undo keeps working for what was done here.
    */
-  remote(theirs: PageVersion, w: string) {
+  remote(theirs: PageVersion, w: string, waited = false) {
     if (this.view.isDestroyed || this.seen.has(w)) return;
-    // Never while the pen is writing: the page must not move under it.
-    if (this.outside.ink.busy) { this.later_remote = { v: theirs, w }; setTimeout(() => { const l = this.later_remote; this.later_remote = null; if (l) this.remote(l.v, l.w); }, 300); return; }
+    // Written by a newer Inkove, with blocks that this one doesn't know. It can't be shown, and nothing may be saved over it.
+    if (!readable(theirs.doc)) { this.outside.stale(); return; }
+    // Never while the pen is writing: the page must not move under it. And while the page is edited live, the steps
+    // for what was saved there may still be on their way: they come first, or the same text would be put in twice.
+    if (this.outside.ink.busy || (!waited && this.shared.shared())) {
+      this.later_remote = { v: theirs, w };
+      setTimeout(() => { if (this.later_remote?.w !== w) return; this.later_remote = null; this.remote(theirs, w, true); }, this.outside.ink.busy ? 300 : 800);
+      return;
+    }
     this.seen.add(w); this.remotes++;
     const { state } = this.view, live = !!this.shared.shared(), ahead = this.dirty || this.saving > 0 || live;
     const mine: PageVersion = { doc: state.doc.toJSON() as DocJson, jots: jotsOf(state) };
@@ -438,6 +459,17 @@ export class PageEditor {
     let a = 0, b = 0;
     for (const [x, y] of pairs) { if (x > a || y > b) gaps.push([a, x, b, y]); a = x + 1; b = y + 1; }
     for (const [a0, a1, b0, b1] of gaps.reverse()) tr.replaceWith(starts[a0], starts[a1], after.slice(b0, b1));
+    // The cursor stays in its line. Left to itself it can move onto a database, a picture or a formula below, and the next letter typed would take that one's place.
+    const { selection } = state;
+    if (selection instanceof TextSelection && tr.docChanged) {
+      const i = selection.$head.index(0), gap = gaps.find(g => i >= g[0] && i < g[1]);
+      if (gap) {
+        let at = 0; const to = Math.min(gap[2] + i - gap[0], gap[3] - 1);
+        after.slice(0, Math.max(0, to)).forEach(c => { at += c.nodeSize; });
+        const $at = tr.doc.resolve(Math.min(at + Math.min(selection.head - starts[i], Math.max(1, (after[to]?.nodeSize ?? 2) - 1)), tr.doc.content.size));
+        tr.setSelection($at.parent.inlineContent ? TextSelection.create(tr.doc, $at.pos) : Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true) ?? tr.selection);
+      }
+    }
     // Handwriting on the text: new and changed notes come from the other version.
     const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
     const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });

@@ -1,6 +1,6 @@
 // Drives a real Chrome window with a simulated pen, fingers and mouse, at the size of an iPad.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,15 +8,28 @@ const found = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/c
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const shots = process.env.SHOTS ?? join(tmpdir(), 'inkove-shots');
 
+/** Each test browser has a folder of its own, about 25 MB. Takes away the ones that were left behind by tests that stopped halfway. */
+export function tidy() {
+  for (const f of readdirSync(tmpdir())) if (/^inkove-test-\w{6}$/.test(f)) {
+    const folder = join(tmpdir(), f);
+    try { if (Date.now() - statSync(folder).mtimeMs > 20 * 60_000) rmSync(folder, { recursive: true, force: true }); } catch { /* in use */ }
+  }
+}
+
 export async function open(url, { width = 1180, height = 820, scale = 2, touch = true, dark = false } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'inkove-test-'));
-  const chrome = spawn(found, ['--headless=new', '--remote-debugging-port=0', '--ignore-certificate-errors', '--no-first-run', '--mute-audio', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const address = await new Promise((ok, fail) => {
-    let text = '';
-    chrome.stderr.on('data', d => { text += d; const m = text.match(/ws:\/\/([^/]+)\//); if (m) ok(m[1]); });
-    setTimeout(() => fail(new Error('Chrome did not start')), 15000);
-  });
-  const target = (await (await fetch(`http://${address}/json`)).json()).find(t => t.type === 'page');
+  let chrome, target = null;
+  // Now and then Chrome picks a port that fetch refuses to use. Then it starts again.
+  for (let tries = 0; !target; tries++) {
+    chrome = spawn(found, ['--headless=new', '--remote-debugging-port=0', '--ignore-certificate-errors', '--no-first-run', '--mute-audio', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const address = await new Promise((ok, fail) => {
+      let text = '';
+      chrome.stderr.on('data', d => { text += d; const m = text.match(/ws:\/\/([^/]+)\//); if (m) ok(m[1]); });
+      setTimeout(() => fail(new Error('Chrome did not start')), 15000);
+    });
+    try { target = (await (await fetch(`http://${address}/json`)).json()).find(t => t.type === 'page'); }
+    catch (e) { if (tries > 2) throw e; const over = new Promise(r => { chrome.on('exit', r); }); chrome.kill(); await over; }
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise(r => { ws.onopen = r; });
   let id = 0; const wait = new Map(), errors = [], heard = new Map();
@@ -85,18 +98,29 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     await send('DOM.setFileInputFiles', { files, backendNodeId: node });
   };
   const type = text => send('Input.insertText', { text });
-  const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Backspace: 8 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
+  const key = async (k, modifiers = 0) => { const p = { key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, modifiers, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Delete: 46, Backspace: 8, Tab: 9, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k] }; await send('Input.dispatchKeyEvent', { type: k === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(k === 'Enter' && { text: '\r' }) }); await send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(40); };
   const shot = async name => { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, name), Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')); };
-  const close = async () => { await Promise.race([send('Browser.close'), sleep(1500)]); chrome.kill(); };
+  const gone = new Promise(r => { chrome.on('exit', r); });
+  const close = async () => {
+    await Promise.race([send('Browser.close'), sleep(1500)]); chrome.kill();
+    await Promise.race([gone, sleep(1500)]);
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* still in use: run.mjs takes it away later */ }
+  };
   return { send, on: (event, f) => heard.set(event, f), js, until, mouse, pen, draw, line, fingers, touchAt, click, pick, byLabel, center, type, key, shot, close, errors };
 }
 
 /** Starts the server that the iPad uses, on its own port and with its own report file. */
 export async function serve(base, { signal = false } = {}) {
-  const port = base + (Number(process.env.PORT_SHIFT) || 0);   // so that two copies of the project can be tested at the same time
-  const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((ok, fail) => { p.stdout.once('data', ok); p.once('exit', () => fail(new Error(`The server did not start. Is port ${port} in use?`))); });
-  return { url: `https://localhost:${port}/`, stop: () => p.kill() };
+  const first = base + (Number(process.env.PORT_SHIFT) || 0);   // so that two copies of the project can be tested at the same time
+  // Windows keeps some ranges of ports for itself, and those can't be used. Then one further on is.
+  for (const port of [first, first + 3000, first + 6000]) {
+    const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let said = '';
+    p.stderr.on('data', d => { said += d; });
+    if (await new Promise(done => { p.stdout.once('data', () => done(true)); p.once('exit', () => done(false)); })) { p.stderr.on('data', d => process.stderr.write(d)); return { url: `https://localhost:${port}/`, stop: () => p.kill() }; }
+    if (!said.includes('EACCES')) throw new Error(`The server did not start. Is port ${port} in use?\n${said}`);
+  }
+  throw new Error('The server did not start: Windows keeps all the ports that were tried for itself.');
 }
 
 /** Collects checks and reports them all, instead of stopping at the first problem. */

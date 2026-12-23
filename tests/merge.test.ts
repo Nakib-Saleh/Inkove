@@ -59,6 +59,8 @@ describe('merging typed pages', () => {
   });
   it('without a shared version, what both have is kept once', () => {
     expect(texts(mergePage(null, page('One', 'A', 'Two'), page('One', 'Two', 'B')))).toEqual(['One', 'A', 'Two', 'B']);
+    expect(texts(mergePage(null, page(''), page('One', 'Two')))).toEqual(['One', 'Two']);   // opened on one device before the text came
+    expect(texts(mergePage(null, page('One'), page('')))).toEqual(['One']);
   });
   it('paragraphs added in the same place on both devices stay separate', () => {
     expect(texts(mergePage(page('One'), page('One', 'From iPad'), page('One', 'From laptop')))).toEqual(['One', 'From iPad', 'From laptop']);

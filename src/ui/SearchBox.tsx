@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saved } from '../data/db';
+import { detailText, fieldsOf } from '../data/bases';
 import { allTexts, typedTexts, type Written } from '../data/docs';
-import { inTrash, trail, useItems } from '../data/library';
+import { baseOf, inTemplate, inTrash, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { bringWords, go } from '../route';
 import { Dialog } from './bits';
@@ -19,11 +20,13 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState(''), [on, setOn] = useState(0), [texts, setTexts] = useState<Map<string, string>>(new Map()), [written, setWritten] = useState<Map<string, Written[]>>(new Map()), items = useItems();
   useEffect(() => { let gone = false; void saved().then(() => Promise.all([allTexts(), typedTexts()])).then(([t, w]) => { if (gone) return; for (const [id, on] of w) t.set(id, on.map(b => b.text).join('\n')); setTexts(t); setWritten(w); }); return () => { gone = true; }; }, []);
   const found = useMemo(() => {
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean }[] = [];
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean; found: boolean }[] = [];
     for (const item of items) {
-      if (inTrash(item)) continue;
-      const name = nameOf(item).toLowerCase(), body = texts.get(item.id) ?? '', low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
-      if (named || words.every(w => name.includes(w) || low.includes(w))) out.push({ item, named, part: words.length ? around(body, words) : null });
+      if (inTrash(item) || inTemplate(item)) continue;
+      const base = baseOf(item);
+      if (base && !words.length) continue;   // the rows of databases only show when they are looked for
+      const name = nameOf(item).toLowerCase(), typed = texts.get(item.id) ?? '', body = base ? `${fieldsOf(base).map(f => detailText(item, f)).filter(Boolean).join(' · ')}\n${typed}` : typed, low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
+      if (named || words.every(w => name.includes(w) || low.includes(w))) out.push({ item, named, part: words.length ? around(body, words) : null, found: !base || words.some(w => typed.toLowerCase().includes(w)) });
     }
     return out.sort((a, b) => Number(b.named) - Number(a.named) || b.item.updated - a.item.updated).slice(0, 30);
   }, [text, items, texts]);
@@ -31,7 +34,7 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
     const f = found[i];
     if (!f) return;
     onClose();
-    if (f.item.kind === 'page' && f.part) bringWords(text);
+    if (f.item.kind === 'page' && f.part && f.found) bringWords(text);
     // A notebook opens at the page with the most of the words, and marks them there.
     const all = text.toLowerCase().trim(), words = all.split(/\s+/), rank = (w: Written) => { const low = w.text.toLowerCase(); return low.includes(all) ? words.length + 1 : words.filter(x => low.includes(x)).length; };
     const best = f.part && written.get(f.item.id)?.reduce((a, b) => rank(b) > rank(a) ? b : a);

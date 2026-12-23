@@ -13,22 +13,26 @@ import type { InkChange, Notebook, Place } from '../data/notebook';
 import { newId, sheetOf, type PageRec, type Pen, type StrokeRec } from '../data/types';
 import { Slides, type Crop, type Want } from '../pdf/pdf';
 import { boxesOf, placeAt, textOf, wordAt, type PageText } from '../pdf/text';
+import { onGlass } from './pen';
 import { clipTo, drawInk, drawSheet, goesOnTop, layered, paint, PAPER, shownColor, targetOf, type Target } from './draw';
 import { cut, Ink, moved, pack, swipeBox, touches, turned, unpack, variant, type Swipe } from './ink';
 import { canErase, dragOf, handled, lookOf, Loop, makeFrame, partAt, pickedBy, recoloured, refilled, roomFor, showCorners, type Change, type Part } from './selecting';
 import { reshape } from './shapes';
 import { scribbled, Shaping } from './shaping';
-import { grow, hits, join, newBox, Stroke, type Box } from './stroke';
+import { grow, hits, join, newBox, outline, Stroke, type Box } from './stroke';
 import { Taps } from './taps';
 import { clip, setClip } from './clipboard';
+import { felt, LivePencil } from './pencil';
 import { firstSize, loadPicture, onPictures, pictureStroke } from './pictures';
-import { eraserLifted, isPen, onTools, tools, type Tool } from './tools';
+import { colorAt, pixelOf } from './take';
+import { eraserLifted, isPen, onTools, takingColor, tookColor, tools, wrote, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
 const MAX_PIXELS = 8.5e6;                            // largest page canvas; bigger ones risk iPad memory
 const MAX_SCALE = 7;
 const HOLD_MS = 450, HOLD_MOVE = 3.5;                // keep the pen this still to straighten a line
 const PALM_MS = 350;                                 // touches this soon after the pen are a palm
+const FLICK_MS = 400, FINGER = 60;                   // unless a touch no wider than this goes somewhere within this time
 const SLIDE_PIXELS = 16e6;                           // slide pictures to keep ready for pages off the screen
 
 interface View { s: number; tx: number; ty: number }
@@ -108,12 +112,14 @@ export class Surface {
   private frame = document.createElement('div');   // outline around selected ink
   private detail: { canvas: HTMLCanvasElement; base: HTMLCanvasElement | null; x: number; y: number; res: number } | null = null;
   private detailDue = true;
-  private live: { id: number; action: Action } | null = null;
+  private live: { id: number; action: Action; pen: boolean } | null = null;
   private lastPen = -1e9;
   /** In read mode the pen and the mouse move the pages like a finger, and nothing is written. */
   private reads = false;
   /** The pen that is moving the pages in read mode: fingers that touch meanwhile are a resting hand. */
   private panPen: number | null = null;
+  /** A finger that landed so soon after the pen that it may be the hand. If it goes on like a finger, it still counts. Without a number there is more than one. */
+  private early: { id: number | null; x: number; y: number; t: number } | null = null;
   get reading() { return this.reads; }
   set reading(on: boolean) {
     if (on === this.reads) return;
@@ -178,9 +184,12 @@ export class Surface {
     for (const type of ['touchstart', 'touchmove'] as const)
       on(type, e => { if (!onButton(e.target) && !(this.typed?.holds(e.target) && !fromPen(e))) e.preventDefault(); }, { passive: false });
     // iPadOS only brings up its keyboard from here.
-    on('touchend', () => { const p = this.tapDue; this.tapDue = null; if (p) this.tapAt(p, false); });
+    on('touchend', e => { const p = this.tapDue; this.tapDue = null; if (p && !e.touches.length) this.tapAt(p, false); });   // with more on the screen, one of them is a hand
     const open = (e: PointerEvent) => { if (e.pointerType !== 'pen') { const a = document.activeElement; this.hushed = !!document.querySelector('.popover:not(.blocks), dialog[open]') || (!!a && a.matches('input, textarea') && !a.closest('.typing-ui, .typing')); } };
     addEventListener('pointerdown', open, true); this.stops.push(() => removeEventListener('pointerdown', open, true));
+    for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) on(type, this.compare, { passive: true });
+    const hidden = () => { if (document.hidden) { this.lose(); this.loseFingers(0); } };
+    document.addEventListener('visibilitychange', hidden); this.stops.push(() => document.removeEventListener('visibilitychange', hidden));
     on('contextmenu', e => e.preventDefault());
 
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
@@ -231,7 +240,7 @@ export class Surface {
     this.locate();
     if (Math.round(r.width) === this.W && Math.round(r.height) === this.H && devicePixelRatio === this.dpr) return;
     if (!r.width || !r.height) return;
-    this.live?.action.end(true); this.live = null;
+    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.measure();
@@ -692,7 +701,7 @@ export class Surface {
   get across() { return this.sideways; }
   set across(on: boolean) {
     if (on === this.sideways) return;
-    this.live?.action.end(true); this.live = null;
+    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.sideways = on; this.loose = false;
@@ -805,9 +814,11 @@ export class Surface {
   }
 
   /* ---------- typed text ---------- */
+  /** Whether a tap here belongs to something on the page that comes before typing, such as tape or a link in the ink. */
+  private taken(_: Point) { return false; }
   /** A tap with a finger or a click of the mouse, on a place where nothing else wants it. */
   private tapAt(p: Point, mouse: boolean) {
-    if (this.live || this.hushed || this.taps.busy) return;
+    if (this.live || this.hushed || this.taps.busy || this.taken(p)) return;
     if (this.selected || this.words) { this.clearSelection(); return; }   // the first tap only lets go of what is chosen
     const v = this.pageAt(p.y), at = v && this.toPage(v)(p);
     if (!v || !at || at.x < 0 || at.y < 0 || at.x > v.page.w || at.y > v.page.h) { this.typed?.leave(); return; }
@@ -849,10 +860,21 @@ export class Surface {
 
   /* ---------- fingers ---------- */
   private fingerDown(e: PointerEvent, own = false) {
-    this.single = !this.gesture && !this.motion && !this.live && e.width < 60 && !this.taps.busy; this.own = own;
+    this.single = !this.gesture && !this.motion && !this.live && Math.max(e.width, e.height) < FINGER && !this.taps.busy; this.own = own;
     if (this.panPen !== null && e.pointerId !== this.panPen) return;   // a hand resting while the pen reads
     keep(timings.touches, `${Math.round(e.width)}x${Math.round(e.height)}${this.live ? ' while writing' : ''}`, 60);
-    if (this.live || e.timeStamp - this.lastPen < PALM_MS) return;   // a resting hand
+    if (this.live) return;   // a resting hand
+    if (e.timeStamp - this.lastPen < PALM_MS) { this.early = { id: this.early && e.timeStamp - this.early.t < FLICK_MS ? null : e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; return; }
+    this.takeFinger(e, own);
+  }
+  /** Moves that begin right after writing: a small touch that goes somewhere at once is a finger, not a hand. */
+  private late(e: PointerEvent) {
+    const w = this.early;
+    if (!w || w.id !== e.pointerId) return;
+    if (this.live || e.timeStamp - w.t > FLICK_MS || Math.max(e.width, e.height) > FINGER) { this.early = null; return; }
+    if (Math.hypot(e.clientX - w.x, e.clientY - w.y) > 22) { this.early = null; this.takeFinger(e); }
+  }
+  private takeFinger(e: PointerEvent, own = false) {
     if (this.gesture?.turns && !this.stopTurn()) return;
     if (!own) this.host.setPointerCapture(e.pointerId);   // in the text, the finger may only want to put the cursor somewhere
     this.locate();
@@ -890,6 +912,7 @@ export class Surface {
   private fingerUp(e: PointerEvent, cancelled: boolean) {
     const g = this.gesture;
     if (!this.fingers.delete(e.pointerId) || !g) return;
+    if (takingColor() && !g.moved && !cancelled) { this.takeColor(this.at(e)); this.single = false; }
     if (this.fingers.size) { this.startGesture(g); return; }
     this.gesture = null;
     if (g.turns || (this.loose && !g.moved)) { this.endSwipe(g, e, cancelled); return; }
@@ -906,12 +929,33 @@ export class Surface {
     }
     this.rest();
   }
+  // iPadOS can take a touch away without telling, for example when one of its own gestures begins. The app would go on thinking
+  // that the pen is down, and listen to nothing else. So what is down here is compared with what the browser says is there.
+  private compare = (e: TouchEvent) => {
+    const { fingers, pen } = onGlass(e), { live, panPen } = this, lost = pen === false && (live?.pen || panPen !== null);
+    if (e.type === 'touchstart') { if (lost) this.lose(); this.loseFingers(fingers + (this.panPen === null ? 0 : 1)); return; }
+    // The end of this touch itself may still be on its way.
+    const left = fingers ? [] : [...this.fingers.keys()].filter(id => id !== panPen);
+    if (lost || left.length) setTimeout(() => { if (lost && live === this.live && panPen === this.panPen) this.lose(); for (const id of left) if (this.fingers.has(id)) this.loseFinger(id); }, 60);
+  };
+  /** Ends what the pen was doing as if it lifted, so the stroke is kept. */
+  private lose() {
+    if (this.panPen !== null) { const id = this.panPen; this.panPen = null; this.loseFinger(id); }
+    if (!this.live) return;
+    const { action } = this.live;
+    this.live = null; this.slides.pen(false);
+    action.end(false);
+    this.schedule();
+  }
+  /** Forgets the oldest fingers when there are more here than on the screen. */
+  private loseFingers(there: number) { for (const id of [...this.fingers.keys()].slice(0, Math.max(0, this.fingers.size - there))) this.loseFinger(id); }
+  private loseFinger(id: number) { const e = new PointerEvent('pointercancel', { pointerId: id, pointerType: 'touch' }); this.fingerUp(e, true); this.taps.up(e, true); }
   /** The pen has landed, so any fingers on the screen are a resting hand: undo what they just did. */
   private rejectPalm(now: number) {
     this.stopMotion();
     clearTimeout(this.wheelTimer);
     const g = this.gesture;
-    this.fingers.clear(); this.gesture = null;
+    this.fingers.clear(); this.gesture = null; this.early = null;
     if (g?.moved && (g.turns || now - g.began < 700)) this.view = { ...g.from };
     this.loose = false;
     this.settle();
@@ -927,12 +971,14 @@ export class Surface {
     if (e.pointerType === 'touch') { if (this.live || this.motion) this.taps.no(); this.taps.down(e); this.fingerDown(e); return; }
     this.taps.pen(e.timeStamp);
     if (this.reads) {
-      if (this.panPen !== null || e.button > 0) return;
+      if (e.button > 0) return;
+      if (this.panPen !== null) { if (e.pointerType !== 'pen') return; this.lose(); }
       this.rejectPalm(e.timeStamp);
       this.panPen = e.pointerId; this.fingerDown(e);
       return;
     }
     const eraserEnd = e.button === 5;
+    if (this.live?.pen && e.pointerType === 'pen') this.lose();   // there is only one pen, so its last stroke is over
     if (this.live || (e.button > 0 && !eraserEnd)) return;
     e.preventDefault();
     this.typed?.leave();
@@ -942,10 +988,10 @@ export class Surface {
     this.rejectPalm(e.timeStamp);
     this.lastPen = e.timeStamp;
     const action = this.actionFor(eraserEnd ? 'eraser' : tools().tool, e);
-    if (action) { this.live = { id: e.pointerId, action }; this.slides.pen(true); }
+    if (action) { this.live = { id: e.pointerId, action, pen: e.pointerType === 'pen' }; this.slides.pen(true); }
   };
   private move = (e: PointerEvent) => {
-    if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.taps.move(e); this.fingerMove(e); return; }
+    if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.taps.move(e); this.late(e); this.fingerMove(e); return; }
     if (!this.live || e.pointerId !== this.live.id) return;
     const began = performance.now(), all = e.getCoalescedEvents?.() ?? [], events = all.length ? all : [e];
     this.lastPen = e.timeStamp;
@@ -977,6 +1023,7 @@ export class Surface {
   }
   private actionFor(tool: Tool, e: PointerEvent): Action | null {
     const p = this.at(e);
+    if (takingColor()) { this.takeColor(p); return { move() {}, end() {} }; }
     if (tool === 'lasso' && this.selected) {
       const part = this.frameHit(p);
       if (part) return this.dragSelection(part, p);
@@ -985,6 +1032,12 @@ export class Surface {
     const v = this.pageAt(p.y);
     if (!v || Math.abs(p.x - this.view.tx - v.mid * this.S) > v.page.w * this.S / 2 + 40) return null;
     return tool === 'eraser' ? this.erase(p, e.button !== 5) : tool === 'lasso' ? this.lasso(v, p) : tool === 'text' ? this.pickWords(v, p) : isPen(tool) ? e.pointerType === 'mouse' ? this.orTap(e, () => this.write(v, tool, e)) : this.write(v, tool, e) : null;
+  }
+  /** Gives the pen the colour of the stroke at this place, or else of the paper, slide or picture there. */
+  private takeColor(p: Point) {
+    const v = this.pageAt(p.y), { x, y } = v ? this.toPage(v)(p) : p;
+    const ink = v && colorAt(this.doc.ink(v.page.id) ?? [], x, y, 5 / this.S), strip = v && x >= 0 && x < v.page.w ? v.strips.find(s => s.canvas && y >= s.from && y < s.to) : null;
+    tookColor(ink ?? (strip ? pixelOf(strip.canvas!, x * strip.res, y * strip.res - Math.round(strip.from * strip.res)) : null));
   }
   /** Turns screen positions into page units, using the exact place the page is drawn at. */
   private toPage(v: PageView) {
@@ -1018,22 +1071,23 @@ export class Surface {
   }
 
   private write(v: PageView, pen: Pen, e: PointerEvent): Action {
-    const look = tools().pens[pen], size = look.size * this.S, dark = v.page.paper.color === 'dark', stroke = new Stroke(size, pen);
-    const color = shownColor(look.color, v.page.paper.color), box = newBox(), pad = size * 1.5 + 2, marker = pen === 'marker';
-    const start = this.at(e);
+    const look = tools().pens[pen], size = look.size * this.S, dark = v.page.paper.color === 'dark', stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null;
+    const color = shownColor(look.color, v.page.paper.color), box = newBox(), pad = padOf(pen, size), marker = pen === 'marker';
+    const start = this.at(e), grain = { x: this.view.tx + v.x, y: this.view.ty + v.y, k: this.S }, { frames, slowFrames } = timings;
     const shaping = new Shaping(stroke, pen, look, size);
     let now = start, still = start, hold = 0, down = true;
     if (marker) this.wet.style.mixBlendMode = dark ? 'normal' : 'multiply';
-    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, v.page.paper.color), v) : this.drawWet(box, ctx => {
+    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, v.page.paper.color, grain), v) : this.drawWet(box, ctx => {
       if (marker && dark) ctx.globalAlpha = 0.35;
       ctx.fillStyle = color;
-      ctx.fill(stroke.livePath());
+      if (pencil) pencil.draw(ctx, color, this.S * this.dpr, grain);
+      else { const line = shaping.straight(start, now); ctx.fill(line ? outline(line) : stroke.livePath()); }
     }, v);
     const holding = () => { if (down && shaping.held(now)) draw(); };
     const add = (event: PointerEvent) => {
       const p = this.at(event);
       if (shaping.neat) { shaping.follow(p); return; }
-      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event))) { timings.repeats++; return; }
+      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event), leanOf(event))) { timings.repeats++; return; }
       grow(box, p.x, p.y, pad);
       now = p;
       if (Math.hypot(p.x - still.x, p.y - still.y) < HOLD_MOVE) return;
@@ -1052,8 +1106,9 @@ export class Surface {
       end: cancelled => {
         down = false;
         clearTimeout(hold);
+        if (pencil) felt(timings.frames - frames, timings.slowFrames - slowFrames);
         if (cancelled) timings.cancelled++; else shaping.lifted(now);
-        const place = this.toPage(v), { neat } = shaping, line = neat ? shaping.rough : stroke.finish(), S = this.S;
+        const place = this.toPage(v), { neat } = shaping, line = neat ? shaping.rough : shaping.straight(start, now) ?? stroke.finish(), S = this.S;
         const inUnits = (l: { x: number; y: number; w: number }[]) => pack(l.map(p => ({ ...place(p), w: p.w / S }))), base = { page: v.page.id, pen, color: look.color, size: look.size };
         const ink = new Ink({ ...base, id: newId(), order: this.doc.nextOrder(), pts: inUnits(line) });
         const gone = neat || cancelled ? [] : scribbled(pen, line, this.doc.ink(v.page.id) ?? [], p => ({ x: this.view.tx + v.x + p.x * S, y: this.view.ty + v.y + p.y * S }));
@@ -1063,6 +1118,7 @@ export class Surface {
           // Two steps, so that undo brings back the line as it was drawn first.
           if (neat) this.doc.change([ink], [variant(ink, { shape: neat.rec.shape, fill: neat.rec.fill, pts: inUnits(unpack(neat.rec.pts)) })]);
         }
+        if (!gone.length) wrote(pen, look.color);
         this.clearWet();
         this.wet.style.mixBlendMode = '';
       },
@@ -1388,6 +1444,15 @@ export function pressureOf(e: PointerEvent) {
   lastPressure = e.pressure;
   return pressureSeen > 3 ? e.pressure : null;
 }
+/** How far the pen leans over: 0 as in writing, 1 when it lies nearly flat. Safari and newer Chromes give one angle, others two. */
+export function leanOf({ pointerType, altitudeAngle, tiltX, tiltY }: PointerEvent) {
+  if (pointerType !== 'pen') return 0;
+  const up = altitudeAngle ?? Math.atan(1 / Math.hypot(Math.tan(tiltX * Math.PI / 180), Math.tan(tiltY * Math.PI / 180)));
+  const k = Math.max(0, Math.min(1, (0.76 - up) / 0.4));   // from 44 degrees down to 21
+  return k * k * (3 - 2 * k);
+}
+/** How far from the pen its ink can reach. */
+export const padOf = (pen: Pen, size: number) => size * (pen === 'pencil' ? 4.6 : pen === 'brush' ? 2 : 1.5) + 2;
 export function watchFrames(going: () => boolean) {
   let prev = 0;
   requestAnimationFrame(function step(now) {

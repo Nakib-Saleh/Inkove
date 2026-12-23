@@ -4,9 +4,12 @@
 // The text is laid out once out of sight, exactly as it is on the page. What is there (lines of
 // letters, bullets, ticks, lines, parts of formulas) is noted in page units, so that it can then
 // be drawn at any size, sharply and without laying it out again.
+import { boxesOf, database } from '../data/db';
+import { getItem } from '../data/library';
+import { linksOf } from '../data/links';
 import type { DocJson, PageRec } from '../data/types';
 import type { Ink } from '../ink/ink';
-import { boxOf, painter } from '../ink/typed';
+import { boxOf, painter, typedInk } from '../ink/typed';
 import type { PageText } from '../pdf/text';
 import { boxEl, look, renderBox } from './box-dom';
 
@@ -21,7 +24,14 @@ export interface Drawing {
 
 const known = new WeakMap<DocJson, { key: string; drawing: Drawing }>();
 const host = () => { const el = document.createElement('div'); el.className = 'typing-out'; el.ariaHidden = 'true'; document.body.append(el); return el; };
-const keyFor = (ink: Ink, { paper }: PageRec) => `${Math.round(boxOf(ink).w * 10)} ${paper.color} ${paper.pattern} ${paper.gap ?? ''}`;
+const links = new WeakMap<DocJson, string[]>();
+/** The names that its links show now. */
+function names(doc: DocJson) {
+  let ids = links.get(doc);
+  if (!ids) links.set(doc, ids = linksOf(doc));
+  return ids.map(id => { const i = getItem(id); return i ? `${i.title}${i.trashed ? '-' : ''}` : ''; }).join('|');
+}
+const keyFor = (ink: Ink, { paper }: PageRec) => `${Math.round(boxOf(ink).w * 10)} ${paper.color} ${paper.pattern} ${paper.gap ?? ''} ${names(ink.rec.typed!.doc)}`;
 const has = (ink: Ink, page: PageRec) => { const k = known.get(ink.rec.typed!.doc); return k?.key === keyFor(ink, page) ? k.drawing : null; };
 
 /** What to draw for these boxes of a page. They are laid out together, which is quick for a whole page. */
@@ -62,6 +72,11 @@ export async function pagePainter(page: PageRec, inks: Ink[]): Promise<Draw> {
     all.forEach((d, i) => { const { x, y } = boxOf(inks[i]); ctx.save(); ctx.translate(x, y); d.draw(ctx); ctx.restore(); });
     ctx.restore();
   };
+}
+/** The typed text of a page that isn't open, from what is saved: draws it on a canvas that is set to page units. Null when there is none. */
+export async function savedText(id: string): Promise<{ page: PageRec; draw: Draw } | null> {
+  const page = await (await database()).get('pages', id), boxes = page ? await boxesOf(id) : [];
+  return page && boxes.length ? { page, draw: await pagePainter(page, boxes.map(typedInk)) } : null;
 }
 const PLAIN: PageRec = { id: '', notebook: '', order: 0, w: 794, h: 1123, paper: { pattern: 'blank', color: 'white' } };
 // For text that is being dragged with the lasso.
@@ -172,6 +187,18 @@ function read(root: HTMLElement): Drawing {
     });
   };
 
+  /** The sign in front of a link inside Inkove, which the style sheet draws. */
+  const icon = (el: HTMLElement) => {
+    const cs = getComputedStyle(el, '::before'), r = el.getClientRects()[0], w = px(cs.width), svg = /^url\("data:image\/svg\+xml,(.*)"\)$/.exec(cs.getPropertyValue('--sign').trim())?.[1];
+    if (!r || !w || !svg) return;
+    const x = r.left - o.left + px(cs.marginLeft), y = r.top - o.top + (r.height - w) / 2, color = cs.backgroundColor, path = new Path2D();
+    for (const p of new DOMParser().parseFromString(decodeURIComponent(svg.replaceAll('\\"', '"')), 'image/svg+xml').querySelectorAll('path, rect')) {
+      const at = (name: string) => px(p.getAttribute(name) ?? '0');
+      if (p.localName === 'path') path.addPath(new Path2D(p.getAttribute('d') ?? '')); else path.roundRect(at('x'), at('y'), at('width'), at('height'), at('rx'));
+    }
+    ops.push(c => { c.save(); c.translate(x, y); c.scale(w / 24, w / 24); c.strokeStyle = color; c.lineWidth = 1.9; c.lineCap = c.lineJoin = 'round'; c.stroke(path); c.restore(); });
+  };
+
   const walk = (el: Element, stripes: Stripe[]) => {
     const cs = getComputedStyle(el);
     if (cs.display === 'none') return;
@@ -194,6 +221,8 @@ function read(root: HTMLElement): Drawing {
       }
       if (el.matches('.code, .raw')) { const r = el.getBoundingClientRect(); edge(cs.getPropertyValue('--line'), x0(r), y0(r), r.width, r.height, 9.5, 1); }
     }
+    if (el.classList.contains('ref-text')) return;   // the old name of a link, which nobody sees
+    if (el.classList.contains('ref')) icon(el);
     const before = bases.length;
     for (const n of el.childNodes) if (n instanceof Element) walk(n, stripes); else if (n instanceof Text && seen) letters(n, cs, stripes);
     if (el.tagName === 'LI' && cs.listStyleType !== 'none') marker(el, cs, bases[before] ?? y0(el.getBoundingClientRect()) + 21);

@@ -1,6 +1,7 @@
 // What a typed page can contain. Saved pages use these names, so never rename or remove one.
 import { Schema, type MarkSpec, type NodeSpec } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
+import { homeHref } from '../data/links';
 import { inkNode } from './ink-node';
 
 const tables = tableNodes({
@@ -91,7 +92,7 @@ const simple = (tag: string, ...also: string[]): MarkSpec => ({ parseDOM: [tag, 
 const marks: Record<string, MarkSpec> = {
   link: {
     attrs: { href: {}, title: { default: '' } }, inclusive: false,
-    parseDOM: [{ tag: 'a[href]', getAttrs: d => ({ href: d.getAttribute('href'), title: d.getAttribute('title') ?? '' }) }],
+    parseDOM: [{ tag: 'a[href]', getAttrs: d => ({ href: homeHref(d.getAttribute('href')!), title: d.getAttribute('title') ?? '' }) }],
     toDOM: m => ['a', { href: m.attrs.href as string, ...(m.attrs.title && { title: m.attrs.title as string }), rel: 'noopener' }, 0],
   },
   strong: { parseDOM: [{ tag: 'strong' }, { tag: 'b', getAttrs: d => d.style.fontWeight !== 'normal' && null }, { style: 'font-weight', getAttrs: v => /^(bold(er)?|[6-9]\d\d)$/.test(v) && null }], toDOM: () => ['strong', 0] },

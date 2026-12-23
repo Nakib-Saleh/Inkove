@@ -160,7 +160,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         {state && <button className="where" onClick={() => s().fit()} disabled={state.fit} aria-label={state.fit ? undefined : 'Fit page to screen'}>
           {state.page + 1} of {state.pages}{!state.fit && ` · ${Math.round(state.scale * 100)}%`}
         </button>}
-        {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
+        {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
         {state && !reading && <SelectionBar state={state} s={s} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && findable && <FindBar start={words} doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}

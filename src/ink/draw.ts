@@ -1,6 +1,7 @@
 // Draws paper, slides and ink onto a canvas.
 import { sheetOf, type PageRec, type Paper, type PaperColor, type Pattern, type Slide, type StrokeRec } from '../data/types';
 import { isFill, type Ink } from './ink';
+import { fill, type Grain } from './pencil';
 import { pictureBox, pictureOf } from './pictures';
 import { edgeOf, isClosed } from './shapes';
 import { painter } from './typed';
@@ -46,6 +47,8 @@ export interface Target {
   ctx: CanvasRenderingContext2D; res: number; x: number; y: number;
   /** A picture of the slides alone, with exactly the same pixels as this canvas. */
   base?: HTMLCanvasElement | null;
+  /** Where the grain of a pencil is, while a shape is made on the screen instead of on a page. */
+  grain?: Grain;
 }
 export const targetOf = (canvas: HTMLCanvasElement, res: number, base?: HTMLCanvasElement | null): Target =>
   ({ ctx: canvas.getContext('2d')!, res, x: 0, y: 0, base });
@@ -137,7 +140,8 @@ export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.typed) { painter.draw?.(t.ctx, ink, paper === 'dark'); return; }
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
   if (isFill(ink.rec)) { drawFill(t.ctx, ink.rec, paper); return; }
-  const { ctx } = t, marker = ink.rec.pen === 'marker';
+  if (ink.rec.pen === 'pencil') { fill(t.ctx, ink.shades(t.res), shownColor(ink.rec.color, paper), t.res, t.grain); return; }
+  const { ctx } = t, marker = ink.rec.pen === 'marker';   // a pen that a newer version has is plain ink
   if (marker) markerStyle(ctx, paper);
   ctx.fillStyle = shownColor(ink.rec.color, paper);
   ctx.fill(ink.path(t.res));

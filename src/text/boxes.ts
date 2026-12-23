@@ -9,7 +9,10 @@
 // to undo once you leave the box, so that undo takes back text and ink in the order they were made.
 import { waiting } from '../data/db';
 import { wordsOf } from '../data/docs';
+import { onLibrary } from '../data/library';
+import { targetOf, type Target } from '../data/links';
 import type { Notebook } from '../data/notebook';
+import { penIsDown, penPause } from '../ink/pen';
 import { newId, type BoxRec, type DocJson, type PageRec } from '../data/types';
 import { setClip } from '../ink/clipboard';
 import type { Ink } from '../ink/ink';
@@ -23,7 +26,7 @@ import type { EditorNow, Rect } from './editor';
 
 /** What the bars around the text need to know. `rect` is where the box is, inside the notebook. */
 export interface TypingNow { editor: BoxEditor; now: EditorNow; rect: Rect; moves: number }
-export interface BoxesOutside { tell: (now: TypingNow | null) => void; note: (text: string) => void; undo: () => void }
+export interface BoxesOutside { tell: (now: TypingNow | null) => void; note: (text: string) => void; undo: () => void; openLink: (to: Target, newTab: boolean) => void }
 
 interface Sheet { el: HTMLDivElement; page: PageRec; stale: boolean; shown: Map<string, { ink: Ink; el: HTMLElement }> }
 /** The box that is being typed in. `began` is how it was when the current step began: null for a new one. `ink` is how it is saved now. */
@@ -49,7 +52,7 @@ export class Boxes implements TextLayer {
     const press = (e: PointerEvent) => { if (this.on && e.target instanceof Element && !desk.querySelector('.surface')?.contains(e.target) && !e.target.closest('.typing-ui, .popover, .selbar, dialog, .toast, [aria-label="Undo"], [aria-label="Redo"]')) this.leave(); };
     doc.onTyped.add(this.heard); doc.onChange.add(this.pages); doc.mergeTyped = merged; painter.pageOf = ink => doc.page(ink.rec.page);
     waiting.add(flush); addEventListener('pagehide', flush); document.addEventListener('visibilitychange', hidden); document.fonts.addEventListener('loadingdone', fonts); addEventListener('pointerdown', press, true);
-    this.stops.push(() => {
+    this.stops.push(onLibrary(this.renamed), () => {
       doc.onTyped.delete(this.heard); doc.onChange.delete(this.pages); doc.mergeTyped = null; painter.pageOf = undefined;
       waiting.delete(flush); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); document.fonts.removeEventListener('loadingdone', fonts); removeEventListener('pointerdown', press, true);
     });
@@ -118,6 +121,14 @@ export class Boxes implements TextLayer {
     this.surface.reframe();
     this.surface.wake();
   };
+  /** Links show the name that things have now. Only what looks different is changed, and never while the pen writes. */
+  private renamed = () => {
+    if (penIsDown()) { void penPause(300).then(() => { if (this.surface.typed === this) this.renamed(); }); return; }
+    for (const s of this.sheets.values()) for (const { ink, el } of s.shown.values()) if (el.querySelector('.ref, .gone-ref')) {
+      const next = renderBox(ink.rec.typed!), old = el.firstElementChild;
+      if (old?.outerHTML !== next.outerHTML) { if (old) old.replaceWith(next); else el.append(next); }
+    }
+  };
   lift(inks: Ink[]) {
     this.lifted = new Set(inks.filter(i => i.rec.typed).map(i => i.rec.id));
     for (const s of this.sheets.values()) for (const [id, { el }] of s.shown) el.classList.toggle('lifted', this.lifted.has(id));
@@ -157,8 +168,9 @@ export class Boxes implements TextLayer {
     };
     return change('.check', d => d.type === 'list_item' && typeof d.attrs?.checked === 'boolean', 'checked') || change('.arrow', d => d.type === 'toggle', 'open');
   }
-  private follow(href: string) {
-    if (href.startsWith('#/')) { this.leave(); location.hash = href; }
+  private follow(href: string, newTab = false) {
+    const to = targetOf(href);
+    if (to) { if (!newTab) this.leave(); this.outside.openLink(to, newTab); }
     else if (/^(https?|mailto|tel):/i.test(href)) window.open(href, '_blank', 'noopener');
     else this.outside.note(`This link points to a place outside Inkove: ${href}`);
   }
@@ -189,7 +201,7 @@ export class Boxes implements TextLayer {
     const page = this.surface.sheetOf(s.page.id);
     if (page && sheet.el.parentElement !== page) page.append(sheet.el);
     const editor = new BoxEditor(el, ink && readBox(ink.rec.typed!.doc), {
-      tell: () => this.tell(), typed: () => this.later(), leave: () => this.leave(), note: this.outside.note, follow: href => this.follow(href), look: () => this.look(),
+      tell: () => this.tell(), typed: () => this.later(), leave: () => this.leave(), note: this.outside.note, follow: (href, newTab) => this.follow(href, newTab), look: () => this.look(),
       undo: () => { this.leave(); this.outside.undo(); },
     });
     Object.assign(edge, { className: 'box-edge', type: 'button', tabIndex: -1, title: 'Width' }); edge.setAttribute('aria-label', 'Width'); edge.contentEditable = 'false';

@@ -14,7 +14,7 @@
 @media (hover: hover) { .typed .ink-block.small:hover { background: var(--hover); } }
 
 /* the pens, only while you write */
-.pen-bar { position: absolute; z-index: 8; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; padding: 4px 6px; border-radius: 14px; background: var(--float); box-shadow: var(--shadow); animation: rise .16s ease-out; }
+.pen-bar { position: absolute; z-index: 8; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; width: max-content; max-width: calc(100% - 16px); padding: 4px 6px; border-radius: 14px; background: var(--float); box-shadow: var(--shadow); animation: rise .16s ease-out; }
 .pen-bar.above { top: calc(60px + env(safe-area-inset-top)); bottom: auto; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 10px); } }
 
