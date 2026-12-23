@@ -1,16 +1,43 @@
 // Draws paper, slides and ink onto a canvas.
-import type { PageRec, Paper, PaperColor, Pattern, Slide } from '../data/types';
+import { sheetOf, type PageRec, type Paper, type PaperColor, type Pattern, type Slide } from '../data/types';
 import type { Ink } from './ink';
 import { pictureBox, pictureOf } from './pictures';
 import { hits, type Box } from './stroke';
 
-export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
-  white: { page: '#ffffff', rule: '#dde3ea' },
-  cream: { page: '#fbf6ea', rule: '#e5dcc6' },
-  dark: { page: '#202124', rule: '#3b3d42' },
+/** `strong` is for lines that divide the page, and for music staves. */
+export const PAPER: Record<PaperColor, { page: string; rule: string; strong: string }> = {
+  white: { page: '#ffffff', rule: '#dde3ea', strong: '#aab6c5' },
+  cream: { page: '#fbf6ea', rule: '#e5dcc6', strong: '#c5b48c' },
+  dark: { page: '#202124', rule: '#3b3d42', strong: '#666a72' },
 };
 export const EDGE = '#c9ced6';
-export const RULE_GAP: Record<Pattern, number> = { lined: 28, grid: 19, dotted: 19, blank: 0, cornell: 28, music: 0 };
+/** How far apart the lines are: narrow, medium and wide. */
+const GAPS: Record<Pattern, [number, number, number]> = { lined: [23, 28, 34], grid: [15, 19, 28], dotted: [15, 19, 28], blank: [0, 0, 0], cornell: [23, 28, 34], music: [0, 0, 0] };
+/** Paper from a newer version of the app has no lines here. */
+export const gapOf = ({ pattern, gap, file }: Paper) => file ? 0 : GAPS[pattern]?.[gap === 'narrow' ? 0 : gap === 'wide' ? 2 : 1] ?? 0;
+
+/** One line of Cornell or music paper. It goes across, or down when `down` is set. */
+export interface Rule { x: number; y: number; long: number; down?: true; strong?: true }
+/** The lines of one sheet of Cornell or music paper. They fit any size of page. Null for papers that simply repeat. */
+export function rulesOf(paper: Paper, w: number, h: number): Rule[] | null {
+  const out: Rule[] = [];
+  if (paper.file) return null;
+  if (paper.pattern === 'cornell') {   // questions on the left, notes beside them, and a summary at the bottom
+    const gap = gapOf(paper), cue = Math.round(Math.min(w * 0.4, Math.max(110, Math.min(240, w * 0.28)))), sum = Math.max(gap, Math.round(h * 0.79 / gap) * gap);
+    for (let y = gap; y < h - 2; y += gap) if (y !== sum) out.push(y < sum ? { x: cue, y, long: w - cue } : { x: 0, y, long: w });
+    out.push({ x: cue, y: 0, long: sum, down: true, strong: true }, { x: 0, y: sum, long: w, strong: true });
+    return out;
+  }
+  if (paper.pattern !== 'music') return null;
+  const line = 8.5, stave = line * 4, pitch = 92, side = Math.min(48, w * 0.06), n = Math.max(1, Math.floor((h - 76 - stave) / pitch) + 1), top = (h - (n - 1) * pitch - stave) / 2;
+  for (let i = 0; i < n; i++) for (let k = 0; k < 5; k++) out.push({ x: side, y: top + i * pitch + k * line, long: w - 2 * side, strong: true });
+  return out;
+}
+/** Where your own paper goes on a sheet: as large as fits, in the middle. */
+export function ownBox(img: { width: number; height: number }, w: number, h: number) {
+  const k = Math.min(w / img.width, h / img.height);
+  return { x: (w - img.width * k) / 2, y: (h - img.height * k) / 2, w: img.width * k, h: img.height * k };
+}
 
 /** Where a page sits on a canvas: `res` canvas pixels per page unit, starting at (x, y). */
 export interface Target {
@@ -38,14 +65,31 @@ function lighten(hex: string) {
   return `hsl(${Math.round(h * 60)} ${Math.round(s * 100)}% ${s < 0.08 ? 92 : 74}%)`;
 }
 
-export function drawPaper(t: Target, paper: Paper, box: Box) {
-  const { ctx, res } = t, look = PAPER[paper.color], gap = RULE_GAP[paper.pattern];
+/** `w` and `h` are the size of the sheet, which some papers fit themselves to. Longer pages repeat it. */
+export function drawPaper(t: Target, paper: Paper, box: Box, w = box.x1, h = box.y1) {
+  const { ctx, res } = t, look = PAPER[paper.color], gap = gapOf(paper);
   ctx.fillStyle = look.page;
   ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-  if (!gap || gap * res < 4) return;   // too small to see: leave the paper plain
-  ctx.fillStyle = look.rule;
   // Lines start on a whole canvas pixel, so they stay thin and even at every zoom.
   const thick = Math.max(1, Math.round(res * 0.9)) / res, snap = (v: number) => Math.round(v * res) / res;
+  const own = paper.file ? pictureOf(paper.file) : null, rules = rulesOf(paper, w, h);
+  if (own || rules) {
+    for (let top = Math.max(0, Math.floor(box.y0 / h)) * h; top < box.y1; top += h) {
+      if (own) { const b = ownBox(own, w, h); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(own, b.x, top + b.y, b.w, b.h); continue; }
+      for (const strong of [false, true]) {   // the lines that divide go over the others
+        if (!strong && gap * res < 4) continue;
+        ctx.fillStyle = strong ? look.strong : look.rule;
+        for (const r of rules!) {
+          const y = top + r.y;
+          if (!!r.strong !== strong || y > box.y1 || (r.down ? y + r.long : y + 1) < box.y0) continue;
+          if (r.down) ctx.fillRect(snap(r.x), y, thick, r.long); else ctx.fillRect(r.x, snap(y), r.long, thick);
+        }
+      }
+    }
+    return;
+  }
+  if (!gap || gap * res < 4) return;   // too small to see: leave the paper plain
+  ctx.fillStyle = look.rule;
   const first = (v: number) => Math.max(1, Math.floor(v / gap)) * gap;
   if (paper.pattern === 'dotted') {
     const d = Math.max(1.6, 2 / res);
@@ -60,7 +104,7 @@ export function drawPaper(t: Target, paper: Paper, box: Box) {
 
 /** Paper, and the slide on top of it. */
 export function drawSheet(t: Target, page: PageRec, box: Box) {
-  drawPaper(t, page.paper, box);
+  drawPaper(t, page.paper, box, page.w, sheetOf(page));
   if (!page.slide) return;
   if (t.base) drawSlide(t, t.base, page.slide, box);
   const { w, h } = page.slide, thin = Math.max(1, Math.round(t.res)) / t.res;   // a line where the slide ends and the room for notes begins
@@ -126,6 +170,8 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
   t.ctx.restore();
 }
 
+/** How much of a page its small picture shows: the first sheet, and not all of a very tall one. */
+export const thumbHeight = (page: PageRec) => Math.min(sheetOf(page), page.w * 2);
 /** A small picture of a page, `width` CSS pixels wide. */
 export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), res = width * dpr / page.w;
@@ -137,7 +183,7 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(picture, 0, 0, base.width, base.height);
   }
-  canvas.width = Math.round(page.w * res); canvas.height = Math.round(page.h * res);
+  canvas.width = Math.round(page.w * res); canvas.height = Math.round(thumbHeight(page) * res);
   paint(targetOf(canvas, res, base), page, inks);
   if (base) base.width = base.height = 0;
 }

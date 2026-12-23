@@ -3,8 +3,8 @@ import { Ink } from '../ink/ink';
 import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
 import { pagesOf, save, strokesOf } from './db';
-import { getItem, rememberPaper, update } from './library';
-import { A4, newId, type PageRec, type Paper, type StrokeRec } from './types';
+import { getItem, rememberPaper, rememberSize, update } from './library';
+import { A4, newId, sheetOf, type PageRec, type Paper, type StrokeRec } from './types';
 import type { Applied } from '../sync/store';
 
 /** Where a slide has room for notes. */
@@ -13,7 +13,14 @@ export function spaceOf({ w, h, slide }: PageRec): Space {
   return !slide || (w <= slide.w && h <= slide.h) ? 'none' : w > slide.w ? 'right' : 'below';
 }
 // Slides are light, so the paper around them is too. Otherwise dark ink would be shown lightened on both.
-const besideSlide = (paper: Paper): Paper => paper.color === 'dark' ? { ...paper, color: 'white' } : paper;
+// Papers that are made for a whole page don't fit in the room beside a slide.
+export const besideSlide = ({ file, ...paper }: Paper): Paper => ({
+  ...paper, color: paper.color === 'dark' ? 'white' : paper.color, pattern: file ? 'blank' : paper.pattern === 'cornell' || paper.pattern === 'music' ? 'lined' : paper.pattern,
+});
+/** The size of a page, or of one sheet of a long page. */
+export interface Size { w: number; h: number }
+// A page that grows gets another sheet when the writing comes this close to its end, in sheets, up to a length that is still quick to work with.
+const NEAR_END = 0.3, MOST_SHEETS = 30;
 
 /** What changed on a page. `added` is set when ink was only put on top of what was there. */
 export interface InkChange { page: string; box: Box; added?: Ink[] }
@@ -39,7 +46,7 @@ export class Notebook {
     const n = new Notebook(id);
     n.pages = await pagesOf(id);
     if (!n.pages.length) {   // should not happen, but a notebook must never be unusable
-      const page: PageRec = { id: newId(), notebook: id, order: 1, ...A4, paper: n.paper };
+      const page: PageRec = { id: newId(), notebook: id, order: 1, ...(getItem(id)?.size ?? A4), paper: n.paper };
       n.pages = [page];
       void save(['pages'], tx => { void tx.objectStore('pages').put(page); });
     }
@@ -105,12 +112,26 @@ export class Notebook {
   commit(removed: Ink[], added: Ink[]) {
     if (!removed.length && !added.length) return;
     this.store(removed, added);
-    const all = [...added, ...removed], page = all[0].rec.page;
+    const all = [...added, ...removed], page = all[0].rec.page, longer = added.length ? this.roomFor(page, added) : null;
+    longer?.(true);
     this.remember({
       at: { page, box: all.filter(i => i.rec.page === page).map(i => i.box).reduce(join) },
-      undo: () => { this.swap(added, removed); this.store(added, removed); },
-      redo: () => { this.swap(removed, added); this.store(removed, added); },
+      undo: () => { this.swap(added, removed); this.store(added, removed); longer?.(false); },
+      redo: () => { longer?.(true); this.swap(removed, added); this.store(removed, added); },
     });
+  }
+  /** Makes a page that grows longer when these are near its end, and back again. Null when there is room enough. */
+  private roomFor(id: string, inks: Ink[]) {
+    const p = this.page(id);
+    if (!p?.grows) return null;
+    const from = p.h, to = sheets(p, Math.max(...inks.map(i => i.rec.page === id ? i.box.y1 : 0)) + sheetOf(p) * NEAR_END);
+    if (to <= from + 1) return null;
+    const tall = (h: number) => this.setPages(this.pages.map(q => q.id === id ? { ...q, sheet: sheetOf(q), h } : q));
+    return (on: boolean) => {
+      const now = this.page(id);
+      // Something may have been written further down on another device.
+      if (now && (on ? now.h < to : now.h === to && !this.inks.get(id)?.some(i => i.box.y1 > from))) tall(on ? to : from);
+    };
   }
   change(removed: Ink[], added: Ink[]) { this.swap(removed, added); this.commit(removed, added); }
 
@@ -175,7 +196,7 @@ export class Notebook {
   }
   addPage(after = this.pages.length - 1): PageRec {
     const base = this.pages[after] ?? this.pages[this.pages.length - 1];
-    const page: PageRec = { id: newId(), notebook: this.id, order: this.orderAfter(after), w: base?.w ?? A4.w, h: base?.h ?? A4.h, paper: base && !base.slide ? base.paper : this.paper };
+    const page: PageRec = { id: newId(), notebook: this.id, order: this.orderAfter(after), w: base?.w ?? A4.w, h: base ? sheetOf(base) : A4.h, paper: base && !base.slide ? base.paper : this.paper, ...(base?.grows && { grows: true, sheet: sheetOf(base) }) };
     this.insert(page, []);
     return page;
   }
@@ -198,7 +219,7 @@ export class Notebook {
     const page = this.page(id);
     if (!page) return;
     const inks = await this.load(id);
-    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined } : null;
+    const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, h: sheetOf(page) } : null;
     const remove = () => {
       if (spare) this.inks.set(spare.id, []);
       const rest = this.pages.filter(p => p.id !== id);
@@ -223,14 +244,45 @@ export class Notebook {
     place(order);
     this.remember({ undo: () => place(page.order), redo: () => place(order) });
   }
-  setPaper(ids: string[], paper: Paper) {
-    const old = new Map(this.pages.filter(p => ids.includes(p.id)).map(p => [p.id, p.paper]));
-    const apply = (of: (p: PageRec) => Paper) => this.setPages(this.pages.map(p => old.has(p.id) ? { ...p, paper: of(p) } : p));
-    const next = (p: PageRec) => p.slide ? besideSlide(paper) : paper;
+  /** Changes the paper or the size of pages. What is written stays where it is: outside the page it is hidden, and shows again when there is room. */
+  private reshape(ids: string[], change: (p: PageRec) => Partial<PageRec>) {
+    const old = new Map<string, Partial<PageRec>>(), next = new Map<string, Partial<PageRec>>();
+    for (const p of this.pages) if (ids.includes(p.id)) { const { paper, w, h, sheet, grows } = p; old.set(p.id, { paper, w, h, sheet, grows }); next.set(p.id, change(p)); }
+    const apply = (to: typeof old) => this.setPages(this.pages.map(p => to.has(p.id) ? { ...p, ...to.get(p.id) } : p));
     apply(next);
+    this.remember({ undo: () => apply(old), redo: () => apply(next) });
+  }
+  setPaper(ids: string[], paper: Paper) {
+    this.reshape(ids, p => ({ paper: p.slide ? besideSlide(paper) : paper }));
+    if (paper.file) return;   // a worksheet belongs to these pages, not to every new notebook
     rememberPaper(paper);
     update(this.id, { paper });
-    this.remember({ undo: () => apply(p => old.get(p.id)!), redo: () => apply(next) });
+  }
+  /** Uses a stored picture as the paper. The pages get its shape. */
+  async setOwnPaper(ids: string[], file: string, size: Size) {
+    const ends = await this.ends(ids), now = this.pages.find(p => ids.includes(p.id))?.paper.color;
+    this.reshape(ids, p => p.slide ? {} : { paper: { pattern: 'blank', color: now === 'cream' ? 'cream' : 'white', file }, ...sized(p, size, ends) });
+  }
+  async setSize(ids: string[], size: Size) {
+    const ends = await this.ends(ids);
+    this.reshape(ids, p => p.slide ? {} : sized(p, size, ends));
+    const kept = size.w === A4.w && size.h === A4.h ? null : size;
+    rememberSize(kept);
+    update(this.id, { size: kept ?? undefined });
+  }
+  /** Lets pages get longer as they are written on. When it is turned off, empty sheets at the end go. */
+  async setGrows(ids: string[], on: boolean) {
+    const ends = await this.ends(ids, true);
+    this.reshape(ids, p => p.slide ? {} : sized({ ...p, grows: on || undefined }, { w: p.w, h: sheetOf(p) }, ends));
+  }
+  /** How far down each of these pages is written on, for the ones where that decides how long they are. */
+  private async ends(ids: string[], all = false) {
+    const out = new Map<string, number>();
+    for (const p of this.pages) if (ids.includes(p.id) && (all || p.sheet)) {
+      const inks = this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r));
+      out.set(p.id, Math.max(0, ...inks.map(i => i.box.y1)));
+    }
+    return out;
   }
   /** Adds paper beside or below slides, half a slide wide. The slide and its ink stay where they are. */
   setSpace(ids: string[], space: Space) {
@@ -244,8 +296,17 @@ export class Notebook {
   async hidesInk(ids: string[]) {
     for (const p of this.pages) if (ids.includes(p.id)) {
       const inks = this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r));
-      if (inks.some(i => i.box.x0 > p.w || i.box.y0 > p.h)) return true;
+      if (inks.some(i => (i.box.x0 + i.box.x1) / 2 > p.w || (i.box.y0 + i.box.y1) / 2 > p.h)) return true;
     }
     return false;
   }
+}
+
+/** How tall a page of whole sheets has to be to hold something that ends at `end`. */
+const sheets = (p: { h: number; sheet?: number }, end: number) => sheetOf(p) * Math.max(1, Math.min(MOST_SHEETS, Math.ceil(end / sheetOf(p))));
+/** A page in a new size. A page that grows gets as many sheets as its writing needs. */
+function sized(p: PageRec, { w, h }: Size, ends: Map<string, number>): Partial<PageRec> {
+  if (p.grows) return { w, h: sheets({ h }, (ends.get(p.id) ?? 0) + h * NEAR_END), sheet: h, grows: true };
+  const all = ends.has(p.id) && p.sheet ? sheets({ h }, ends.get(p.id)!) : h;   // stops growing: it stays as long as the writing on it
+  return { w, h: all, sheet: all > h ? h : undefined, grows: undefined };
 }

@@ -4,11 +4,12 @@ import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, pagesOf, strokesOf } from '../data/db';
 import { getItem } from '../data/library';
-import type { FileRec, PageRec, Paper } from '../data/types';
-import { EDGE, layered, PAPER, RULE_GAP, shownColor } from '../ink/draw';
+import { sheetOf, type FileRec, type PageRec, type Paper } from '../data/types';
+import { EDGE, gapOf, layered, ownBox, PAPER, rulesOf, shownColor } from '../ink/draw';
 import { Ink, unpack } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
-import { simplify, trace, type Box, type Path } from '../ink/stroke';
+import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
+import { cutsOf } from './cuts';
 import { engine, scaleOf, withPdf } from './pdf';
 
 type Matrix = [number, number, number, number, number, number];
@@ -43,10 +44,18 @@ class Shape implements Path {
   closePath() { this.out.push('h'); this.open = false; }
 }
 
-function paperShapes(paper: Paper, box: Box) {
-  const look = PAPER[paper.color], gap = RULE_GAP[paper.pattern], w = box.x1 - box.x0, h = box.y1 - box.y0;
+/** `wide` and `tall` are the size of a sheet, which some papers fit themselves to. */
+function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
+  const look = PAPER[paper.color], gap = gapOf(paper), w = box.x1 - box.x0, h = box.y1 - box.y0, rules = rulesOf(paper, wide, tall);
   const area = `${n(box.x0)} ${n(box.y0)} ${n(w)} ${n(h)} re\n`, out = [`q\n${area}W n\n${rgb(look.page)}${area}f\n`];
-  if (gap) {
+  if (rules) {
+    for (const strong of [false, true]) {
+      const lines: string[] = [];
+      for (let top = Math.floor(box.y0 / tall) * tall; top < box.y1; top += tall)
+        for (const r of rules) if (!!r.strong === strong && top + r.y < box.y1 && top + r.y + (r.down ? r.long : 1) > box.y0) lines.push(`${n(r.x)} ${n(top + r.y)} ${r.down ? `0.9 ${n(r.long)}` : `${n(r.long)} 0.9`} re\n`);
+      if (lines.length) out.push(rgb(strong ? look.strong : look.rule), ...lines, 'f\n');
+    }
+  } else if (gap) {
     out.push(rgb(look.rule));
     const first = (v: number) => Math.max(1, Math.ceil(v / gap)) * gap;
     if (paper.pattern === 'dotted') {
@@ -59,10 +68,11 @@ function paperShapes(paper: Paper, box: Box) {
   }
   return `${out.join('')}Q\n`;
 }
-function inkShapes(inks: Ink[], page: PageRec) {
-  const out = [`q\n0 0 ${n(page.w)} ${n(page.h)} re\nW n\n`];
+function inkShapes(inks: Ink[], page: PageRec, area: Box) {
+  const out = [`q\n0 ${n(area.y0)} ${n(page.w)} ${n(area.y1 - area.y0)} re\nW n\n`];
   let marker = false, color = '';
-  for (const { rec } of layered(inks)) {
+  for (const { rec, box } of layered(inks)) {
+    if (!hits(box, area)) continue;
     if (rec.src) continue;   // pictures are added on their own
     if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
     if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
@@ -115,12 +125,16 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     return embedded.get(id)!;
   };
 
+  // A long page becomes several pages of the usual size.
+  const parts: { page: PageRec; from: number; to: number }[] = [];
+  for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, (await strokesOf(page.id)).map(r => new Ink(r).box)) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
+
   let pictures = 0;
-  for (const [i, page] of pages.entries()) {
+  for (const [i, { page, from, to }] of parts.entries()) {
     stop.throwIfAborted();
-    progress(i, pages.length);
-    const inks = (await strokesOf(page.id)).map(r => new Ink(r)), { slide, w, h } = page;
-    let sheet = copies.get(page.id), place: Matrix = [POINT, 0, 0, -POINT, 0, h * POINT];   // page units to PDF points
+    progress(i, parts.length);
+    const inks = (await strokesOf(page.id)).map(r => new Ink(r)), { slide, w, h } = page, tall = slide ? h : sheetOf(page);
+    let sheet = copies.get(page.id), place: Matrix = [POINT, 0, 0, -POINT, 0, (from + tall) * POINT];   // page units to PDF points
     let shapes = '';
     if (slide && sheet) {
       place = await withPdf(slide.file, async doc => {
@@ -134,21 +148,26 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
         sheet.setMediaBox(...box); sheet.setCropBox(...box);
       }
     } else {
-      sheet = out.addPage([w * POINT, h * POINT]);
+      sheet = out.addPage([w * POINT, tall * POINT]);
       if (slide) {
         pictures++;
         const jpeg = await picture(page);
         if (jpeg) sheet.drawImage(await out.embedJpg(jpeg), { x: 0, y: (h - slide.h) * POINT, width: slide.w * POINT, height: slide.h * POINT });
       }
     }
-    if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: 0, x1: w, y1: h });
+    const own = !slide && page.paper.file ? await imageFor(page.paper.file) : null, area: Box = { x0: 0, y0: from, x1: w, y1: to };
+    if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: from, x1: w, y1: from + tall }, w, tall);
     else if (w > slide.w) shapes += `${paperShapes(page.paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n`;
     else if (h > slide.h) shapes += `${paperShapes(page.paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n`;
-    for (const { rec } of inks) if (rec.src) {
-      const image = await imageFor(rec.src), b = pictureBox(rec);
-      if (image) shapes += `q ${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
+    if (own) {
+      const b = ownBox(own, w, tall);
+      shapes += `q ${n(b.w)} 0 0 ${n(-b.h)} ${n(b.x)} ${n(from + b.y + b.h)} cm ${sheet.node.newXObject('InkovePaper', own.ref).toString()} Do Q\n`;
     }
-    if (inks.length) shapes += inkShapes(inks, page);
+    for (const { rec } of inks) if (rec.src && hits(pictureBox(rec), area)) {
+      const image = await imageFor(rec.src), b = pictureBox(rec);
+      if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
+    }
+    if (inks.length) shapes += inkShapes(inks, page, area);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
       for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
@@ -156,7 +175,7 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     }
     if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update
   }
-  progress(pages.length, pages.length);
+  progress(parts.length, parts.length);
   const bytes = await out.save({ objectsPerTick: 200 });
   return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures };
 }
