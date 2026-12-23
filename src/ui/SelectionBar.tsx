@@ -18,8 +18,9 @@ export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement |
 
 export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () => Chosen; top?: number }) {
   const [open, setOpen] = useState<'colour' | 'fill' | null>(null), ref = useRef<HTMLDivElement>(null);
+  const at = nextTo(sel.rect, ref.current?.parentElement, 130, top), up = at.top < sel.rect.y && at.top - top > 190;   // the choices open away from the shape, to see what they do
   return (
-    <div ref={ref} className="selbar" role="toolbar" aria-label="Selected ink" style={nextTo(sel.rect, ref.current?.parentElement, 130, top)}>
+    <div ref={ref} className={up ? 'selbar up' : 'selbar'} role="toolbar" aria-label="Selected ink" style={at}>
       {sel.ink && <button className="icon" aria-label="Colour" title="Colour" aria-pressed={open === 'colour'} onClick={() => setOpen(open === 'colour' ? null : 'colour')}><i className="dot" style={{ background: sel.color ?? 'conic-gradient(#d92d20, #ea580c, #15803d, #2563eb, #7c3aed, #d92d20)' }} /></button>}
       {sel.fill !== undefined && <IconButton icon={PaintBucket} label="Fill" pressed={open === 'fill'} onClick={() => setOpen(open === 'fill' ? null : 'fill')} />}
       <IconButton icon={CopyPlus} label="Duplicate" onClick={() => act().duplicate()} />

@@ -58,6 +58,8 @@ export interface PageRec {
   mark?: string;
   /** The page gets longer as it is written on. */
   grows?: true;
+  /** How tall one sheet of it is, when it is longer than that: it gets longer by whole sheets, and is exported as sheets. */
+  sheet?: number;
 }
 
 /** An imported PDF or picture, exactly as it was. Its id is made from its contents, so the same file is stored only once. */
@@ -102,6 +104,8 @@ export interface BoxRec { id: string; page: string; order: number; x: number; y:
 export interface StickerRec { id: string; order: number; w: number; h: number; strokes: StrokeRec[] }
 
 export const A4 = { w: 794, h: 1123 };
+/** How tall a page is, or one sheet of it when it is a long page. */
+export const sheetOf = (p: { h: number; sheet?: number }) => p.sheet ?? p.h;
 export const newId = () => crypto.randomUUID();
 /** An id made from a file's contents. */
 export const idFor = async (data: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);

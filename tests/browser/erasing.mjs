@@ -50,7 +50,7 @@ await c.click('Ballpoint'); await draw(box(420, 180, 200, 110), 420, { hold: 620
 t.ok('there is a filled shape', (await inks())[0]?.fill === 'tint');
 await tool('Eraser', 'Only what you touch'); await draw(c.line(520, 160, 520, 205));
 let left = await inks();
-t.ok('erasing a part leaves plain strokes with a gap', left.length > 0 && left.every(i => !i.shape && !i.fill) && !left.some(i => i.pts.some((v, k) => k % 3 === 0 && false)), JSON.stringify(left.map(i => [i.shape, i.fill, i.pts.length])));
+t.ok('erasing a part leaves plain strokes with a gap', left.length > 0 && left.every(i => !i.shape && !i.fill), JSON.stringify(left.map(i => [i.shape, i.fill, i.pts.length])));
 await c.shot('erasing-shape.png');
 await c.click('Undo'); t.ok('undo makes it a shape again', (await inks())[0]?.shape === 'polygon' && await count() === 1);
 await tool('Eraser', 'Whole strokes'); await draw(c.line(500, 230, 540, 240));
@@ -69,7 +69,7 @@ const pic = (await inks()).find(i => i.src).box, p0 = await screen(pic.x0, pic.y
 await c.click('Ballpoint'); await draw(wave(p0[0] + 40, p0[1] + 40, 60)); await c.click('Select with lasso');
 const around = () => drag([p0[0] - 20, p0[1] - 20], [p1[0] + 20, p1[1] + 20]);
 await around(); t.ok('a picture and writing together', (await chosen()).length === 2, JSON.stringify(await chosen()));
-await tool('Select with lasso', 'Pictures'); await around(); t.ok('only pictures', JSON.stringify(await chosen()) === '["picture"]', JSON.stringify(await chosen()));
+await tool('Select with lasso', 'Pictures'); await c.key('Escape'); await around(); t.ok('only pictures', JSON.stringify(await chosen()) === '["picture"]', JSON.stringify(await chosen()));
 
 /* ---------- turning ---------- */
 const handle = () => c.center('.selection b'), middle = () => c.js(`(() => { const b = surface.selected.box, v = surface.views[0], { tx, ty } = surface.view; return [tx + v.x + (b.x0 + b.x1) / 2 * surface.S + surface.left, ty + v.y + (b.y0 + b.y1) / 2 * surface.S + surface.topEdge]; })()`);
@@ -102,7 +102,7 @@ await tap([600, 400]); t.ok('one finger does nothing', await count() === n);
 await tap([500, 400], [580, 390], [660, 410], [740, 400]); t.ok('four fingers do nothing', await count() === n);
 const view = () => c.js('surface.view');
 let was = await view(); await c.fingers([c.line(500, 400, 440, 400), c.line(700, 400, 760, 400)], 120); await sleep(400);
-t.ok('a quick pinch zooms and undoes nothing', await count() === n && (await view()).k !== was.k, JSON.stringify([was, await view()]));
+t.ok('a quick pinch zooms and undoes nothing', await count() === n && (await view()).s > was.s, JSON.stringify([was, await view()]));
 await c.fingers([c.line(500, 400, 500, 370), c.line(600, 400, 600, 370)], 100); await sleep(400); t.ok('neither does a quick scroll', await count() === n);
 await c.touchAt('touchStart', [500, 400], [600, 400]); await sleep(450); await c.touchAt('touchEnd'); await sleep(200); t.ok('or two resting fingers', await count() === n);
 await c.touchAt('touchStart', [500, 400]); await sleep(200); await c.touchAt('touchStart', [500, 400], [600, 400]); await sleep(40); await c.touchAt('touchEnd'); await sleep(200); t.ok('or a second finger that comes later', await count() === n);
@@ -111,6 +111,12 @@ t.ok('or a hand', await count() === n);
 await draw(wave(430, 660, 60)); await tap([600, 400], [680, 410]); t.ok('or fingers right after the pen', await count() === n + 1, `${n} to ${await count()}`);
 await sleep(700); await c.touchAt('touchStart', [600, 400], [680, 410]); await sleep(30); await c.touchAt('touchEnd'); await draw(wave(520, 660, 60)); await sleep(200);
 t.ok('or a hand that lands just before the pen', await count() === n + 2, `${n} to ${await count()}`);
+// With pages side by side
+await c.js('doc.addPage(1)'); await c.click('Paper'); await c.click('Swipe sideways'); await c.key('Escape'); await sleep(700);
+n = await c.js('doc.pages.length'); const place = () => c.js('JSON.parse(surface.state).page'), page = await place();
+await tap([600, 400], [680, 410]); await sleep(300); t.ok('pages side by side: a tap undoes, and turns no page', await c.js('doc.pages.length') === n - 1 && await place() === page, JSON.stringify([await c.js('doc.pages.length'), n, page, await place()]));
+await c.fingers([c.line(700, 400, 560, 402)], 90); await sleep(500); t.ok('and a swipe undoes nothing', await c.js('doc.pages.length') === n - 1);
+await c.click('Paper'); await c.click('Scroll down'); await c.key('Escape'); await sleep(500);
 await sleep(700); for (let i = 0; i < 80 && await c.js(`!${c.byLabel('Undo')}.disabled`); i++) await c.click('Undo');
 await sleep(300); n = await count(); await tap([600, 400], [680, 410]);
 t.ok('nothing to undo is said', (await toast()).includes('Nothing to undo') && await count() === n, await toast());
@@ -118,7 +124,7 @@ for (let i = 0; i < 80 && await c.js(`!${c.byLabel('Redo')}.disabled`); i++) awa
 await c.js(`doc.change([...doc.ink(doc.pages[0].id)], [])`);
 
 /* ---------- scribbling ---------- */
-await c.js('surface.fit?.()'); await c.click('Ballpoint'); await sleep(400);
+await c.click('Ballpoint'); await sleep(400);
 await draw(wave(440, 200, 90)); n = await count();
 await draw(zigzag(435, 188, 100, 24, 9), 420); t.ok('a scribble is only ink until it is turned on', await count() === n + 1);
 await c.click('Undo');

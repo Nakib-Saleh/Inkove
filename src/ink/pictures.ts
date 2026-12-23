@@ -5,9 +5,9 @@ import type { StrokeRec } from '../data/types';
 import type { Box } from './stroke';
 
 const loading = new Map<string, Promise<HTMLImageElement | null>>(), loaded = new Map<string, HTMLImageElement | null>();
-const listeners = new Set<() => void>();
-/** Called when a picture that was asked for is there, so pages can be drawn again. */
-export const onPictures = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+const listeners = new Set<(arrived?: string[]) => void>();
+/** Called when a picture that was asked for is there, so pages can be drawn again. `arrived` are pictures that have just come from another device. */
+export const onPictures = (f: (arrived?: string[]) => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 
 /** Loads a stored picture. Gives null when it is missing. */
 export function loadPicture(id: string) {
@@ -23,7 +23,7 @@ export function loadPicture(id: string) {
 export function picturesArrived(ids: string[]) {
   let any = false;
   for (const id of ids) if (loaded.get(id) === null) { loading.delete(id); loaded.delete(id); any = true; }
-  if (any) listeners.forEach(f => f());
+  if (any) listeners.forEach(f => f(ids));
 }
 /** The picture if it is loaded: undefined while it is still loading, null when it is missing. */
 export function pictureOf(id: string) {

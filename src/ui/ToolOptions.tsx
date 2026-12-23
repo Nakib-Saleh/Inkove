@@ -7,7 +7,7 @@ import { setPen, setTools, useTools, type EraseOnly, type PickOnly } from '../in
 /** Makes a pen that turns every line into a shape. */
 export function ShapeRow({ pen }: { pen: Pen }) {
   const { pens } = useTools(), on = !!pens[pen].shapes;
-  return <button className="line" role="switch" aria-checked={on} onClick={() => setPen(pen, { shapes: !on })}><Shapes size={17} strokeWidth={1.75} />Every line becomes a shape<i className="switch" /></button>;
+  return <button className="line" role="switch" aria-checked={on} onClick={() => setPen(pen, { shapes: !on })}><Shapes size={17} strokeWidth={1.75} />Always make shapes<i className="switch" /></button>;
 }
 
 const ERASE: [EraseOnly, string][] = [['all', 'All'], ['ink', 'Only ink'], ['marker', 'Only highlighter']];

@@ -101,14 +101,14 @@ await c.js(`doc.setPaper([doc.pages[0].id], { pattern: 'blank', color: 'dark' })
 t.ok('on dark paper a fill is light and see-through', (await at(560, 235))[0] > 45 && (await at(560, 235))[0] < 130, JSON.stringify(await at(560, 235)));
 
 /* ---------- the shape pen ---------- */
-await c.click('Ballpoint'); if (!await c.js(`!!${c.byLabel('Every line becomes a shape')}`)) await c.click('Ballpoint');
+await c.click('Ballpoint'); if (!await c.js(`!!${c.byLabel('Always make shapes')}`)) await c.click('Ballpoint');
 await c.shot('shapes-pen.png');
-await c.click('Every line becomes a shape'); await c.key('Escape');
+await c.click('Always make shapes'); await c.key('Escape');
 await c.draw(box(420, 620, 150, 80), 300); await sleep(80);
 t.ok('the shape pen needs no holding', (await last()).shape === 'polygon' && (await last()).n === 4, JSON.stringify(await last()));
 await c.draw(u => [650 + 80 * u, 640 + 12 * Math.sin(u * 25)], 300); await sleep(60);
 t.ok('what is not a shape stays as it was drawn', !(await last()).shape);
-await c.click('Ballpoint'); await c.click('Every line becomes a shape'); await c.key('Escape');
+await c.click('Ballpoint'); await c.click('Always make shapes'); await c.key('Escape');
 
 /* ---------- on a typed page ---------- */
 await c.click('New page'); await c.until('window.layer?.view && window.page', 'the page'); await sleep(100);
