@@ -1,15 +1,15 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
-import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
+import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
 import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
 import { getItem, inTrash, rename, useItems } from '../data/library';
-import { Notebook, spaceOf, type Space } from '../data/notebook';
-import type { Item, Paper, PaperColor, Pattern } from '../data/types';
+import { Notebook } from '../data/notebook';
+import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState } from '../ink/surface';
-import { anchorOf, IconButton, notify, Popover, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, type Anchor } from './bits';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
 import { lastTab, Pages, type PagesTab } from './Pages';
@@ -22,6 +22,10 @@ import { placeLeft, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
 const Stickers = lazy(() => import('./Stickers'));
+
+const PaperMenu = lazy(() => import('./PaperMenu'));
+/** Pages side by side, one at a time. A choice for this device. */
+const isAcross = () => localStorage.getItem('pages-across') === '1';
 
 export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
   useItems();
@@ -51,7 +55,7 @@ function placeIn(doc: Notebook, route: Route) {
   followed = route;
   const left = placeLeft(), { page } = route;
   if (left || !page) return left ?? null;
-  if (doc.page(page)) return { page, offset: 18 };
+  if (doc.page(page)) return { page };
   void database().then(db => db.get('pages', page)).then(p => {
     if (p && getItem(p.notebook)) location.replace(`#/notebook/${p.notebook}/${page}`);   // it was moved to another notebook
     else notify('That page was deleted, or is not on this device yet.');
@@ -65,11 +69,11 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
   const [overview, setOverview] = useState<PagesTab | null>(null), [shelf, setShelf] = useState(false), route = useRoute(), { tool } = useTools(), [paper, setPaper] = useState<Anchor | null>(null);
   const [find, setFind] = useState(false), [exporting, setExporting] = useState(false), slides = doc.pages.some(p => p.slide);
   const [add] = useState(() => Object.assign(document.createElement('button'), { className: 'add-page' }));
-  const reading = useReading(doc.id);
+  const reading = useReading(doc.id), [across, setAcross] = useState(isAcross);
   useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
   useEffect(() => {
-    const s = surface.current = new Surface(host.current!, doc, setState, placeIn(doc, route) ?? readPlace(doc.id), add);
+    const s = surface.current = new Surface(host.current!, doc, setState, placeIn(doc, route) ?? readPlace(doc.id), add, isAcross());
     s.openLink = to => openLink(to, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
     s.reading = isReading(doc.id);
@@ -89,7 +93,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         else if (command && k === '0') s.fit();
         else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
         else if (command && k === '-') s.zoomBy(0.8);
-        else return;
+        else if (command || !s.key(k)) return;
         e.preventDefault(); return;
       }
       if (command && k === 'z') { if (e.shiftKey) s.reveal(doc.redo()); else s.reveal(doc.undo()); }
@@ -103,7 +107,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       else if (command && k === '-') s.zoomBy(0.8);
       else if (k === 'delete' || k === 'backspace') s.remove();
       else if (k === 'escape') s.clearSelection();
-      else return;
+      else if (command || !s.key(k)) return;
       e.preventDefault();
     };
     // Pictures from other apps, or handwriting copied here
@@ -159,7 +163,8 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         {shelf && !reading && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); s().paste(inks); }} /></Suspense>}
       </div>
       {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
-      {paper && !reading && <PaperMenu anchor={paper} doc={doc} page={page.id} onClose={() => setPaper(null)} />}
+      {paper && !reading && <Suspense><PaperMenu anchor={paper} doc={doc} page={page.id} bar={innerHeight - (host.current?.clientHeight ?? innerHeight)} across={across}
+        onAcross={on => { localStorage.setItem('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
     </div>
   );
 }
@@ -204,31 +209,4 @@ function SelectionBar({ state, s }: { state: SurfaceState; s: () => Surface }) {
   const { tool } = useTools();
   if (!state.selection) return tool === 'lasso' && state.clipboard ? <PasteButton onPaste={() => s().paste()} /> : null;
   return <Chosen sel={state.selection} act={s} />;
-}
-
-const PATTERNS: [Pattern, string][] = [['blank', 'Blank'], ['lined', 'Lined'], ['grid', 'Grid'], ['dotted', 'Dotted']];
-const COLORS: [PaperColor, string][] = [['white', 'White'], ['cream', 'Cream'], ['dark', 'Dark']];
-const SPACES: [Space, string][] = [['none', 'None'], ['right', 'Beside'], ['below', 'Below']];
-function PaperMenu({ anchor, doc, page, onClose }: { anchor: Anchor; doc: Notebook; page: string; onClose: () => void }) {
-  const rec = doc.page(page), now = rec?.paper ?? doc.paper, space = rec?.slide ? spaceOf(rec) : null;
-  const [every, setEvery] = useState(!!space);   // one wide slide would make all the others look small
-  const setSpace = (to: Space, all = every) => {
-    const ids = all ? doc.pages.filter(p => p.slide).map(p => p.id) : [page];
-    doc.setSpace(ids, to);
-    void doc.hidesInk(ids).then(hidden => { if (hidden) notify('What you wrote in that space is hidden, not deleted.', { label: 'Undo', run: () => doc.undo() }); });
-  };
-  const set = (changes: Partial<Paper>) => doc.setPaper(every ? doc.pages.map(p => p.id) : [page], { ...now, ...changes });
-  return (
-    <Popover anchor={anchor} onClose={onClose} className="options paper" label="Paper">
-      {space && <>
-        <h3>Room for notes</h3>
-        <div className="patterns">{SPACES.map(([s, label]) => <button key={s} aria-pressed={space === s} onClick={() => setSpace(s)}><i className={`space ${s}`} />{label}</button>)}</div>
-      </>}
-      {space !== 'none' && <><h3>Paper</h3>
-      <div className="patterns">{PATTERNS.map(([p, label]) => <button key={p} aria-pressed={now.pattern === p} onClick={() => set({ pattern: p })}><i className={`${p} on-${now.color}`} />{label}</button>)}</div>
-      <div className="patterns">{COLORS.filter(([c]) => !space || c !== 'dark').map(([c, label]) => <button key={c} aria-pressed={now.color === c} onClick={() => set({ color: c })}><i className={`blank on-${c}`} />{label}</button>)}</div></>}
-      <label className="line"><input type="checkbox" checked={every} onChange={e => { setEvery(e.target.checked); if (!e.target.checked) return; if (space) setSpace(space, true); else doc.setPaper(doc.pages.map(p => p.id), now); }} />Use for {space ? 'every slide' : 'the whole notebook'}</label>
-      <button className="line" onClick={() => { doc.addPage(doc.pages.findIndex(p => p.id === page)); onClose(); }}><Plus size={17} strokeWidth={1.75} />Add a blank page after this one</button>
-    </Popover>
-  );
 }

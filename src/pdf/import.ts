@@ -1,5 +1,6 @@
 // Turns a PDF file into a notebook.
 import { addPdfNotebook, lastPaper } from '../data/library';
+import { besideSlide } from '../data/notebook';
 import { idFor, type Item, type PageRec } from '../data/types';
 import { keepOutline, readOutline } from './outline';
 import { engine, makeThumb } from './pdf';
@@ -22,7 +23,7 @@ export async function importPdf(file: File, parent: string | null, askPassword: 
   }
   try {
     const id = await idFor(data);
-    const last = lastPaper(), paper = last.color === 'dark' ? { ...last, color: 'white' as const } : last;
+    const paper = besideSlide(lastPaper());
     const pages: Omit<PageRec, 'id' | 'notebook' | 'order'>[] = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const size = (await doc.getPage(i)).getViewport({ scale: 1 }), w = size.width > size.height ? WIDE : UPRIGHT, h = Math.round(w * size.height / size.width * 100) / 100;

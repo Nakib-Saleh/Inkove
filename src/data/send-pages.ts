@@ -34,4 +34,4 @@ export async function movePages(doc: Notebook, ids: string[], to: { id: string }
   update(item.id, { updated: Date.now() });
   return { item, page: pages[0].id };
 }
-const paperOf = (pages: PageRec[], doc: Notebook) => pages.find(p => !p.slide)?.paper ?? doc.paper;
+const paperOf = (pages: PageRec[], doc: Notebook) => pages.find(p => !p.slide && !p.paper.file)?.paper ?? doc.paper;

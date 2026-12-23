@@ -75,6 +75,20 @@ await c.click('Tape'); await c.click('Show all'); await c.js('delete window.doc;
 await c.until('window.doc && window.surface && doc.ink(doc.pages[0].id)', 'the notebook again'); await settled();
 t.ok('after opening the app again the tape is there, and covers', await count('tape') === 2 && await dark(490, 280, 720, 316) === 0);
 
+/* ---------- on a page that got longer, and with pages side by side ---------- */
+await c.js('doc.addPage(); doc.setGrows([doc.pages[1].id], true)'); await sleep(200);
+await c.js(`(() => { const p = doc.pages[1], I = doc.ink(doc.pages[0].id)[0].constructor, line = y => new I({ id: crypto.randomUUID(), page: p.id, order: y, pen: 'ball', color: '#1f1f1f', size: 3, pts: new Float32Array([200, y, 3, 400, y, 3]) }); return doc.load(p.id).then(() => { doc.change([], [line(1080), line(1500)]); }); })()`); await sleep(300);
+const long = 'doc.pages[1]', shade = y => c.js(`(() => { const v = surface.views[1], s = v.strips.find(s => ${y} >= s.from && ${y} < s.to); if (!s?.canvas) return 'none'; const d = s.canvas.getContext('2d').getImageData(Math.round(300 * s.res), Math.round(${y} * s.res) - Math.round(s.from * s.res), 1, 1).data; return d[0] < 90 && d[2] < 90 ? 'ink' : d[0] > 200 && d[2] > 240 ? 'paper' : 'tape'; })()`);
+const screenOf = y => c.js(`(() => { const v = surface.views[1], r = v.el.getBoundingClientRect(); return [r.left + 300 * surface.S, r.top + ${y} * surface.S]; })()`);
+t.ok('there is a long page of two sheets', await c.js(`${long}.h > ${long}.sheet * 1.9`), await c.js(`JSON.stringify([${long}.h, ${long}.sheet])`));
+await c.click('Tape'); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1200 })`); await sleep(500); await c.until('!surface.job && surface.views[1].strips[1]?.canvas', 'the second sheet');
+const [tx, ty] = await screenOf(1500); await c.draw(c.line(tx - 130, ty, tx + 130, ty), 160); await sleep(200);
+t.ok('tape hides on the second sheet of a long page', await shade(1500) === 'tape', await shade(1500));
+await tapFinger(tx, ty); t.ok('and peels there', await shade(1500) === 'ink', await shade(1500)); await tapFinger(tx, ty);
+await c.js('surface.across = true'); await sleep(300); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1200 })`); await sleep(400); await c.until('!surface.job && surface.views[1].strips[1]?.canvas', 'the second sheet, side by side');
+await tapFinger(...await screenOf(1500)); t.ok('side by side it peels too', await shade(1500) === 'ink', await shade(1500)); await tapFinger(...await screenOf(1500));
+await c.js('surface.across = false; surface.goTo(0)'); await sleep(600); await settled(); await c.js(`doc.deletePage(${long}.id)`); await sleep(200);
+
 /* ---------- laser pointer ---------- */
 const before = await count();
 await c.click('Laser pointer'); await sleep(150);

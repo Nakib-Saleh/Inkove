@@ -1,5 +1,8 @@
 // Fast sync: two devices on the same Wi-Fi find each other through the trial server and send every
 // change straight across. Each Chrome has its own storage, like two devices.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checks, open, serve, sleep } from './chrome.mjs';
 const server = await serve(8466, { signal: true }), t = checks('sync');
 const a = await open(server.url), b = await open(server.url);
@@ -52,6 +55,14 @@ await b.until(`doc.ink(doc.pages[0].id).some(i => i.rec.src)`, 'the picture on t
 const src = await b.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
 await b.until(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('files').objectStore('files').getKey(${JSON.stringify(src)}).onsuccess = e => { q.result.close(); r(!!e.target.result); }; }; })`, 'the picture file', 6000);
 t.ok('a pasted picture comes across with its file', true);
+
+// Your own paper: plain until its picture has come
+const planner = join(mkdtempSync(join(tmpdir(), 'inkove-sync-')), 'planner.png');
+writeFileSync(planner, Buffer.from(await a.js(`(() => { const v = document.createElement('canvas'); v.width = 300; v.height = 400; const x = v.getContext('2d'); x.fillStyle = '#0a7a3c'; x.fillRect(0, 0, 300, 400); return v.toDataURL('image/png').split(',')[1]; })()`), 'base64'));
+await a.js('surface.goTo(1)'); await b.js('surface.goTo(1)'); await sleep(500);
+await a.click('Paper'); await a.pick('Use a PDF or a picture as paper', [planner]); await a.until('doc.pages[1].paper.file', 'the own paper', 8000);
+const green = `(() => { const v = surface.views[1], d = v.canvas && v.drawn === v.version && v.canvas.getContext('2d').getImageData(v.canvas.width / 2, 200, 1, 1).data; return !!d && d[1] > 100 && d[0] < 40; })()`;
+t.ok('your own paper shows on both devices', await a.until(green, 'the paper here').then(() => b.until(green, 'the paper on the other device', 8000)).then(() => true, e => { console.log(e.message); return false; }));
 
 /* ---------- typed pages ---------- */
 await a.click('New page'); await a.until('window.layer?.view && window.page', 'the page'); await sleep(100);

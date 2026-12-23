@@ -114,6 +114,15 @@ t.ok('and Back returns to the same spot there too', await near(left), `${left} $
 t.ok('scrolling and reading leave no steps behind', await c.js('history.length') <= steps + 2, `${steps} ${await c.js('history.length')}`);
 await c.js('surface.jumpTo({ page: doc.pages[0].id, offset: 18 })'); await settled();
 await lasso(440); await c.click('Link'); await c.click('Remove the link'); await sleep(120); t.ok('a link can be taken off', await linkOf(2) === ''); await c.click('Undo'); await sleep(100); t.ok('and undo puts it back', await linkOf(2) !== ''); await c.key('Escape');
+// The same with pages side by side
+await c.js('surface.across = true; surface.goTo(0)'); await sleep(400); await settled();
+const spotOf = async i => c.js(`(() => { const r = surface.views[0].el.querySelectorAll('.links i')[${i}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+const order = await c.js(`(() => { const all = [...surface.views[0].el.querySelectorAll('.links i')].map(e => e.getBoundingClientRect().top); return all.indexOf([...all].sort((a, b) => a - b)[1]); })()`);
+await tapFinger(...await spotOf(order)); await pageIs(4, 'the linked page, sideways'); await sleep(300);
+t.ok('side by side a link turns to its page', await c.js('Math.abs(surface.views[3].el.getBoundingClientRect().left + surface.views[3].el.getBoundingClientRect().width / 2 - surface.left - surface.W / 2)') < 2);
+await c.js('history.back()'); await pageIs(1, 'the first page, sideways'); t.ok('and Back turns back', true);
+await c.click('1 of 6'); await c.until(`document.querySelector('.contents input')`); await c.js(`document.querySelector('.contents input').focus()`); await c.type('5'); await c.key('Enter'); await pageIs(5); t.ok('a page number works there too', true);
+await c.js('surface.across = false; surface.goTo(0)'); await pageIs(1); await settled();
 // Loading the app again stays where you were, and an address with a page opens that page
 await c.js('surface.goTo(4)'); await pageIs(5); await c.js('delete window.doc; delete window.surface; location.reload()'); await sleep(500); await c.until('window.doc && window.surface?.position()', 'the app again', 12000);
 t.ok('opening the app again stays on the page you were on', await pageNow() === 5, await pageNow());

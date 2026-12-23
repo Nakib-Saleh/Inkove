@@ -740,6 +740,7 @@ export class InkLayer {
   private lasso(start: Point, inPad: boolean): Action {
     const loop = [start], box = newBox();
     grow(box, start.x, start.y, 3);
+    grow(box, start.x, start.y, 3);
     return {
       move: events => {
         for (const e of events) {
