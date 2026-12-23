@@ -62,8 +62,9 @@ export function makeBase(parent: string | null, title = ''): Item {
 
 /* ---------- rows ---------- */
 /** Adds a page to a database. Taking it back puts it in the trash, as it may have been written in by then. */
-export function addRow(base: string, details: Part = {}, order?: number): Item {
-  const row = create('page', base, { ...details, ...(order !== undefined && { order }) } as Partial<Item>), p = pastOf(base);
+export function addRow(base: string, details: Part = {}): Item {
+  const last = rowsIn(base).reduce((n, r) => Math.max(n, r.order), 0);   // always at the end, whatever the clock of the other device says
+  const row = create('page', base, { ...details, order: Math.max(Date.now(), last + 1) } as Partial<Item>), p = pastOf(base);
   p.done.push([{ id: row.id, was: { trashed: row.created }, now: { trashed: null } }]); p.undone = [];
   listeners.forEach(f => f());
   return row;
