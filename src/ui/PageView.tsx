@@ -82,6 +82,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
+    let top = 0;   // kept while scrolling: when this page closes it is already off the screen, and has no place any more
+    const scrolled = () => { top = scroll.scrollTop; };
+    scroll.addEventListener('scroll', scrolled, { passive: true });
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
       pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel,
     });
@@ -126,14 +129,14 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       layer.start(e.view); layer.moved = () => e.tell(); layer.reading = isReading(id);
       if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
-      if (words) e.find(words); else scroll.scrollTop = Number(localStorage.getItem(place)) || 0;
+      if (words) e.find(words); else scroll.scrollTop = top = Number(localStorage.getItem(place)) || 0;
       const { doc } = e.view.state;
       if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
       else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
-    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
+    const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
   const showPage = (page: Item) => { const e = editor.current!; insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch); };

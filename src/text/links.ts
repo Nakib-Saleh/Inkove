@@ -63,7 +63,7 @@ function look(p: Piece) {
 }
 function draw(p: Piece) {
   const { name, gone, kind, path } = look(p), dom = document.createElement('span');
-  dom.className = `ref ${kind}${gone ? ' gone-ref' : ''}`; dom.textContent = name; dom.contentEditable = 'false'; dom.title = gone ? '' : path;
+  dom.className = `ref${gone ? ' gone-ref' : ''}`; dom.dataset.kind = kind; dom.textContent = name; dom.contentEditable = 'false'; dom.title = gone ? '' : path;
   if (gone) { const why = document.createElement('small'); why.textContent = ` (${gone})`; dom.append(why); }
   return dom;
 }
@@ -81,15 +81,32 @@ const shown = (doc: Node): Shown => { const list = piecesIn(doc); return { list,
 const live = (state: EditorState) => (key.getState(state)?.list ?? NONE).filter(p => p.live);
 
 /* ---------- one piece ---------- */
+/** An arrow away from a link, over one letter of the text beside it. The browser needs two presses there: its first one only leaves the hidden name. */
+function beside(view: EditorView, e: KeyboardEvent, back: boolean, list: Piece[]) {
+  const { state } = view, { selection: sel } = state, { head, $head } = sel, next = back ? $head.nodeBefore : $head.nodeAfter;
+  if (!e.key.startsWith('Arrow') || e.ctrlKey || e.metaKey || e.altKey || (!e.shiftKey && !sel.empty) || !next?.isText || !list.some(x => (back ? x.from : x.to) === head)) return false;
+  const letters = [...new Intl.Segmenter().segment(next.text!)], step = letters[back ? letters.length - 1 : 0].segment.length, to = back ? head - step : head + step;
+  view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, e.shiftKey ? sel.anchor : to, to)).scrollIntoView());
+  return true;
+}
 function press(view: EditorView, e: KeyboardEvent) {
   const { state } = view, { selection: sel } = state;
   if (e.isComposing || !(sel instanceof TextSelection) || !['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return false;
-  const back = e.key === 'Backspace' || e.key === 'ArrowLeft', { head } = sel, p = live(state).find(x => (back ? x.to : x.from) === head);
-  if (!p) return false;
+  const back = e.key === 'Backspace' || e.key === 'ArrowLeft', { head } = sel, list = live(state), p = list.find(x => (back ? x.to : x.from) === head);
+  if (!p) return beside(view, e, back, list);
   if (e.key === 'Backspace' || e.key === 'Delete') { if (!sel.empty) return false; view.dispatch(state.tr.delete(p.from, p.to).scrollIntoView()); return true; }
   if (e.ctrlKey || e.metaKey || e.altKey || (!e.shiftKey && !sel.empty)) return false;
   const to = back ? p.from : p.to;
   view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, e.shiftKey ? sel.anchor : to, to)).scrollIntoView());
+  return true;
+}
+/** Typing right beside a link. Chrome would empty the hidden name while it puts the letter in, and the link would be gone. */
+function letter(view: EditorView, e: InputEvent) {
+  const { state } = view, { selection: sel } = state, text = e.data;
+  if (e.inputType !== 'insertText' || e.isComposing || view.composing || !text || !(sel instanceof TextSelection) || !sel.empty || !live(state).some(p => p.from === sel.head || p.to === sel.head)) return false;
+  const usual = () => view.state.tr.insertText(text).scrollIntoView();
+  e.preventDefault();
+  if (!view.someProp('handleTextInput', f => f(view, sel.from, sel.to, text, usual))) view.dispatch(usual());
   return true;
 }
 /** The cursor never stands inside a link, and one that was partly deleted goes as a whole. */
@@ -142,6 +159,7 @@ export const linkPlugin = (busy: () => boolean) => new Plugin<Shown>({
   props: {
     decorations: state => key.getState(state)!.set,
     handleKeyDown: press,
+    handleDOMEvents: { beforeinput: letter },
     clipboardSerializer: copier,
     transformCopied: slice => changed(slice, presentNames),
     transformPasted: slice => changed(slice, enliven),
