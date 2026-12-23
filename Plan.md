@@ -2,7 +2,9 @@
 
 One free, open-source app for typed notes and handwriting, made for an iPad with a pen and a laptop.
 
-**Now:** Phases 1, 2 and 3 are done, and the first part of Phase 4 is online too, at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on, in three ways that you choose per page, and the lasso works on them too. Pasted pictures can be moved and resized anywhere, on typed pages and in notebooks. Sync (Phase 5) is built and being tried on the Wi-Fi address before it goes online.
+**Now (23 December 2026):** Phases 0 to 5 are online at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on by hand in three ways, chosen per page, with a pop-up pad for quick sketches. Notes sync between devices, straight across on the same Wi-Fi and through Google Drive when apart, and a typed page open on two devices is edited live on both. Inkove installs as an app from Chrome on Android and Windows, and from Safari on the iPad Home Screen.
+
+**Next:** notebooks as good as GoodNotes (Phase 6), planned in detail in [Plan-Notebooks.md](Plan-Notebooks.md). Then typed pages as good as Notion (Phase 7), then bringing the two closer together (Phase 8).
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -10,9 +12,11 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 1. Notebooks | Handwritten notebooks in folders | Done |
 | 2. PDFs and slides | Write on your teacher's slides | Done |
 | 3. Typed pages | Notion-style pages and `.md` import | Done |
-| 4. Typing and handwriting together | One page where you type and write freely, quick sketch | Started |
-| 5. Sync | The same notes on iPad and laptop | Built, to try |
-| 6. Extras | Databases, pencil shading and more | |
+| 4. Typing and handwriting together | Write by hand anywhere on a typed page, quick sketch pad | Done; the rest moved to Phase 8 |
+| 5. Sync | The same notes on iPad and laptop, and live editing on both | Done |
+| 6. Better notebooks | Page sizes, more pens, steadier lines, shapes with fill, study tools | Next: [Plan-Notebooks.md](Plan-Notebooks.md) |
+| 7. Better typed pages | Databases, links between pages, templates | Planned: [Plan-Pages.md](Plan-Pages.md) |
+| 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Planned: [Plan-Together.md](Plan-Together.md) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
@@ -31,8 +35,9 @@ All handwriting is the same thing at different sizes. A quick sketch, a diagram 
 - **Look:** clean like Notion, with plenty of white space, a simple sidebar, quiet colours and few visible buttons. Light and dark mode.
 - **Pen and fingers:** the pen always writes. Fingers scroll, zoom and tap to type. There is no button to switch between typing and writing.
 - **Smooth first:** if a feature makes writing slower, we fix or drop the feature.
+- **Light:** Inkove runs inside Safari and Chrome, so it must stay small and quick. A feature's code loads only when you first use it, we add no large libraries, and saved notes stay compact. No jitter and no glitches: fewer features that work every time beat many that sometimes don't.
 - **Never lose notes:** everything saves automatically, works offline and can be exported as a backup file.
-- **Everyone has their own space:** each person's notes stay on their own device, separate from everyone else's, with no account. When sync comes, each person connects storage they own. There is never one shared place holding everybody's notes.
+- **Everyone has their own space:** each person's notes stay on their own device, separate from everyone else's, with no account. Sync goes through storage each person owns, their own Google Drive. There is never one shared place holding everybody's notes.
 - **Free:** no paid services, no Apple developer fee and only open-source parts.
 - **English and Bangla** both work for typing.
 
@@ -49,6 +54,7 @@ All handwriting is the same thing at different sizes. A quick sketch, a diagram 
 - [x] Folders inside folders; rename, move and delete, with a trash to restore from
 - [x] Opens from the iPad Home Screen and works offline
 - [x] Automatic saving, plus backup export and import
+- [x] Read mode for studying: a notebook or page opens for reading, and the pen doesn't write
 
 **Writing**
 - [x] One writing area that works at any size, so notebooks, pages and sketches all use it
@@ -120,11 +126,10 @@ Marks on typed words work the same in all three. Handwriting is saved inside the
 - [x] The pen tools appear when you use the pen and disappear when you type
 - [x] Pasted pictures sit on the page like handwriting: move and resize them anywhere, or hold still over the space between two lines to fit them there. Notebooks take pictures too
 
-**Notebooks and sketches**
-- [ ] **Quick sketch:** a small pad that pops up over the page. Closing it leaves a thumbnail where you were typing, which you can reopen, spread out on the page, move into a notebook or delete
-- [ ] **Beside the page:** typing on the left, notebook or slides on the right. Drag a slide or a piece of handwriting across into your notes
-- [ ] **Full screen:** open any handwriting large for longer writing, then return to the same place on the page
-- [ ] Typed text and formulas inside notebooks too
+**Quick sketch**
+- [x] With the pop-up style, a small pad opens over the page. Putting it away leaves a small picture where you were, which you can reopen, make bigger, spread out full size in the text, or delete
+
+Moving a sketch into a notebook, and the other ways of bringing notebooks and pages together, are now Phase 8.
 
 **On the laptop and in `.md` files**
 - [x] The same page looks the same on both devices. Without a pen, `/` adds a drawing you make with the mouse
@@ -134,7 +139,7 @@ Underlines and circles on typed words are not in the `.md` file, because it has 
 
 **The hard part:** marks on typed text must still line up after you edit the sentence. They hold on to a word, and the tests cover typing, new lines, moving, deleting and undo.
 
-**Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
+**Still open:** which of the three handwriting styles works best for you. Use them for real; we keep the ones you use.
 
 ## Phase 5: Sync
 
@@ -151,20 +156,46 @@ Two ways, used together. How to set it up is in [SYNC.md](SYNC.md).
 
 Every change is stored with a time, and typed pages also count their versions on each device. That tells whether one version already includes another, or whether both changed and need merging. On a direct connection only one of the two devices merges, so they always end up the same.
 
+**Known issue:** on the laptop, fast sync with the iPad connected in Chrome but not in Zen, on the same Wi-Fi. The reason isn't found yet. This Wi-Fi's router doesn't pass a connection back into its own network through the internet address, so the two devices must find each other directly, by local names that each browser makes up. Use Chrome or Edge on Windows for now.
+
 **Done when:** you can write on the iPad, continue on the laptop, edit on both while offline and lose nothing.
 
-## Phase 6: Extras
+## Phase 6: Better notebooks
 
-Pick by what you miss most at that point.
+Handwritten notebooks good enough that you never miss GoodNotes, without making Inkove heavy. The full plan, in stages, is in [Plan-Notebooks.md](Plan-Notebooks.md).
+
+- [ ] **Pages:** sizes (A4, A5, Letter and your own), portrait or landscape, more kinds of paper, and a page that grows as you write
+- [ ] **Pens:** brush pen and pencil, with shading from the pen's tilt; finer thickness; your own colours
+- [ ] **Steadier lines:** a steadiness setting that smooths out shaky lines
+- [ ] **Shapes:** draw and hold to turn a rough shape into a neat one, with a see-through fill you can change or turn off
+- [ ] **Erasing and selecting:** erase only highlighter, go back to the pen after erasing, rectangle select, rotate, two-finger tap to undo, scribble to erase
+- [ ] **Study tools:** tape to cover answers and tap to reveal, a laser pointer, and stickers made from your own handwriting
+- [ ] **Finding your way:** bookmarks, links to pages, copy or move pages between notebooks
+
+## Phase 7: Better typed pages
+
+The full plan is in [Plan-Pages.md](Plan-Pages.md).
 
 - [ ] Notion-style databases: table, board and calendar
-- [ ] Pencil shading using the pen's tilt
 - [ ] Links between pages, showing what links back
 - [ ] Page templates
 
+## Phase 8: Closer together
+
+Typed pages and notebooks working as one. The full plan, built on a few simple rules, is in [Plan-Together.md](Plan-Together.md).
+
+- [ ] **Windows:** a typed page shows a notebook page, or part of one, live. Write in either place and both change. A quick sketch can become a notebook page this way
+- [ ] **A page's own notebook:** notebooks can live inside typed pages, which is how a notebook is attached
+- [ ] **Side by side:** typing on the left, notebook or slides on the right. Drag across, or clip part of a slide into your notes
+- [ ] **Bigger and back:** pinch open any handwriting to full screen, pinch closed to return to the same place
+- [ ] **Type anywhere:** typed text and formulas on notebook pages, found by search
+- [ ] **Two devices, one desk:** type on the laptop and write on the iPad in the same notes, and send things between them
+
+**Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
+
 ## Not planned for now
 
-Live collaboration, AI features, handwriting search and audio recording. New ideas go here or in Phase 6, so the current phase stays the same size.
+Editing together with other people, AI features, turning handwriting into text, handwriting search and audio recording. New ideas go here or into a later phase, so the current phase stays the same size.
 
 ## Decisions
 
@@ -172,7 +203,8 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 |---|---|
 | Name | Inkove |
 | Web address | https://nakib-saleh.github.io/Inkove/, free on GitHub Pages. Notes are tied to it, so the repo and the GitHub account must keep their names. Only the app is online, never your notes. |
-| Type of app | Web app, added to the iPad Home Screen |
+| Type of app | Web app, added to the iPad Home Screen, and installed from Chrome on Android and Windows |
+| Where synced notes live | On each device, and in each person's own Google Drive, in Inkove's hidden folder. Devices on the same Wi-Fi also send changes straight to each other |
 | Licence | MIT, so anyone can use it for anything |
 | Main tools | TypeScript, React and Vite; notes stored on the device |
 | Ink | Our own, in `src/ink`, with prediction off |
@@ -185,4 +217,4 @@ Live collaboration, AI features, handwriting search and audio recording. New ide
 
 | Question | When |
 |---|---|
-| Where do synced notes live, for example each person's own Google Drive? | Start of Phase 5 |
+| Which of the three handwriting styles on typed pages to keep | After using windows and side by side (Phase 8) |
