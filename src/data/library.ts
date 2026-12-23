@@ -6,18 +6,40 @@ import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type Pa
 
 let items = new Map<string, Item>();
 let list: Item[] = [];
-const listeners = new Set<() => void>();
+// The rows of databases are kept apart: a database can have hundreds, and the sidebar and the library don't show them.
+// Each of these lists stays the same one until something in it changes, so only the screens that show it are drawn again.
+let shelf: Item[] = [], rows = new Map<string, Item[]>();
+const NONE: Item[] = [], listeners = new Set<() => void>();
+const same = (a: Item[] | undefined, b: Item[]) => a?.length === b.length && b.every((x, i) => x === a[i]);
 function changed() {
   list = [...items.values()];
+  const rest: Item[] = [], sets = new Map<string, Item[]>();
+  for (const i of list) {
+    if (!i.parent || items.get(i.parent)?.kind !== 'base') { rest.push(i); continue; }
+    const set = sets.get(i.parent);
+    if (set) set.push(i); else sets.set(i.parent, [i]);
+  }
+  if (!same(shelf, rest)) shelf = rest;
+  for (const [id, set] of sets) { const old = rows.get(id); if (old && same(old, set)) sets.set(id, old); }
+  rows = sets;
   listeners.forEach(f => f());
 }
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useItems = () => useSyncExternalStore(subscribe, () => list);
+/** Everything except the rows of databases. */
+export const useShelf = () => useSyncExternalStore(subscribe, () => shelf);
+export const useItem = (id: string | null) => useSyncExternalStore(subscribe, () => getItem(id));
+/** What is in a database, in the trash or not. */
+export const rowsIn = (base: string) => rows.get(base) ?? NONE;
+export const useRowsIn = (base: string) => useSyncExternalStore(subscribe, () => rowsIn(base));
+/** The database that this page is a row of. */
+export const baseOf = (item: Item | undefined) => { const p = getItem(item?.parent ?? null); return p?.kind === 'base' ? p : undefined; };
 
 // Folders, notebooks and pages changed on another device.
 onRemote(a => {
   if (!a.items.length && !a.itemsGone.length) return;
-  for (const i of a.items) items.set(i.id, i);
+  // What was changed here a moment ago is still being saved, after these.
+  for (const i of a.items) items.set(i.id, Object.assign({ ...i }, ...(unsaved.get(i.id) ?? [])) as Item);
   for (const id of a.itemsGone) items.delete(id);
   changed();
 });
@@ -57,11 +79,11 @@ export function lastInk(): InkStyle {
 }
 export function setInk(id: string, ink: InkStyle) { localStorage.setItem('ink-style', ink); update(id, { ink }); }
 
-export function create(kind: Item['kind'], parent: string | null): Item {
+export function create(kind: Item['kind'], parent: string | null, more: Partial<Item> = {}): Item {
   const now = Date.now();
   const item: Item = {
     id: newId(), kind, parent, title: '', order: now, created: now, updated: now, trashed: null,
-    ...(kind === 'notebook' && { paper: lastPaper() }), ...(kind === 'page' && { ink: lastInk() }),
+    ...(kind === 'notebook' && { paper: lastPaper() }), ...(kind === 'page' && { ink: lastInk() }), ...more,
   };
   items.set(item.id, item);
   changed();
@@ -102,13 +124,21 @@ export async function addPages(made: { item: Item; doc: DocRec; text: TextRec }[
   return true;
 }
 
-export function update(id: string, changes: Partial<Item>) {
-  const old = items.get(id);
-  if (!old) return;
-  const item = { ...old, ...changes };
-  items.set(id, item);
+/** Changes made here that are not saved yet. */
+const unsaved = new Map<string, Partial<Item>[]>();
+export const update = (id: string, changes: Partial<Item>) => updateAll([[id, changes]]);
+/** Changes many items at once: one save, and the screen is drawn once. */
+export function updateAll(all: [string, Partial<Item>][]) {
+  const here = all.filter(([id]) => items.has(id));
+  if (!here.length) return;
+  for (const [id, changes] of here) { items.set(id, { ...items.get(id)!, ...changes }); unsaved.set(id, [...unsaved.get(id) ?? [], changes]); }
   changed();
-  void save(['items'], tx => { void tx.objectStore('items').put(item); });
+  const full = new Map(here.map(([id]) => [id, items.get(id)!]));
+  // Only these details are written. Others may just have come from another device, and those must stay.
+  void save(['items'], tx => {
+    const store = tx.objectStore('items');
+    for (const [id, changes] of here) void store.get(id).then(now => { void store.put(now ? { ...now, ...changes } : full.get(id)!); }).catch(() => {});   // `save` reports it
+  }).then(() => { for (const [id, changes] of here) { const left = unsaved.get(id)!.filter(c => c !== changes); if (left.length) unsaved.set(id, left); else unsaved.delete(id); } });
 }
 export const rename = (id: string, title: string) => update(id, { title: title.trim(), updated: Date.now() });
 export const trash = (id: string) => update(id, { trashed: Date.now() });
@@ -117,10 +147,12 @@ export function restore(id: string) {
   // If its folder is gone or also in the trash, bring it back at the top level.
   update(id, { trashed: null, parent: parent && !inTrash(parent) ? parent.id : null });
 }
-/** Whether `id` may be moved into `folder` (not into itself or something inside it). Pages may also go into pages. */
+/** What can be inside what: folders hold everything, pages hold pages and databases, and databases hold pages. */
+export const fits = (kind: Item['kind'], into: Item['kind']) => into === 'folder' || (into === 'page' && (kind === 'page' || kind === 'base')) || (into === 'base' && kind === 'page');
+/** Whether `id` may be moved into `folder` (not into itself or something inside it). */
 export function canMove(id: string, folder: string | null) {
-  const target = getItem(folder), fits = target?.kind === 'folder' || (target?.kind === 'page' && getItem(id)?.kind === 'page');
-  return !target || (fits && target.id !== id && !trail(target).some(f => f.id === id));
+  const target = getItem(folder), item = getItem(id);
+  return !target || (!!item && fits(item.kind, target.kind) && target.id !== id && !trail(target).some(f => f.id === id));
 }
 /** The folder something new goes into when `item` is on screen. */
 export function folderOf(item: Item | undefined): string | null {
@@ -165,10 +197,11 @@ export async function destroy(ids: string[]) {
   changed();
 }
 
-/** Copies a notebook with all its pages, or a typed page. */
+/** Copies a notebook with all its pages, a typed page, or a database with its rows. */
 export async function duplicate(id: string) {
   const source = getItem(id);
   if (!source) return;
+  if (source.kind === 'base') { await (await import('../base/copy')).copyBase(source); return; }
   await saved();
   const db = await database(), now = Date.now(), pages = await pagesOf(id);
   const copy: Item = { ...source, id: newId(), title: `${source.title || 'Untitled'} (copy)`, order: now, created: now, updated: now };

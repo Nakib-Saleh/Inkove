@@ -37,7 +37,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     setBusy('Adding the backup…');
     try {
       const r = await restoreBackup(f);
-      notify(r.added + r.copies ? `Added ${count(r.added + r.copies, 'item')} from the backup${r.copies ? `. ${count(r.copies, 'notebook')} had changed, so both versions are kept` : ''}` : 'Everything in this backup is already here');
+      notify(r.added + r.copies ? `Added ${count(r.added + r.copies, 'item')} from the backup${r.copies ? `. ${count(r.copies, 'item')} had changed, so both versions are kept` : ''}` : 'Everything in this backup is already here');
       onClose();
     } catch (e) { notify(e instanceof Error ? e.message : 'The backup could not be read.'); }
     setBusy('');

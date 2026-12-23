@@ -1,6 +1,7 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { relink } from './bases';
 import { boxesOf, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
@@ -86,6 +87,7 @@ export interface Restored { added: number; copies: number; same: number }
 /**
  * Brings a backup in without ever replacing or removing what is already here. A notebook that
  * exists on this device but differs from the backup is added as a separate copy, right after it.
+ * A database is copied as a whole, with its pages, so that the copy can be used like the first.
  */
 export async function restoreBackup(file: Blob): Promise<Restored> {
   const files = await readZip(file).catch(() => { throw new Error('This file is not an Inkove backup.'); });
@@ -100,9 +102,38 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   const result: Restored = { added: 0, copies: 0, same: 0 };
   const items: Item[] = [], pages: PageRec[] = [], strokes: StrokeRec[] = [], records: DocRec[] = [], boxes: BoxRec[] = [];
   const known = new Set([...here.keys(), ...head.items.map(i => i.id)]);
+  const inBackup = new Map(head.items.map(i => [i.id, i])), copied = new Map<string, string>();
+  /** The outermost database that something is in, or that it is itself. */
+  const baseAround = (item: Item) => { let found: Item | null = null; const seen = new Set<string>(); for (let i: Item | undefined = item; i && !seen.has(i.id); i = i.parent ? inBackup.get(i.parent) : undefined) { seen.add(i.id); if (i.kind === 'base') found = i; } return found; };
+  const inTrash = (item: Item) => { const seen = new Set<string>(); for (let i: Item | undefined = item; i && !seen.has(i.id); i = i.parent ? inBackup.get(i.parent) : undefined) { seen.add(i.id); if (i.trashed) return true; } return false; };
+  const sets = new Map<Item, Item[]>();
+  for (const i of head.items) if (i.kind === 'page' || i.kind === 'base') { const b = baseAround(i); if (b && here.has(b.id)) sets.set(b, [...sets.get(b) ?? [], i]); }
+  // What makes a database different is a name, a detail, a column or a view, or what is written on one of its pages.
+  const facts = (i: Item) => JSON.stringify(Object.entries(i).filter(([k, v]) => v !== null && (k === 'title' || /^[pfv]:/.test(k))).sort(([a], [b]) => a < b ? -1 : 1));
+  const written = async (id: string) => { const read = async (name: string) => { const f = files.get(`${name}/${id}.json`); return f ? strFromU8(await f()) : null; }; return { text: await read('text'), marks: await read('marks') ?? '[]' }; };
+  for (const [base, all] of sets) {
+    let other = false;
+    for (const i of all) {
+      const mine = here.get(i.id);
+      if (!mine || inTrash(i)) continue;
+      if (facts(mine) !== facts(i)) { other = true; break; }
+      const { text, marks } = await written(i.id), doc = text === null ? undefined : await db.get('docs', i.id);
+      if (text !== null && doc && (toJson(doc.doc) !== text || toJson(doc.jots ?? []) !== marks)) { other = true; break; }
+    }
+    if (other) for (const i of all) if (i === base || !inTrash(i)) copied.set(i.id, newId());
+  }
   for (const item of head.items) {
+    const twin = copied.get(item.id);
+    if (twin) {
+      const top = !item.parent || !copied.has(item.parent), { text, marks } = await written(item.id);
+      items.push({ ...item, id: twin, trashed: null, parent: top ? item.parent && known.has(item.parent) ? item.parent : null : copied.get(item.parent!)!, ...(top && { order: item.order + 0.5, title: `${item.title || 'Untitled'} (from backup)` }) });
+      if (text !== null) records.push(recordFor(twin, relink(docFrom(text), copied), jotsFrom(marks)));
+      if (top) result.copies++;
+      continue;
+    }
     const existing = here.get(item.id), parent = item.parent && known.has(item.parent) ? item.parent : null;
     if (item.kind === 'folder' || item.kind === 'base') {
+      if (existing && item.kind === 'base') result.same++;
       if (!existing) { items.push({ ...item, parent }); result.added++; }
       continue;
     }

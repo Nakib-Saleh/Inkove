@@ -12,7 +12,7 @@ import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/do
 import { pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
-import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
+import { common, keyOf, mergePage, readable, type PageVersion } from '../sync/merge';
 import type { DocJson, Jot } from '../data/types';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
@@ -82,7 +82,7 @@ export class PageEditor {
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
-      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      nodeViews: nodeViews({ page: id, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
       dispatchTransaction: tr => {
@@ -384,6 +384,7 @@ export class PageEditor {
       if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
       if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
       if (r.found !== null && !this.seen.has(r.found)) {
+        if (!readable(r.doc)) { if (!this.view.isDestroyed) this.outside.stale(); return; }
         // The page here doesn't have what was merged in yet.
         this.seen.add(r.found);
         if (!this.view.isDestroyed) {
@@ -402,6 +403,8 @@ export class PageEditor {
    */
   remote(theirs: PageVersion, w: string) {
     if (this.view.isDestroyed || this.seen.has(w)) return;
+    // Written by a newer Inkove, with blocks that this one doesn't know. It can't be shown, and nothing may be saved over it.
+    if (!readable(theirs.doc)) { this.outside.stale(); return; }
     // Never while the pen is writing: the page must not move under it.
     if (this.outside.ink.busy) { this.later_remote = { v: theirs, w }; setTimeout(() => { const l = this.later_remote; this.later_remote = null; if (l) this.remote(l.v, l.w); }, 300); return; }
     this.seen.add(w); this.remotes++;
