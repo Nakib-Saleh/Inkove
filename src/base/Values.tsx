@@ -83,19 +83,19 @@ export function writeTyped(base: string, row: Item, field: Field, text: string) 
 
 /* ---------- picking ---------- */
 /** The window for a choice, several choices or a day. */
-export function Picker({ base, row, field, first, anchor, onClose }: { base: string; row: Item; field: Field; first?: string; anchor: Anchor; onClose: () => void }) {
-  if (field.kind === 'date') return <Popover anchor={anchor} onClose={onClose} className="base-pop day-pop" label={field.name}><DayPicker value={valueOf(row, field) as string | null} onPick={v => { setValue(base, row, field, v); onClose(); }} /></Popover>;
+export function Picker({ base, row, field, first, keys, anchor, onClose }: { base: string; row: Item; field: Field; first?: string; keys?: boolean; anchor: Anchor; onClose: () => void }) {
+  if (field.kind === 'date') return <Popover anchor={anchor} onClose={onClose} className="base-pop day-pop" label={field.name}><DayPicker keys={keys} value={valueOf(row, field) as string | null} onPick={v => { setValue(base, row, field, v); onClose(); }} /></Popover>;
   return <Popover anchor={anchor} onClose={onClose} className="base-pop" label={field.name}>
-    <ChoicePicker base={base} field={field} first={first} value={valueOf(row, field)} onPick={v => { setValue(base, row, field, v); if (field.kind === 'choice') onClose(); }} />
+    <ChoicePicker base={base} field={field} first={first} keys={keys} value={valueOf(row, field)} onPick={v => { setValue(base, row, field, v); if (field.kind === 'choice') onClose(); }} />
   </Popover>;
 }
 
-export function ChoicePicker({ base, field, value, first = '', onPick }: { base: string; field: Field; value: Value; first?: string; onPick: (v: Value) => void }) {
+export function ChoicePicker({ base, field, value, first = '', keys, onPick }: { base: string; field: Field; value: Value; first?: string; keys?: boolean; onPick: (v: Value) => void }) {
   const [text, setText] = useState(first), [on, setOn] = useState(0), [change, setChange] = useState<string | null>(null), several = field.kind === 'choices', input = useRef<HTMLInputElement>(null);
   const all = useMemo(() => choicesIn(field, rowsIn(base)), [field, base]), want = text.trim().toLowerCase(), list = want ? all.filter(c => c.name.toLowerCase().includes(want)) : all;
   const now = Array.isArray(value) ? value : value === null ? [] : [String(value)], fresh = !!want && !all.some(c => c.name.toLowerCase() === want);
-  // On a tablet the keyboard would cover the choices, so it only comes when the box is tapped.
-  useEffect(() => { if (change === null && (fine() || first)) input.current?.focus({ preventScroll: true }); }, [change]);
+  // On a tablet the keyboard would cover the choices, so it only comes when the box is tapped, or when this was opened with a keyboard.
+  useEffect(() => { if (change === null && (fine() || first || keys)) input.current?.focus({ preventScroll: true }); }, [change]);
   const pick = (c: Choice) => { setText(''); setOn(0); onPick(several ? now.includes(c.id) ? now.filter(x => x !== c.id) : [...now, c.id] : now[0] === c.id ? null : c.id); };
   const make = () => { const c = newChoice(text.trim().slice(0, 80), all); setField(base, field, { choices: [...all, c] }); pick(c); };
   const editing = all.find(c => c.id === change);
@@ -111,7 +111,7 @@ export function ChoicePicker({ base, field, value, first = '', onPick }: { base:
         e.preventDefault();
       }} />
     <div className="pop-list" role="listbox" aria-label={field.name} aria-multiselectable={several}>
-      {list.map((c, i) => <div key={c.id} className={`pick ${i === on && (want || fine()) ? 'on' : ''}`}>
+      {list.map((c, i) => <div key={c.id} className={`pick ${i === on && (want || keys || fine()) ? 'on' : ''}`}>
         <button role="option" aria-selected={now.includes(c.id)} aria-label={c.name} onClick={() => pick(c)}><Tag choice={c} /><span className="grow" />{now.includes(c.id) && <Check size={16} strokeWidth={2} />}</button>
         <IconButton icon={Pencil} size={15} label={`Change ${c.name}`} onClick={() => setChange(c.id)} />
       </div>)}
@@ -133,9 +133,9 @@ export function ChoiceEdit({ base, field, choice, all, onBack }: { base: string;
 const weekNames = (() => { let names: string[] | null = null; return () => names ??= Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + firstDay() + i).toLocaleDateString(undefined, { weekday: 'short' })); })();
 export { weekNames };
 export const monthName = (month: string) => dateOf(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-export function DayPicker({ value, onPick }: { value: string | null; onPick: (v: string | null) => void }) {
+export function DayPicker({ value, keys, onPick }: { value: string | null; keys?: boolean; onPick: (v: string | null) => void }) {
   const [month, setMonth] = useState(value ?? today()), now = today(), input = useRef<HTMLInputElement>(null), typed = useRef(value ?? '');
-  useEffect(() => { if (fine()) input.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (fine() || keys) input.current?.focus({ preventScroll: true }); }, []);
   return <>
     {/* It can be typed too. The browser shows the parts in the order that is usual here. */}
     <input ref={input} className="find" type="date" aria-label="Date" defaultValue={value ?? ''} onChange={e => { typed.current = e.target.value; if (/^[12]\d{3}-/.test(typed.current)) setMonth(typed.current); }}

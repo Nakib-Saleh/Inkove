@@ -5,7 +5,7 @@
 // other device, and find their new place afterwards.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { GripVertical, PanelRightOpen, Plus } from 'lucide-react';
+import { GripVertical, Maximize2, Plus } from 'lucide-react';
 import { NAME } from '../data/bases';
 import { getItem } from '../data/library';
 import type { BaseView, Field, Item } from '../data/types';
@@ -18,7 +18,7 @@ import { isTyped, KINDS, Picker, Shown, spoken, TypeBox, writeTyped, type Way } 
 
 const ROW = 40, SIDE = 34, WIDE = 280, USUAL = 170, LEAST = 90, NEW = 'new';
 interface Spot { row: string; col: string }
-interface Edit extends Spot { first?: string; anchor?: Anchor }
+interface Edit extends Spot { first?: string; keys?: boolean; anchor?: Anchor }
 export interface ViewProps {
   base: Item; view: BaseView; fields: Field[]; shown: Field[]; rows: Item[]; reading: boolean; scroller: HTMLElement;
   /** Holds the order of the rows while one of them is being changed. */
@@ -70,12 +70,12 @@ export function Table({ base, view, fields, shown, rows, reading, scroller, hold
   const cellAt = (s: Spot) => root.current?.querySelector(`[data-row="${s.row}"] [data-col="${s.col}"]`);
 
   /** Starts changing a cell. It has to happen at once, because iPadOS only opens the keyboard while the tap is handled. */
-  const start = (row: Item, field: Field, first?: string) => {
+  const start = (row: Item, field: Field, first?: string, keys = first !== undefined) => {
     const spot = { row: row.id, col: field.id };
     if (field.kind === 'check') { setSel(spot); setValue(base.id, row, field, valueOf(row, field) ? null : true); return; }
     if (!isTyped(field.kind)) reveal(row.id, field.id);
     const cell = cellAt(spot);
-    flushSync(() => { setDraft(false); setSel(spot); setEdit({ ...spot, first, ...(!isTyped(field.kind) && cell && { anchor: anchorOf(cell) }) }); });
+    flushSync(() => { setDraft(false); setSel(spot); setEdit({ ...spot, first, keys, ...(!isTyped(field.kind) && cell && { anchor: anchorOf(cell) }) }); });
   };
   const openDraft = () => { flushSync(() => { setEdit(null); setSel(null); setDraft(true); }); adding.current?.focus({ preventScroll: true }); reveal(NEW, NAME); };
   /** Leaves a cell that was typed in, and goes on in the way that was asked. */
@@ -119,10 +119,10 @@ export function Table({ base, view, fields, shown, rows, reading, scroller, hold
     if (k === 'Escape') { setSel(null); return; }
     if (k === 'Enter' && command) { e.preventDefault(); onOpen(row); return; }
     if (reading) { if (k === 'Enter' && !c) onOpen(row); return; }
-    if (k === 'Enter' || k === 'F2' || (k === ' ' && field.kind === 'check')) { e.preventDefault(); start(row, field); return; }
+    if (k === 'Enter' || k === 'F2' || (k === ' ' && field.kind === 'check')) { e.preventDefault(); start(row, field, undefined, true); return; }
     if ((k === 'Delete' || k === 'Backspace')) { e.preventDefault(); if (c) setValue(base.id, row, field, null); return; }
     // Any other letter starts a new value.
-    if (!command && !e.altKey && [...k].length === 1 && field.kind !== 'check') { e.preventDefault(); start(row, field, k === ' ' ? undefined : k); }
+    if (!command && !e.altKey && [...k].length === 1 && field.kind !== 'check') { e.preventDefault(); start(row, field, k === ' ' ? undefined : k, true); }
   };
   const chosen = () => { const row = sel && getItem(sel.row), field = sel && cols.find(f => f.id === sel.col); return row && field && !edit ? { row, field } : null; };
   const click = (e: React.MouseEvent) => {
@@ -206,7 +206,7 @@ export function Table({ base, view, fields, shown, rows, reading, scroller, hold
           }} /></div>
           : <button className="c0" onClick={openDraft}><Plus size={17} strokeWidth={1.75} /><span>New</span></button>}
       </div>}
-      {edit && field && picked && <Picker base={base.id} row={picked} field={field} first={edit.first} anchor={edit.anchor!} onClose={() => { setEdit(null); back(); }} />}
+      {edit && field && picked && <Picker base={base.id} row={picked} field={field} first={edit.first} keys={edit.keys} anchor={edit.anchor!} onClose={() => { setEdit(null); back(); }} />}
       {menu && <FieldMenu base={base} view={view} field={fields.find(f => f.id === menu.field.id) ?? menu.field} shown={shown} anchor={menu.anchor} onClose={() => setMenu(null)} />}
       {more && <NewField base={base} anchor={more} onClose={() => setMore(null)} />}
     </div>
@@ -226,7 +226,7 @@ const Row = memo(function Row({ base, row, index, cols, reading, sel, edit, onTy
           {!i && !reading && <button className="base-grip" aria-label={`Actions for ${row.title || 'Untitled'}`} tabIndex={-1} onClick={e => onMenu(row, anchorOf(e.currentTarget))}><GripVertical size={15} strokeWidth={1.75} /></button>}
           {typing ? <TypeBox value={String(valueOf(row, f) ?? '')} first={edit.first} kind={f.kind} label={f.name} onSave={text => writeTyped(base, row, f, text)} onDone={way => onTyped(edit, way)} />
             : i || row.title ? <Shown row={row} field={f} /> : <span className="cut none">Untitled</span>}
-          {!i && !typing && <button className="base-open" aria-label={`Open ${row.title || 'Untitled'}`} title="Open" tabIndex={-1} onClick={() => onOpen(row)}><PanelRightOpen size={17} strokeWidth={1.75} /></button>}
+          {!i && !typing && <button className="base-open" aria-label={`Open ${row.title || 'Untitled'}`} title="Open" tabIndex={-1} onClick={() => onOpen(row)}><Maximize2 size={15} strokeWidth={1.75} /></button>}
         </div>;
       })}
     </div>

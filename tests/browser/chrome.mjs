@@ -93,10 +93,16 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
 
 /** Starts the server that the iPad uses, on its own port and with its own report file. */
 export async function serve(base, { signal = false } = {}) {
-  const port = base + (Number(process.env.PORT_SHIFT) || 0);   // so that two copies of the project can be tested at the same time
-  const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((ok, fail) => { p.stdout.once('data', ok); p.once('exit', () => fail(new Error(`The server did not start. Is port ${port} in use?`))); });
-  return { url: `https://localhost:${port}/`, stop: () => p.kill() };
+  const first = base + (Number(process.env.PORT_SHIFT) || 0);   // so that two copies of the project can be tested at the same time
+  // Windows keeps some ranges of ports for itself, and those can't be used. Then one further on is.
+  for (const port of [first, first + 3000, first + 6000]) {
+    const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let said = '';
+    p.stderr.on('data', d => { said += d; });
+    if (await new Promise(done => { p.stdout.once('data', () => done(true)); p.once('exit', () => done(false)); })) { p.stderr.on('data', d => process.stderr.write(d)); return { url: `https://localhost:${port}/`, stop: () => p.kill() }; }
+    if (!said.includes('EACCES')) throw new Error(`The server did not start. Is port ${port} in use?\n${said}`);
+  }
+  throw new Error('The server did not start: Windows keeps all the ports that were tried for itself.');
 }
 
 /** Collects checks and reports them all, instead of stopping at the first problem. */

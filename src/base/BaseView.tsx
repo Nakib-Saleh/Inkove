@@ -1,6 +1,6 @@
 // A database on its own screen.
 import './base.css';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Ellipsis, Redo2, Undo2 } from 'lucide-react';
 import { inTrash, rename, useItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
@@ -19,6 +19,13 @@ export default function BaseView({ id, lead }: { id: string; lead: ReactNode }) 
 
 function Open({ base, lead }: { base: Item; lead: ReactNode }) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null), menu = useItemMenu(base.id), { canUndo, canRedo } = useUndo(base.id), covered = useCovered(scroller), place = `place:${base.id}`;
+  // The room there is without a scroll bar, for what stays in sight while the rest moves sideways.
+  useLayoutEffect(() => {
+    if (!scroller) return;
+    const sized = new ResizeObserver(() => scroller.style.setProperty('--view', `${scroller.clientWidth}px`));
+    sized.observe(scroller); if (scroller.firstElementChild) sized.observe(scroller.firstElementChild);
+    return () => sized.disconnect();
+  }, [scroller]);
   useEffect(() => {
     if (!scroller) return;
     // Coming back from a page, it is where it was left.

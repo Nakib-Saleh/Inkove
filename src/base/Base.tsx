@@ -1,6 +1,6 @@
 // A database as it is shown on its own and inside a page: its views, and the bar above them.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Copy, Eye, ListFilter, PanelRightOpen, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpDown, Copy, Eye, ListFilter, Maximize2, Plus, Trash2 } from 'lucide-react';
 import { fieldsOf, nameField, viewsOf } from '../data/bases';
 import { duplicate, useRowsIn } from '../data/library';
 import type { BaseView, Field, Item } from '../data/types';
@@ -69,7 +69,7 @@ export function Base({ base, small = false, reading, scroller }: { base: Item; s
     {about && panel!.what === 'filter' && <FilterPanel {...about} />}
     {about && panel!.what === 'columns' && <ColumnsPanel {...about} fields={view.kind === 'board' ? fields.filter(f => f !== by) : fields} />}
     {menu && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} items={[
-      { label: 'Open', icon: PanelRightOpen, run: () => open(menu.row) }, { label: 'Duplicate', icon: Copy, run: () => void duplicate(menu.row.id) }, null,
+      { label: 'Open', icon: Maximize2, run: () => open(menu.row) }, { label: 'Duplicate', icon: Copy, run: () => void duplicate(menu.row.id) }, null,
       { label: 'Move to trash', icon: Trash2, danger: true, run: () => removeRow(base.id, menu.row) },
     ]} />}
   </>;

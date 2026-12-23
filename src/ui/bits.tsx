@@ -41,7 +41,7 @@ export function Popover({ anchor, onClose, children, className = '', label }: { 
     return () => { clearTimeout(t); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', key, true); };
   }, [anchor]);
   return createPortal(
-    <div ref={ref} className={`popover ${className}`} role="dialog" aria-label={label} style={at ? at : { visibility: 'hidden', left: 0, top: 0 }}>{children}</div>, document.body);
+    <div ref={ref} className={`popover ${className}`} role="dialog" aria-label={label} style={at ?? { opacity: 0, left: 0, top: 0 }}>{children}</div>, document.body);
 }
 
 export interface MenuItem { label: string; icon: LucideIcon; run: () => void; danger?: boolean; disabled?: boolean }
