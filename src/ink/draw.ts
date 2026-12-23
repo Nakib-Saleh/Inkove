@@ -6,6 +6,7 @@ import { pictureBox, pictureOf } from './pictures';
 import { edgeOf, isClosed } from './shapes';
 import { painter } from './typed';
 import { hits, type Box, type Path } from './stroke';
+import { allCovered, drawTape, isPeeled, isTape, tapesOf } from './tape';
 
 /** `strong` is for lines that divide the page, and for music staves. */
 export const PAPER: Record<PaperColor, { page: string; rule: string; strong: string }> = {
@@ -127,11 +128,11 @@ function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: S
   ctx.restore();
 }
 
-/** Pictures go under everything, then what shapes are filled with, and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
+/** Pictures go under everything, then what shapes are filled with, and highlighter under the ink, so writing stays crisp, and tape over it all. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
-  const rank = ({ rec }: Ink) => rec.src ? 0 : isFill(rec) ? 1 : rec.pen === 'marker' ? 2 : 3;
+  const rank = ({ rec }: Ink) => rec.src ? 0 : isFill(rec) ? 1 : rec.pen === 'marker' ? 2 : isTape(rec) ? 4 : 3;
   const all = inks.some(i => i.rec.fill) ? inks.flatMap(i => i.rec.fill && i.rec.size && isClosed(i.rec) ? [i.fill, i] : [i]) : inks;
-  return all.some(i => rank(i) < 3) ? [0, 1, 2, 3].flatMap(r => all.filter(i => rank(i) === r)) : all;
+  return all.some(i => rank(i) !== 3) ? [0, 1, 2, 3, 4].flatMap(r => all.filter(i => rank(i) === r)) : all;
 }
 /** Whether new ink can simply be put on top of what is there. Everything else has something above it. */
 export const goesOnTop = (rec: StrokeRec) => rec.pen !== 'marker' && !rec.src && !rec.fill;
@@ -139,6 +140,7 @@ export const goesOnTop = (rec: StrokeRec) => rec.pen !== 'marker' && !rec.src &&
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.typed) { painter.draw?.(t.ctx, ink, paper === 'dark'); return; }
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
+  if (isTape(ink.rec)) { drawTape(t.ctx, ink.rec, shownColor(ink.rec.color, paper)); return; }
   if (isFill(ink.rec)) { drawFill(t.ctx, ink.rec, paper); return; }
   if (ink.rec.pen === 'pencil') { fill(t.ctx, ink.shades(t.res), shownColor(ink.rec.color, paper), t.res, t.grain); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';   // a pen that a newer version has is plain ink
@@ -201,6 +203,8 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
 /** How much of a page its small picture shows: the first sheet, and not all of a very tall one. */
 export const thumbHeight = (page: PageRec) => Math.min(sheetOf(page), page.w * 2);
 /** A small picture of a page, `width` CSS pixels wide. */
+/** Tape once more, over typed text, which is drawn after the ink. The canvas is set to page units. */
+export function drawTapes(ctx: CanvasRenderingContext2D, inks: Ink[], paper: PaperColor) { for (const i of tapesOf(inks)) if (!isPeeled(i.rec.id)) drawTape(ctx, i.rec, shownColor(i.rec.color, paper)); }
 export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null, typed?: ((ctx: CanvasRenderingContext2D) => void) | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), res = width * dpr / page.w;
   let base: HTMLCanvasElement | null = null;
@@ -213,7 +217,11 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
   }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(thumbHeight(page) * res);
   const t = targetOf(canvas, res, base);
-  paint(t, page, inks);
-  if (typed) { t.ctx.setTransform(res, 0, 0, res, 0, 0); typed(t.ctx); }
+  allCovered(() => {
+    paint(t, page, inks);
+    if (!typed) return;
+    t.ctx.setTransform(res, 0, 0, res, 0, 0); typed(t.ctx);
+    drawTapes(t.ctx, inks, page.paper.color);
+  });
   if (base) base.width = base.height = 0;
 }

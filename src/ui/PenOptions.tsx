@@ -5,6 +5,7 @@ import type { Pen } from '../data/types';
 import { drawPreview } from '../ink/preview';
 import { isPen, kindOf, MOST_COLORS, MOST_FAVOURITES, PEN_NAMES, RANGE, sameLook, setPen, setTools, SIZES, takeColor, useTools, type Favourite, type PenLook, type Steady } from '../ink/tools';
 import { IconButton, Popover, type Anchor } from './bits';
+import { TapeButtons } from './TapeBar';
 import { EraserMore, LassoMore, ShapeRow } from './ToolOptions';
 
 /** Which settings each pen has, besides its thickness and colour. */
@@ -43,7 +44,7 @@ function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
   const [low, high] = RANGE[pen], steps = Math.log(high / low);
   return <>
     <h3>{PEN_NAMES[pen]}</h3>
-    <Preview pen={pen} look={look} />
+    {pen === 'tape' ? <p className="hint">Draw it over an answer. Tap the tape to look under it, and tap again to cover it.</p> : <Preview pen={pen} look={look} />}
     <Sizes of={pen} value={look.size} onPick={size => set({ size })} />
     <label className="slide">
       <input type="range" aria-label="Any thickness" min={0} max={100} step={1} value={Math.log(look.size / low) / steps * 100}
@@ -60,12 +61,13 @@ function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
         <IconButton icon={ChevronRight} size={18} label="Move this favourite right" disabled={at === t.favourites.length - 1} onClick={() => shift(1)} />
       </>}
     </div>
+    {pen === 'tape' && <TapeButtons />}
     <button className="line fold" aria-expanded={more} onClick={() => setMore(!more)}><ChevronDown size={17} strokeWidth={1.75} />{more ? 'Fewer settings' : 'More settings'}</button>
     {more && <div className="more">
       {has('straight') && <Switch icon={Slash} label="Always straight" on={look.straight} onChange={straight => set({ straight })} />}
       {has('speed') && <Switch icon={Gauge} label="Thinner when fast" on={look.speed} onChange={speed => set({ speed })} />}
       {has('tilt') && <Switch icon={MoveDiagonal} label={pen === 'pencil' ? 'Lean the pen to shade' : 'Wider when leaning'} on={look.tilt} onChange={tilt => set({ tilt })} />}
-      {!look.straight && <ShapeRow pen={pen} />}
+      {!look.straight && pen !== 'tape' && <ShapeRow pen={pen} />}
       {has('sharp') && <Choice label="Line ends" list={[[false, 'Round'], [true, 'Sharp']]} value={look.sharp} onPick={sharp => set({ sharp })} />}
       {has('steady') && !look.straight && <Choice label="Steadiness" list={STEADY} value={look.steady} onPick={steady => set({ steady })} />}
     </div>}

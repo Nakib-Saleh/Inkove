@@ -54,11 +54,11 @@ t.ok('one finger scrolls and does not zoom', await c.js('surface.view.s') === s 
 
 /* ---------- right after writing ---------- */
 await sleep(500); await c.draw(c.line(400, 380, 520, 390), 140);
-y = await top(); await sleep(120); await c.fingers([c.line(600, 600, 600, 440)], 180); await sleep(250);
+y = await top(); await sleep(170); await c.fingers([c.line(600, 600, 600, 440)], 180); await sleep(250);
 t.ok('a finger scrolls right after the pen', await top() < y - 60, await top() - y);
 // But the hand that comes down after the pen must not move the page.
 await sleep(500); await c.draw(c.line(400, 380, 520, 390), 140);
-y = await top(); await sleep(60); await land(7, 640, 600, 34); for (let i = 1; i < 12; i++) { await slide(7, 640 + i * 3, 600 + i * 2); await sleep(12); } await lift(7); await sleep(200);
+y = await top(); await sleep(170); await land(7, 640, 600, 34); for (let i = 1; i < 12; i++) { await slide(7, 640 + i * 3, 600 + i * 2); await sleep(12); } await lift(7); await sleep(200);
 t.ok('a hand that lands after the pen leaves the page alone', Math.abs(await top() - y) < 1, await top() - y);
 
 /* ---------- the same on a typed page ---------- */

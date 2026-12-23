@@ -64,7 +64,7 @@ export function drawingNow(page: PageRec, ink: Ink): Drawing {
   const out = host();
   try { return note(ink, page, lay(out, page, [ink])[0]); } finally { out.remove(); }
 }
-/** Something that draws all the typed text of a page, on a canvas that is set to page units. */
+/** Something that draws all the typed text of a page, on a canvas that is set to page units. It goes over the ink, and `drawTapes` in ink/draw.ts over that. */
 export async function pagePainter(page: PageRec, inks: Ink[]): Promise<Draw> {
   const all = await drawingsOf(page, inks);
   return ctx => {

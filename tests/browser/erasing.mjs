@@ -89,7 +89,7 @@ t.ok('writing turns, and snaps upright', near(up.x1 - up.x0, flat.y1 - flat.y0, 
 /* ---------- as a picture for other apps ---------- */
 await c.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
 await c.js(`window.copied = null; navigator.clipboard.write = async items => { const b = await items[0].getType('image/png'), m = await createImageBitmap(b); window.copied = [items[0].types, b.type, m.width, m.height, navigator.userActivation.isActive]; }`);
-await c.click('Copy as picture'); await c.until('window.copied', 'the picture on the clipboard');
+await c.click('More actions'); await c.click('Copy as picture'); await c.until('window.copied', 'the picture on the clipboard');
 const copied = await c.js('copied'); t.ok('the selection is copied as a picture', copied[1] === 'image/png' && copied[3] > copied[2] && copied[2] > 10, JSON.stringify(copied));
 await tool('Select with lasso', 'All', 'Free'); await c.key('Escape');
 

@@ -1,24 +1,36 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
-import { useEffect, useRef, useState } from 'react';
-import { Copy, Ellipsis, FileDown, FilePlus2, Trash2, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Bookmark, BookmarkPlus, BookmarkX, Check, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
-import { anchorOf, IconButton, Menu, notify, type Anchor } from './bits';
+import { anchorOf, count, IconButton, Menu, notify, type Anchor } from './bits';
 import { PageThumb } from './Thumb';
 
+const loadContents = () => import('./Contents'), Contents = lazy(loadContents), SendPages = lazy(() => import('./SendPages'));
+export type PagesTab = 'pages' | 'contents';
+/** The part that was open last. */
+export const lastTab = (): PagesTab => localStorage.getItem('pages-tab') === 'contents' ? 'contents' : 'pages';
+
 /** In read mode (`reading`) the pages can only be looked at and exported. */
-export function Pages({ doc, current, onGo, onExport, onClose, reading = false }: { doc: Notebook; current: number; onGo: (index: number) => void; onExport: () => void; onClose: () => void; reading?: boolean }) {
+export function Pages({ doc, current, onGo, onExport, onClose, reading = false, tab, onTab, place }: { doc: Notebook; current: number; tab: PagesTab; onTab: (tab: PagesTab) => void; place: () => unknown; onGo: (index: number) => void; onExport: () => void; onClose: () => void; reading?: boolean }) {
   const list = useRef<HTMLOListElement>(null), [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
+  // Pages that are chosen to be copied or moved, or null when nothing is being chosen.
+  const [chosen, setChosen] = useState<Set<string> | null>(null), [send, setSend] = useState<{ move: boolean } | null>(null);
+  const picked = chosen ? doc.pages.filter(p => chosen.has(p.id)).map(p => p.id) : [];
+  const pick = (id: string) => setChosen(c => { const next = new Set(c); if (!next.delete(id)) next.add(id); return next; });
+  const choose = (to: PagesTab) => { localStorage.setItem('pages-tab', to); setChosen(null); setMenu(null); onTab(to); };
   const held = useRef<{ id: string; pointer: number; x: number; y: number; timer: number; on: boolean } | null>(null);
   const pages = drag ? arrange(doc.pages.map(p => p.id), drag.id, drag.to).map(id => doc.page(id)!) : doc.pages;
 
-  useEffect(() => { list.current?.children[current]?.scrollIntoView({ block: 'nearest' }); }, []);   // only when opened
+  useEffect(() => { list.current?.children[current]?.scrollIntoView({ block: 'nearest' }); }, [tab]);   // only when opened
   useEffect(() => {
     // Once a page is picked up, the finger moves the page instead of scrolling the list.
-    const el = list.current!, stop = (e: TouchEvent) => { if (held.current?.on) e.preventDefault(); };
+    const el = list.current;
+    if (!el) return;
+    const stop = (e: TouchEvent) => { if (held.current?.on) e.preventDefault(); };
     el.addEventListener('touchmove', stop, { passive: false });
     return () => el.removeEventListener('touchmove', stop);
-  }, []);
+  }, [tab]);
 
   const start = (h: NonNullable<typeof held.current>) => {
     h.on = true;
@@ -26,7 +38,7 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false }
     setDrag({ id: h.id, to: doc.pages.findIndex(p => p.id === h.id) });
   };
   const down = (e: React.PointerEvent, id: string) => {
-    if (e.button || doc.pages.length < 2 || reading) return;
+    if (e.button || doc.pages.length < 2 || reading || chosen) return;
     const h = { id, pointer: e.pointerId, x: e.clientX, y: e.clientY, timer: 0, on: false };
     held.current = h;
     if (e.pointerType === 'touch') h.timer = window.setTimeout(() => { if (held.current === h) start(h); }, 280);
@@ -59,19 +71,26 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false }
   const index = menu ? doc.pages.findIndex(p => p.id === menu.id) : -1;
   return (
     <aside className="overview" aria-label="Pages">
-      <header><h2>Pages</h2>{!reading && <IconButton icon={FilePlus2} label="Add page at the end" onClick={() => { doc.addPage(); onGo(doc.pages.length - 1); }} />}<IconButton icon={FileDown} label="Export as PDF" onClick={onExport} /><IconButton icon={X} label="Close pages" onClick={onClose} /></header>
-      <ol ref={list} onPointerMove={move} onPointerUp={() => up(false)} onPointerCancel={() => up(true)}>
+      <header><div className="choice" role="group" aria-label="What to show"><button aria-pressed={tab === 'pages'} onClick={() => choose('pages')}>Pages</button><button aria-pressed={tab === 'contents'} onClick={() => choose('contents')}>Contents</button></div>{!reading && <IconButton icon={FilePlus2} label="Add page at the end" onClick={() => { doc.addPage(); onGo(doc.pages.length - 1); }} />}<IconButton icon={FileDown} label="Export as PDF" onClick={onExport} /><IconButton icon={X} label="Close pages" onClick={onClose} /></header>
+      {tab === 'contents' ? <Suspense fallback={null}><Contents doc={doc} current={current} reading={reading} onGo={i => { onGo(i); onClose(); }} /></Suspense> : <><ol ref={list} onPointerMove={move} onPointerUp={() => up(false)} onPointerCancel={() => up(true)}>
         {pages.map((p, i) => (
-          <li key={p.id} className={`${i === current && !drag ? 'on' : ''} ${drag?.id === p.id ? 'dragged' : ''}`}>
-            <button className="sheet-button" aria-label={`Go to page ${i + 1}`} onPointerDown={e => down(e, p.id)} onClick={() => onGo(i)}><PageThumb doc={doc} page={p} /></button>
-            <div><span>{i + 1}</span>{!reading && <IconButton icon={Ellipsis} size={17} label={`Actions for page ${i + 1}`} onClick={e => { const anchor = anchorOf(e.currentTarget); setMenu(m => m?.id === p.id ? null : { id: p.id, anchor }); }} />}</div>
+          <li key={p.id} className={`${i === current && !drag && !chosen ? 'on' : ''} ${drag?.id === p.id ? 'dragged' : ''} ${chosen?.has(p.id) ? 'chosen' : ''}`}>
+            <button className="sheet-button" aria-label={chosen ? `Choose page ${i + 1}` : `Go to page ${i + 1}`} aria-pressed={chosen ? chosen.has(p.id) : undefined} onPointerDown={e => down(e, p.id)} onClick={() => chosen ? pick(p.id) : onGo(i)}><PageThumb doc={doc} page={p} />{chosen && <i className="tick"><Check size={15} strokeWidth={3} /></i>}</button>
+            <div><span>{i + 1}{p.mark !== undefined && <><Bookmark size={12} fill="currentColor" />{p.mark}</>}</span>{!reading && !chosen && <IconButton icon={Ellipsis} size={17} label={`Actions for page ${i + 1}`} onClick={e => { const anchor = anchorOf(e.currentTarget); setMenu(m => m?.id === p.id ? null : { id: p.id, anchor }); }} />}</div>
           </li>
         ))}
       </ol>
-      {doc.pages.length > 1 && !reading && <p className="hint">Hold and drag a page to move it.</p>}
+      {chosen ? <div className="choosing">
+        <p><span>{picked.length ? count(picked.length, 'page') : 'Tap the pages you want'}</span><button className="link" onClick={() => setChosen(new Set(picked.length < doc.pages.length ? doc.pages.map(p => p.id) : []))}>{picked.length < doc.pages.length ? 'All' : 'None'}</button><button className="link" onClick={() => setChosen(null)}>Cancel</button></p>
+        <div><button className="plain" disabled={!picked.length} onClick={() => setSend({ move: false })}>Copy to…</button><button className="plain" disabled={!picked.length} onClick={() => setSend({ move: true })}>Move to…</button></div>
+      </div> : !reading && <p className="hint"><span>{doc.pages.length > 1 && 'Hold and drag a page to move it.'}</span><button className="link" onClick={() => setChosen(new Set())}>Select</button></p>}</>}
+      {send && <Suspense fallback={null}><SendPages doc={doc} ids={picked} move={send.move} place={place} onClose={() => setSend(null)} onDone={() => { setSend(null); setChosen(null); }} /></Suspense>}
       {menu && !reading && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} items={[
         { label: 'Add blank page after', icon: FilePlus2, run: () => { doc.addPage(index); onGo(index + 1); } },
         { label: 'Duplicate', icon: Copy, run: () => void doc.duplicatePage(menu.id) },
+        { label: 'Copy or move to a notebook…', icon: SquareCheck, run: () => setChosen(new Set([menu.id])) },
+        { label: doc.page(menu.id)?.mark === undefined ? 'Bookmark…' : 'Rename bookmark…', icon: BookmarkPlus, run: () => void loadContents().then(m => m.askMark(doc, menu.id)) },
+        ...(doc.page(menu.id)?.mark !== undefined ? [{ label: 'Remove bookmark', icon: BookmarkX, run: () => doc.setMark(menu.id, undefined) }] : []),
         null,
         { label: 'Delete page', icon: Trash2, danger: true, run: () => void doc.deletePage(menu.id).then(() => notify('Page deleted', { label: 'Undo', run: () => doc.undo() })) },
       ]} />}

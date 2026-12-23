@@ -15,8 +15,10 @@ import type { Notebook } from '../data/notebook';
 import { penIsDown, penPause } from '../ink/pen';
 import { newId, type BoxRec, type DocJson, type PageRec } from '../data/types';
 import { setClip } from '../ink/clipboard';
+import { shownColor } from '../ink/draw';
 import type { Ink } from '../ink/ink';
 import type { Surface, TapAt, TextLayer } from '../ink/surface';
+import { isPeeled, tapesOf, traceTape } from '../ink/tape';
 import { boxOf, painter, setTall, typedInk } from '../ink/typed';
 import { keyOf, mergePage } from '../sync/merge';
 import { boxEl, look, onLine, placeBox, readBox, renderBox } from './box-dom';
@@ -28,7 +30,7 @@ import type { EditorNow, Rect } from './editor';
 export interface TypingNow { editor: BoxEditor; now: EditorNow; rect: Rect; moves: number }
 export interface BoxesOutside { tell: (now: TypingNow | null) => void; note: (text: string) => void; undo: () => void; openLink: (to: Target, newTab: boolean) => void }
 
-interface Sheet { el: HTMLDivElement; page: PageRec; stale: boolean; shown: Map<string, { ink: Ink; el: HTMLElement }> }
+interface Sheet { el: HTMLDivElement; page: PageRec; stale: boolean; tape?: { el: SVGSVGElement; key: string }; shown: Map<string, { ink: Ink; el: HTMLElement }> }
 /** The box that is being typed in. `began` is how it was when the current step began: null for a new one. `ink` is how it is saved now. */
 interface Session { id: string; page: PageRec; order: number; x: number; y: number; w: number; el: HTMLElement; editor: BoxEditor; began: Ink | null; ink: Ink | null; dirty: boolean; tall: number; size: ResizeObserver;
   /** How the text was, from both devices: one of these is what a change from the other device was made to. */
@@ -83,6 +85,7 @@ export class Boxes implements TextLayer {
       }
       if (s.page !== page) { look(s.el, page); if (this.on?.page.id === page.id) { this.on.page = page; s.el.classList.add('open'); } if (s.page.paper !== page.paper) s.stale = true; s.page = page; }
       if (s.el.parentElement !== el) el.append(s.el);
+      this.cover(s);
       if (!s.stale) continue;
       if (performance.now() - began > 5) return true;   // the rest in the next frame, so that scrolling stays smooth
       this.fill(s);
@@ -95,6 +98,24 @@ export class Boxes implements TextLayer {
     look(s.el, page);
     this.sheets.set(page.id, s);
     return s;
+  }
+  /** Tape is drawn with the ink, and the text lies above that. So the strips that are not peeled are shown once more, above the text. */
+  private cover(s: Sheet) {
+    const all = tapesOf(this.doc.ink(s.page.id) ?? []), tapes = all.length ? all.filter(i => !isPeeled(i.rec.id) && !this.lifted.has(i.rec.id)) : all, { color } = s.page.paper;
+    const key = tapes.length ? `${color} ${tapes.map(i => i.rec.id).join()}` : '';
+    if (key === (s.tape?.key ?? '')) return;
+    s.tape?.el.remove(); s.tape = undefined;
+    if (!key) return;
+    const make = (name: string, attrs: Record<string, string>) => { const e = document.createElementNS('http://www.w3.org/2000/svg', name); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+    const el = make('svg', { class: 'over-text', width: `${s.page.w}`, height: `${s.page.h}` }) as SVGSVGElement;
+    for (const { rec } of tapes) {
+      let d = '';
+      traceTape(rec, { moveTo: (x, y) => { d += `M${x} ${y}`; }, lineTo: (x, y) => { d += `L${x} ${y}`; }, closePath: () => { d += 'Z'; } });
+      const { pts } = rec, n = pts.length;
+      el.append(make('path', { d, fill: shownColor(rec.color, color) }), make('path', { d: `M${pts[0]} ${pts[1]}L${pts[n - 3]} ${pts[n - 2]}`, stroke: '#ffffff', 'stroke-opacity': '.16', 'stroke-width': `${pts[2] * 0.45}` }));
+    }
+    s.el.append(el);
+    s.tape = { el, key };
   }
   private fill(s: Sheet) {
     const inks = this.doc.typed(s.page.id), ids = new Set(inks.map(i => i.rec.id));
@@ -133,7 +154,8 @@ export class Boxes implements TextLayer {
     }
   };
   lift(inks: Ink[]) {
-    this.lifted = new Set(inks.filter(i => i.rec.typed).map(i => i.rec.id));
+    this.lifted = new Set(inks.map(i => i.rec.id));
+    for (const s of this.sheets.values()) if (s.el.isConnected) this.cover(s);
     for (const s of this.sheets.values()) for (const [id, { el }] of s.shown) el.classList.toggle('lifted', this.lifted.has(id));
   }
 

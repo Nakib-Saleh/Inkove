@@ -22,4 +22,5 @@ export async function withInk(doc: Node, jots: Jot[], picture: (strokes: StrokeR
   return tr.doc;
 }
 
-export const inkPng = async (strokes: StrokeRec[]): Promise<Uint8Array> => new Uint8Array(await (await pictureOfInk(strokes)).arrayBuffer());
+/** Without tape, so that nothing is missing. */
+export const inkPng = async (strokes: StrokeRec[]): Promise<Uint8Array> => new Uint8Array(await (await pictureOfInk(strokes, false)).arrayBuffer());

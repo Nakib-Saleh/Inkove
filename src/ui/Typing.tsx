@@ -12,7 +12,7 @@ import { BlockMenu, ButtonMenu, choices, matching } from './BlockMenu';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
 import { FormatBar, FormulaBox, TableBar } from './PageBars';
 import { LinkPicker } from './LinkPicker';
-import { openTarget } from './open-link';
+import { openTarget } from './follow';
 import { nextTo } from './SelectionBar';
 
 const LIST = choices(() => {}, () => {}).flatMap(c => c.label === 'Page' ? [{ label: 'Link to a page', hint: '[[', words: 'mention notebook database reference @', icon: Link2, run: (e: Editing) => e.askLink() }] : c.label === 'Picture' ? [] : [c]);
@@ -35,7 +35,7 @@ export default function Typing({ surface, doc, item, first, text, onUndo, onStat
       // Writing a formula opens the keyboard, and iPadOS only allows that while the tap is still being handled.
       if (now?.now.math) flushSync(() => setOn(now)); else setOn(now);
     };
-    const boxes = layer.current = new Boxes(surface, root.current!.parentElement!, doc, { tell: told, note: t => notify(t), undo: onUndo, openLink: (to, newTab) => openTarget(to, newTab, item.id) });
+    const boxes = layer.current = new Boxes(surface, root.current!.parentElement!, doc, { tell: told, note: t => notify(t), undo: onUndo, openLink: (to, newTab) => openTarget(to, item.id, surface.position(), newTab) });
     text.current = boxes;
     if (import.meta.env.MODE !== 'production') Object.assign(window, { boxes });
     if (first) { const typed = first.typed(); boxes.tap(first.at); boxes.catchUp(typed); }

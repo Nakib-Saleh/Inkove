@@ -81,19 +81,21 @@ function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
 
 /** Makes the PDF as soon as it opens, then offers to save it. */
 function ExportPdf({ item, onClose }: { item: Item; onClose: () => void }) {
-  const [done, setDone] = useState<{ file: Blob; pictures: number } | null>(null), [at, setAt] = useState(''), [failed, setFailed] = useState(false);
+  const [done, setDone] = useState<{ file: Blob; pictures: number; tape: number } | null>(null), [at, setAt] = useState(''), [failed, setFailed] = useState(false), [tape, setTape] = useState(true);
   useEffect(() => {
     const stop = new AbortController();
-    void import('../pdf/export').then(m => m.exportPdf(item.id, (n, all) => { if (!stop.signal.aborted) setAt(`Page ${Math.min(n + 1, all)} of ${all}`); }, stop.signal))
+    setDone(null);
+    void import('../pdf/export').then(m => m.exportPdf(item.id, (n, all) => { if (!stop.signal.aborted) setAt(`Page ${Math.min(n + 1, all)} of ${all}`); }, stop.signal, tape))
       .then(d => { if (!stop.signal.aborted) setDone(d); }, (e: unknown) => { if (stop.signal.aborted) return; console.error(e); setFailed(true); });
     return () => stop.abort();
-  }, [item.id]);
+  }, [item.id, tape]);
   // A second tap, because iPadOS only opens the share sheet directly from a tap.
   const keep = async () => { if (done && await handOver(done.file, `${nameOf(item).replace(/[\\/:*?"<>|]/g, '-')}.pdf`)) { onClose(); notify('PDF saved'); } };
   return (
     <Dialog title="Export as PDF" onClose={onClose} className="small">
       <p role="status">{failed ? 'The PDF could not be made. Your notebook is unchanged.' : done ? `"${nameOf(item)}" is ready, with everything you wrote on it.` : `Making the PDF… ${at}`}</p>
       {done && done.pictures > 0 && <p>{count(done.pictures, 'slide')} could only be added as {done.pictures === 1 ? 'a picture' : 'pictures'}, so the text there can't be selected.</p>}
+      {!failed && (!!done?.tape || !tape) && <label className="check"><input type="checkbox" checked={tape} onChange={e => setTape(e.target.checked)} />Cover the answers with your tape</label>}
       <div className="row end">
         <button className="plain" onClick={onClose}>{failed ? 'Close' : 'Cancel'}</button>
         {!failed && <button className="solid" disabled={!done} onClick={() => void keep()}><Download size={17} strokeWidth={1.75} />Save{done ? ` (${size(done.file.size)})` : ''}</button>}

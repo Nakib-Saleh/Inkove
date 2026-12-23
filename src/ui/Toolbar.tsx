@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Brush, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
+import { Brush, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, RectangleHorizontal, Sticker, Target, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { isPen, PEN_NAMES, sameLook, setPen, setTools, takeColor, useTakingColor, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, notify, Popover, type Anchor } from './bits';
@@ -17,6 +17,7 @@ const TOOLS: Entry[] = [
 /** Behind "More tools". The one chosen last stays in the bar, next to that button. */
 const MORE: Entry[] = [
   { tool: 'brush', label: 'Brush pen', icon: Brush }, { tool: 'pencil', label: 'Pencil', icon: Pencil },
+  { tool: 'tape', label: 'Tape', icon: RectangleHorizontal }, { tool: 'laser', label: 'Laser pointer', icon: Target },
 ];
 
 const labelOf = (pen: Pen) => PEN_NAMES[pen];
@@ -36,12 +37,12 @@ export function Swatches({ colors, value, onPick }: { colors: string[]; value: s
 /** How big the dot of a favourite is. The thickest pens would not fit in the bar. */
 const dot = (f: Favourite) => { const d = Math.min(24, 8 + 3 * f.size * (f.pen === 'brush' ? 0.4 : 1)); return { width: d, height: d }; };
 
-export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boolean }) {
+export function Toolbar({ slides, lasso = true, onStickers }: { slides: boolean; lasso?: boolean; onStickers?: () => void }) {
   const t = useTools(), taking = useTakingColor(), [open, setOpen] = useState<Anchor | null>(null), [more, setMore] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
     setMore(null);
     if (tool !== t.tool || taking) { setTools({ tool }); setOpen(null); return; }
-    setOpen(tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
+    setOpen(tool === 'text' || tool === 'laser' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
   const wanted = !!open, [, loaded] = useState(false);
   useEffect(() => {
@@ -80,6 +81,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
         {MORE.map(({ tool, label, icon: Icon }) => (
           <button key={tool} aria-pressed={tool === t.tool} onClick={() => { setTools({ tool, more: tool }); setMore(null); }}><Icon size={18} strokeWidth={1.75} />{label}</button>
         ))}
+        {onStickers && <button onClick={() => { setMore(null); onStickers(); }}><Sticker size={18} strokeWidth={1.75} />Stickers</button>}
       </Popover>}
       {open && ToolMenu && <ToolMenu anchor={open} onClose={() => setOpen(null)} />}
     </div>

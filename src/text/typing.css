@@ -6,6 +6,7 @@
 .typing.on-dark { --text: #e8e6e1; --soft: #b3b0aa; --faint: #98958f; --line: rgba(255, 255, 255, .2); --hover: rgba(255, 255, 255, .09); --side: rgba(255, 255, 255, .06); --blue: #5aa7ec; --red: #f0776e; color-scheme: dark; }
 .typing.open { z-index: 3; overflow: visible; }
 .text-box { position: absolute; }
+.over-text { position: absolute; left: 0; top: 0; z-index: 1; overflow: visible; }
 .text-box.lifted { visibility: hidden; }
 
 /* A page can't scroll inside itself: what is wide goes on to the next line, or over the edge of the box. */
@@ -33,7 +34,7 @@
 .box-edge:active { background: none; }
 .typing-ui { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .typing-ui > * { pointer-events: auto; }
-.typing-ui .tablebar { max-width: 100%; flex-wrap: wrap; }
+.typing-ui .tablebar { max-width: 100%; flex-wrap: wrap; touch-action: none; }
 .typing-ui .grip { cursor: grab; touch-action: none; }
 
 /* where text is laid out to be drawn on a canvas */
