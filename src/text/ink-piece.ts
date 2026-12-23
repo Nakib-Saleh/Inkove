@@ -1,7 +1,7 @@
 // One piece of handwriting shown on a page. It is cut into tiles that are drawn only near the
 // screen, and a new stroke is only put on top, so a page full of ink stays quick.
 import type { StrokeRec } from '../data/types';
-import { drawInk, layered } from '../ink/draw';
+import { drawInk, goesOnTop, layered } from '../ink/draw';
 import { Ink } from '../ink/ink';
 import { hits, join, type Box } from '../ink/stroke';
 
@@ -40,7 +40,7 @@ export class Piece {
     const had = new Set(old), has = new Set(strokes), added = strokes.filter(s => !had.has(s)), removed = old.filter(s => !has.has(s));
     const area = boxOf([...added, ...removed]);
     if (!area) return;
-    const onTop = !removed.length && added.every(s => s.pen !== 'marker' && !s.src) && strokes.slice(-added.length).every((s, i) => s === added[i]);
+    const onTop = !removed.length && added.every(goesOnTop) && strokes.slice(-added.length).every((s, i) => s === added[i]);
     for (const t of this.tiles) if (t.canvas && hits(t.box, area)) this.draw(t, onTop ? added : null, area);
   }
   private cut(b: Box) {
@@ -72,7 +72,7 @@ export class Piece {
       ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.clearRect(x, y, w, h);
     }
     const near = { x0: seen.x0 - 2, y0: seen.y0 - 2, x1: seen.x1 + 2, y1: seen.y1 + 2 };
-    for (const ink of layered((added ?? this.strokes).map(inkOf))) if (hits(ink.box, near) && hits(ink.box, t.box)) drawInk({ ctx, res, x: 0, y: 0 }, ink, this.dark ? 'dark' : 'white');
+    for (const ink of layered((added ?? this.strokes).map(inkOf).filter(i => hits(i.box, near) && hits(i.box, t.box)))) drawInk({ ctx, res, x: 0, y: 0 }, ink, this.dark ? 'dark' : 'white');
     ctx.restore();
   }
 }

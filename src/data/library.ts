@@ -72,6 +72,11 @@ export const lastPaper = (): Paper => {
   try { return JSON.parse(localStorage.getItem('paper') ?? '') as Paper; } catch { return DEFAULT_PAPER; }
 };
 export const rememberPaper = (paper: Paper) => localStorage.setItem('paper', JSON.stringify(paper));
+/** The page size chosen last, or null for A4 upright. New notebooks start with it. */
+export function lastSize(): { w: number; h: number } | null {
+  try { const s = JSON.parse(localStorage.getItem('page-size') ?? 'null') as { w: number; h: number } | null; return s && s.w > 0 && s.h > 0 ? { w: s.w, h: s.h } : null; } catch { return null; }
+}
+export const rememberSize = (size: { w: number; h: number } | null) => size ? localStorage.setItem('page-size', JSON.stringify(size)) : localStorage.removeItem('page-size');
 
 /** The way of writing on typed pages that was chosen last. New pages start with it. */
 export function lastInk(): InkStyle {
@@ -80,14 +85,14 @@ export function lastInk(): InkStyle {
 export function setInk(id: string, ink: InkStyle) { localStorage.setItem('ink-style', ink); update(id, { ink }); }
 
 export function create(kind: Item['kind'], parent: string | null, more: Partial<Item> = {}): Item {
-  const now = Date.now();
+  const now = Date.now(), size = kind === 'notebook' ? lastSize() : null;
   const item: Item = {
     id: newId(), kind, parent, title: '', order: now, created: now, updated: now, trashed: null,
-    ...(kind === 'notebook' && { paper: lastPaper() }), ...(kind === 'page' && { ink: lastInk() }), ...more,
+    ...(kind === 'notebook' && { paper: lastPaper() }), ...(size && { size }), ...(kind === 'page' && { ink: lastInk() }), ...more,
   };
   items.set(item.id, item);
   changed();
-  const first: PageRec | null = item.paper ? { id: newId(), notebook: item.id, order: 1, ...A4, paper: item.paper } : null;
+  const first: PageRec | null = item.paper ? { id: newId(), notebook: item.id, order: 1, ...(item.size ?? A4), paper: item.paper } : null;
   void save(['items', 'pages'], tx => {
     void tx.objectStore('items').put(item);
     if (first) void tx.objectStore('pages').put(first);

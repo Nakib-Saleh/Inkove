@@ -3,6 +3,7 @@ import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, TextSe
 import type { Pen } from '../data/types';
 import { INK_COLORS, isPen, MARKER_COLORS, PEN_NAMES, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, Popover, type Anchor } from './bits';
+import { EraserMore, LassoMore, ShapeRow } from './ToolOptions';
 
 const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
   { tool: 'ball', label: 'Ballpoint', icon: PenLine }, { tool: 'fountain', label: 'Fountain pen', icon: PenTool },
@@ -40,7 +41,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
   const t = useTools(), [open, setOpen] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
     if (tool !== t.tool) { setTools({ tool }); setOpen(null); return; }
-    setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
+    setOpen(tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
   const now: Favourite | null = isPen(t.tool) ? { pen: t.tool, ...t.pens[t.tool] } : null;
   const starred = !!now && t.favourites.some(f => sameLook(f, now));
@@ -63,6 +64,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
           <h3>{labelOf(now.pen)}</h3>
           <Sizes of={now.pen} value={now.size} onPick={size => setPen(now.pen, { size })} />
           <Swatches colors={now.pen === 'marker' ? MARKER_COLORS : INK_COLORS} value={now.color} onPick={color => setPen(now.pen, { color })} />
+          <ShapeRow pen={now.pen} />
           <button className="line" disabled={!starred && t.favourites.length >= 6}
             onClick={() => setTools({ favourites: starred ? t.favourites.filter(f => !sameLook(f, now)) : [...t.favourites, now] })}>
             <Star size={17} strokeWidth={1.75} fill={starred ? 'currentColor' : 'none'} />{starred ? 'Remove from favourites' : t.favourites.length >= 6 ? 'Favourites are full (6)' : 'Add to favourites'}
@@ -76,7 +78,9 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
             </button>
           ))}
           <Sizes of="eraser" value={t.eraser.size} onPick={size => setTools({ eraser: { ...t.eraser, size } })} />
+          <EraserMore />
         </>}
+        {t.tool === 'lasso' && <LassoMore />}
       </Popover>}
     </div>
   );

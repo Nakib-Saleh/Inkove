@@ -212,6 +212,15 @@ export class PageEditor {
   }
   // After writing, undo must not bring the keyboard up, or scroll to where the text cursor was.
   undo() { if (this.outside.ink.writing) undoNoScroll(this.view.state, this.view.dispatch); else this.run(undo); }
+  /** Undo or redo from a tap with fingers. Gives words for it when nothing on the screen shows what changed. */
+  step(back: boolean): string | null {
+    const { view } = this, was = view.state, jots = new Map(jotsOf(was).map(j => [j.id, j]));
+    if (!(back ? undoDepth(was) : redoDepth(was))) return back ? 'Nothing to undo' : 'Nothing to redo';
+    if (back) this.undo(); else this.redo();
+    const now = view.state, next = jotsOf(now), at = was.doc.content.findDiffStart(now.doc.content) ?? next.find(j => jots.get(j.id) !== j)?.pos ?? [...jots.values()].find(j => !next.some(k => k.id === j.id))?.pos;
+    const y = at == null ? null : view.coordsAtPos(Math.min(at, now.doc.content.size)).top;
+    return y !== null && y > 40 && y < innerHeight - 40 ? null : back ? 'Undone' : 'Redone';
+  }
   redo() { if (this.outside.ink.writing) redoNoScroll(this.view.state, this.view.dispatch); else this.run(redo); }
 
   /** Takes away the typed "/word" before running what was picked. */
