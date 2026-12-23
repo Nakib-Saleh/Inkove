@@ -5,6 +5,7 @@ import { Dialog, count, notify } from './bits';
 import { handOver, size } from './files';
 import { sendReport } from '../report';
 import { SyncSettings } from './SyncSettings';
+import { WritingSettings } from './WritingSettings';
 
 export type Theme = 'system' | 'light' | 'dark';
 export const readTheme = () => (localStorage.getItem('theme') ?? 'system') as Theme;
@@ -37,7 +38,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     setBusy('Adding the backup…');
     try {
       const r = await restoreBackup(f);
-      notify(r.added + r.copies ? `Added ${count(r.added + r.copies, 'item')} from the backup${r.copies ? `. ${count(r.copies, 'notebook')} had changed, so both versions are kept` : ''}` : 'Everything in this backup is already here');
+      notify(r.added + r.copies ? `Added ${count(r.added + r.copies, 'item')} from the backup${r.copies ? `. ${count(r.copies, 'item')} had changed, so both versions are kept` : ''}` : 'Everything in this backup is already here');
       onClose();
     } catch (e) { notify(e instanceof Error ? e.message : 'The backup could not be read.'); }
     setBusy('');
@@ -49,6 +50,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="choice" role="group" aria-label="Appearance">{(['system', 'light', 'dark'] as const).map(t =>
           <button key={t} aria-pressed={theme === t} onClick={() => { setTheme(t); applyTheme(t); }}>{{ system: 'Match device', light: 'Light', dark: 'Dark' }[t]}</button>)}</div>
       </section>
+      <WritingSettings />
       <SyncSettings />
       <section>
         <h3>Backup</h3>

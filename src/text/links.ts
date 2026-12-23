@@ -4,7 +4,7 @@
 import { DOMSerializer, Slice, type Node } from 'prosemirror-model';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import { allItems, getItem, inTemplate, inTrash, onLibrary, trail } from '../data/library';
+import { allItems, baseOf, getItem, inTemplate, inTrash, onLibrary, trail } from '../data/library';
 import { awayHref, changeLinks, homeHref, runsIn, targetOf, type Target } from '../data/links';
 import type { DocJson, Item } from '../data/types';
 import { schema } from './schema';
@@ -17,7 +17,7 @@ export const hrefOf = (item: Item) => `#/${item.kind}/${item.id}`;
 /** Everything that can be linked to, the latest first. Not folders, templates, or what is in the trash. */
 export const linkable = () => allItems().filter(i => i.kind !== 'folder' && !inTrash(i) && !inTemplate(i)).sort((a, b) => b.updated - a.updated);
 /** The item with exactly this name, if there is one. */
-export const byName = (name: string) => { const want = name.trim().toLowerCase(); return want ? linkable().find(i => i.title.toLowerCase() === want) : undefined; };
+export const byName = (name: string) => { const want = name.trim().toLowerCase(), found = want ? linkable().filter(i => i.title.toLowerCase() === want) : []; return found.find(i => !baseOf(i)) ?? found[0]; };
 /** Links whose words are the name of what they link to show that name from now on, also when it changes. The others keep their words. */
 export function enliven(doc: DocJson, title = (t: Target) => getItem(t.id)?.title): DocJson {
   const named = changeLinks(doc, r => { const name = title(r.target); return name && !r.times ? { href: r.href, title: name } : null; });

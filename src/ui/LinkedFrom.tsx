@@ -1,7 +1,7 @@
 // "Linked from": the pages that link to this one, with the line around each link. Nothing shows when there are none.
 import './linked.css';
 import { useEffect, useState } from 'react';
-import { getItem, inTemplate, inTrash, useItems } from '../data/library';
+import { baseOf, getItem, inTemplate, inTrash, useItems } from '../data/library';
 import { linkedFrom, linesTo, onLinks, type Line } from '../data/backlinks';
 import { penIsDown } from '../ink/pen';
 import { follow, link } from '../route';
@@ -41,7 +41,7 @@ function List({ id, onPick }: { id: string; onPick?: () => void }) {
         <li key={item.id}>
           <a href={link(routeOf(item))} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); onPick?.(); follow(routeOf(item), id); }}>
             <ItemIcon item={item} size={18} />
-            <span><strong>{nameOf(item)}</strong>
+            <span><strong>{nameOf(item)}</strong>{baseOf(item) && <em>{nameOf(baseOf(item)!)}</em>}
               {lines.filter(l => l.before.trim() || l.after.trim()).slice(0, LINES).map((l, i) => <small key={i}>{l.before}<b>{l.name}</b>{l.after}</small>)}
               {lines.length > LINES && <small>and {lines.length - LINES} more</small>}
             </span>

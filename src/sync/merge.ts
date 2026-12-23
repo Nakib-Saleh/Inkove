@@ -282,6 +282,8 @@ export function mergePage(base: PageVersion | null, a: PageVersion, b: PageVersi
   let doc: DocJson = { ...a.doc, content: mergeList(oBlocks, aBlocks, bBlocks) };
   if (!doc.content!.length) doc.content = [{ type: 'paragraph' }];
   if (!readable(doc)) {
+    // A version written by a newer Inkove can have blocks that this one doesn't know. They are kept as they are.
+    if (!readable(a.doc) || !readable(b.doc)) return { doc, jots: mergeById(base?.jots ?? [], a.jots, b.jots) };
     // Should not happen. Keep this side, and add the other side's blocks that are not here.
     const here = new Set(aBlocks.map(keyOf));
     doc = { ...a.doc, content: [...aBlocks, ...bBlocks.filter(n => !here.has(keyOf(n)))] };

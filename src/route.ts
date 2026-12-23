@@ -16,15 +16,23 @@ export function follow(r: Route, from: string) { if (link(r) === location.hash) 
 export const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
-let current = parse(location.hash);
+let current = parse(location.hash), here = location.hash, before = '';
 const listeners = new Set<() => void>();
 function moved() {
-  current = parse(location.hash);
+  current = parse(location.hash); before = here; here = location.hash;
   localStorage.setItem('last', location.hash);
   listeners.forEach(f => f());
 }
 addEventListener('hashchange', moved);
 export const useRoute = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => current);
+
+/** Where a row of a database was opened: in the database itself, or in a page that shows it. */
+const openedIn = new Map<string, string>();
+export function openRow(id: string) { openedIn.set(id, location.hash); go({ at: 'page', id }); }
+export function leaveRow(id: string, base: string) {
+  const to = openedIn.get(id) ?? link({ at: 'base', id: base });
+  if (before === to) history.back(); else location.hash = to;
+}
 
 /** Words that were searched for, so that the page that opens next can go to them. */
 let words: string | undefined;

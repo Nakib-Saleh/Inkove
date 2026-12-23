@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saved } from '../data/db';
+import { detailText, fieldsOf } from '../data/bases';
 import { allTexts } from '../data/docs';
-import { inTemplate, inTrash, trail, useItems } from '../data/library';
+import { baseOf, inTemplate, inTrash, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { bringWords, go } from '../route';
 import { Dialog } from './bits';
@@ -19,15 +20,17 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState(''), [on, setOn] = useState(0), [texts, setTexts] = useState<Map<string, string>>(new Map()), items = useItems();
   useEffect(() => { let gone = false; void saved().then(allTexts).then(t => { if (!gone) setTexts(t); }); return () => { gone = true; }; }, []);
   const found = useMemo(() => {
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean }[] = [];
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean; found: boolean }[] = [];
     for (const item of items) {
       if (inTrash(item) || inTemplate(item)) continue;
-      const name = nameOf(item).toLowerCase(), body = texts.get(item.id) ?? '', low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
-      if (named || words.every(w => name.includes(w) || low.includes(w))) out.push({ item, named, part: words.length ? around(body, words) : null });
+      const base = baseOf(item);
+      if (base && !words.length) continue;   // the rows of databases only show when they are looked for
+      const name = nameOf(item).toLowerCase(), typed = texts.get(item.id) ?? '', body = base ? `${fieldsOf(base).map(f => detailText(item, f)).filter(Boolean).join(' · ')}\n${typed}` : typed, low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
+      if (named || words.every(w => name.includes(w) || low.includes(w))) out.push({ item, named, part: words.length ? around(body, words) : null, found: !base || words.some(w => typed.toLowerCase().includes(w)) });
     }
     return out.sort((a, b) => Number(b.named) - Number(a.named) || b.item.updated - a.item.updated).slice(0, 30);
   }, [text, items, texts]);
-  const open = (i: number) => { const f = found[i]; if (!f) return; onClose(); if (f.item.kind === 'page' && f.part) bringWords(text); go(routeOf(f.item)); };
+  const open = (i: number) => { const f = found[i]; if (!f) return; onClose(); if (f.item.kind === 'page' && f.part && f.found) bringWords(text); go(routeOf(f.item)); };
   return (
     <Dialog title="Search" onClose={onClose} className="search">
       <input autoFocus type="search" placeholder="Search names and typed text" aria-label="Search names and typed text" value={text}

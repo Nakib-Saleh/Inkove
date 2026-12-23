@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Item } from '../data/types';
 
-/** `parent` is where the new page goes. `pages` leaves out notebooks. `made` gets the new page, for example to show it in the text. */
+/** `parent` is where the new page goes. `pages` leaves out notebooks. `made` gets what was made, for example to show it in the text. */
 export interface Asking { parent: string | null; pages?: boolean; made?: (item: Item) => void }
 let asking: Asking | null = null;
 const listeners = new Set<() => void>();

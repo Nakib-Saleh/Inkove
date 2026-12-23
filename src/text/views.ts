@@ -25,7 +25,7 @@ const icon = (paths: string, size = 16) => `<svg xmlns="http://www.w3.org/2000/s
 const fixed = (button: HTMLButtonElement, label: string) => { button.type = 'button'; button.contentEditable = 'false'; button.setAttribute('aria-label', label); button.title = label; button.tabIndex = -1; };
 type Where = () => number | undefined;
 
-export interface Actions { editMath: (pos: number) => void; openPage: (id: string) => void; goToNote: (label: string, from: number) => void }
+export interface Actions { page: string; editMath: (pos: number) => void; openPage: (id: string) => void; goToNote: (label: string, from: number) => void }
 
 export function nodeViews(act: Actions): Record<string, NodeViewConstructor> {
   const math = (block: boolean): NodeViewConstructor => (node, view, getPos) => {
@@ -144,18 +144,36 @@ class Picture implements NodeView {
 }
 
 const PAPER = icon('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>', 18);
+/**
+ * A page inside this one, as a link, or a database, shown right here. Both are the same kind of block, which only holds an id:
+ * versions of the app from before databases know it, so there a page with a database in it opens as always, and nothing is lost.
+ */
 class PageLink implements NodeView {
   dom = el('div', 'page-link');
   private name = el('span');
   private stop: () => void;
+  private base: { dom: HTMLElement; end: () => void } | null = null;
   constructor(node: Node, act: Actions) {
     const id = node.attrs.id as string;
     this.dom.innerHTML = PAPER; this.dom.append(this.name); this.dom.setAttribute('role', 'link');
-    const show = () => { const item = getItem(id), here = item && !inTrash(item), text = here ? item.title || 'Untitled' : item ? `${item.title || 'Untitled'} (in the trash)` : 'This page was deleted'; if (this.name.textContent !== text) this.name.textContent = text; this.dom.classList.toggle('gone', !here); };
+    const show = () => { const item = getItem(id), here = item && !inTrash(item); this.showBase(!!here && item.kind === 'base', id, act.page); const text = here ? item.title || 'Untitled' : item ? `${item.title || 'Untitled'} (in the trash)` : 'This page was deleted'; if (this.name.textContent !== text) this.name.textContent = text; this.dom.classList.toggle('gone', !here); };
     show(); this.stop = onLibrary(show);
-    this.dom.addEventListener('click', () => { const item = getItem(id); if (item && !inTrash(item)) act.openPage(id); });
+    this.dom.addEventListener('click', () => { if (this.base) return; const item = getItem(id); if (item && !inTrash(item)) act.openPage(id); });
   }
-  destroy() { this.stop(); }
+  private showBase(on: boolean, id: string, page: string) {
+    if (on === !!this.base) return;
+    if (!on) { this.base!.end(); this.base = null; }
+    this.dom.classList.toggle('base-block', on); this.dom.classList.toggle('page-link', !on);
+    if (!on) { this.dom.setAttribute('role', 'link'); return; }
+    this.dom.removeAttribute('role');
+    let gone = false, unmount = () => {};
+    const dom = el('div'); this.base = { dom, end: () => { gone = true; unmount(); dom.remove(); } };
+    this.dom.append(dom);
+    void import('../base/block').then(m => { if (!gone) unmount = m.mount(dom, id, page); }).catch((e: unknown) => { console.error(e); dom.textContent = 'This database could not be shown here. Reload Inkove to see it.'; });
+  }
+  destroy() { this.stop(); this.base?.end(); }
+  /** What happens in a database is its own business, not the text's. */
+  stopEvent() { return !!this.base; }
   ignoreMutation() { return true; }
 }
 export const selectNode = (view: EditorView, pos: number) => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));

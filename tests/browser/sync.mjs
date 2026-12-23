@@ -1,5 +1,8 @@
 // Fast sync: two devices on the same Wi-Fi find each other through the trial server and send every
 // change straight across. Each Chrome has its own storage, like two devices.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checks, open, serve, sleep } from './chrome.mjs';
 const server = await serve(8466, { signal: true }), t = checks('sync');
 const a = await open(server.url), b = await open(server.url);
@@ -45,6 +48,16 @@ t.ok('a new page appears too', true);
 await a.js(`doc.change([doc.ink(doc.pages[0].id)[0]], []); 0`);
 await b.until(`doc.ink(doc.pages[0].id).length === 1`, 'the erased stroke gone', 5000);
 t.ok('erasing on one device erases on the other', true);
+// A neat shape with its fill, changing it later, and undoing it
+await a.draw(u => { const q = u * 4, i = Math.min(3, Math.floor(q)), f = q - i, p = [[520, 500], [700, 502], [698, 600], [521, 598], [522, 496]]; return [p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f]; }, 420, { hold: 620 });
+const shapeOn = c => c.js(`(() => { const r = doc.ink(doc.pages[0].id).find(i => i.rec.shape)?.rec; return r ? { is: r.shape + ' ' + r.fill, pts: [...r.pts] } : null; })()`), shape = `doc.ink(doc.pages[0].id).find(i => i.rec.shape)?.rec`;
+await b.until(`${shape}?.shape === 'polygon'`, 'the shape on the other device', 5000).catch(() => {});
+const [sa, sb] = [await shapeOn(a), await shapeOn(b)];   // places are sent in thousandths
+t.ok('a shape comes across with its corners and fill', sa?.is === 'polygon tint' && sb?.is === sa.is && sa.pts.length === 12 && sb.pts.length === 12 && sa.pts.every((v, i) => Math.abs(v - sb.pts[i]) <= 0.001), JSON.stringify([sa, sb]));
+await b.js(`(() => { const i = doc.ink(doc.pages[0].id).find(i => i.rec.shape); doc.change([i], [new i.constructor({ ...i.rec, id: crypto.randomUUID(), fill: '#2563eb' })]); })()`);
+t.ok('another fill comes across too', await a.until(`${shape}?.fill === '#2563eb'`, 'the new fill', 5000).then(() => true, () => false));
+await b.js('doc.undo(); 0'); await a.until(`${shape}?.fill === 'tint'`, 'the first fill', 5000).catch(() => {});
+await a.click('Undo'); t.ok('undo brings back the rough drawing on both', await b.until(`!${shape}`, 'no shape', 5000).then(() => true, () => false));
 
 /* ---------- pictures ---------- */
 await a.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 300; cv.height = 200; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 300, 200); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'red.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
@@ -52,6 +65,14 @@ await b.until(`doc.ink(doc.pages[0].id).some(i => i.rec.src)`, 'the picture on t
 const src = await b.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
 await b.until(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('files').objectStore('files').getKey(${JSON.stringify(src)}).onsuccess = e => { q.result.close(); r(!!e.target.result); }; }; })`, 'the picture file', 6000);
 t.ok('a pasted picture comes across with its file', true);
+
+// Your own paper: plain until its picture has come
+const planner = join(mkdtempSync(join(tmpdir(), 'inkove-sync-')), 'planner.png');
+writeFileSync(planner, Buffer.from(await a.js(`(() => { const v = document.createElement('canvas'); v.width = 300; v.height = 400; const x = v.getContext('2d'); x.fillStyle = '#0a7a3c'; x.fillRect(0, 0, 300, 400); return v.toDataURL('image/png').split(',')[1]; })()`), 'base64'));
+await a.js('surface.goTo(1)'); await b.js('surface.goTo(1)'); await sleep(500);
+await a.click('Paper'); await a.pick('Use a PDF or a picture as paper', [planner]); await a.until('doc.pages[1].paper.file', 'the own paper', 8000);
+const green = `(() => { const v = surface.views[1], d = v.canvas && v.drawn === v.version && v.canvas.getContext('2d').getImageData(v.canvas.width / 2, 200, 1, 1).data; return !!d && d[1] > 100 && d[0] < 40; })()`;
+t.ok('your own paper shows on both devices', await a.until(green, 'the paper here').then(() => b.until(green, 'the paper on the other device', 8000)).then(() => true, e => { console.log(e.message); return false; }));
 
 /* ---------- typed pages ---------- */
 await a.click('New page'); await a.until('window.layer?.view && window.page', 'the page'); await sleep(100);

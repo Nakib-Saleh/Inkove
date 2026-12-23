@@ -13,7 +13,7 @@ import { pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
 import { homeHref, targetOf, type Target } from '../data/links';
-import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
+import { common, keyOf, mergePage, readable, type PageVersion } from '../sync/merge';
 import type { DocJson, Item, Jot } from '../data/types';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
@@ -86,7 +86,7 @@ export class PageEditor {
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
-      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      nodeViews: nodeViews({ page: id, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
       dispatchTransaction: tr => {
@@ -247,6 +247,15 @@ export class PageEditor {
   }
   // After writing, undo must not bring the keyboard up, or scroll to where the text cursor was.
   undo() { if (this.outside.ink.writing) undoNoScroll(this.view.state, this.view.dispatch); else this.run(undo); }
+  /** Undo or redo from a tap with fingers. Gives words for it when nothing on the screen shows what changed. */
+  step(back: boolean): string | null {
+    const { view } = this, was = view.state, jots = new Map(jotsOf(was).map(j => [j.id, j]));
+    if (!(back ? undoDepth(was) : redoDepth(was))) return back ? 'Nothing to undo' : 'Nothing to redo';
+    if (back) this.undo(); else this.redo();
+    const now = view.state, next = jotsOf(now), at = was.doc.content.findDiffStart(now.doc.content) ?? next.find(j => jots.get(j.id) !== j)?.pos ?? [...jots.values()].find(j => !next.some(k => k.id === j.id))?.pos;
+    const y = at == null ? null : view.coordsAtPos(Math.min(at, now.doc.content.size)).top;
+    return y !== null && y > 40 && y < innerHeight - 40 ? null : back ? 'Undone' : 'Redone';
+  }
   redo() { if (this.outside.ink.writing) redoNoScroll(this.view.state, this.view.dispatch); else this.run(redo); }
 
   /** Takes away the typed "/word" before running what was picked. */
@@ -417,6 +426,7 @@ export class PageEditor {
       if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
       if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
       if (r.found !== null && !this.seen.has(r.found)) {
+        if (!readable(r.doc)) { if (!this.view.isDestroyed) this.outside.stale(); return; }
         // The page here doesn't have what was merged in yet.
         this.seen.add(r.found);
         if (!this.view.isDestroyed) {
@@ -435,6 +445,8 @@ export class PageEditor {
    */
   remote(theirs: PageVersion, w: string, waited = false) {
     if (this.view.isDestroyed || this.seen.has(w)) return;
+    // Written by a newer Inkove, with blocks that this one doesn't know. It can't be shown, and nothing may be saved over it.
+    if (!readable(theirs.doc)) { this.outside.stale(); return; }
     // Never while the pen is writing: the page must not move under it. And while the page is edited live, the steps
     // for what was saved there may still be on their way: they come first, or the same text would be put in twice.
     if (this.outside.ink.busy || (!waited && this.shared.shared())) {
@@ -464,6 +476,17 @@ export class PageEditor {
     let a = 0, b = 0;
     for (const [x, y] of pairs) { if (x > a || y > b) gaps.push([a, x, b, y]); a = x + 1; b = y + 1; }
     for (const [a0, a1, b0, b1] of gaps.reverse()) tr.replaceWith(starts[a0], starts[a1], after.slice(b0, b1));
+    // The cursor stays in its line. Left to itself it can move onto a database, a picture or a formula below, and the next letter typed would take that one's place.
+    const { selection } = state;
+    if (selection instanceof TextSelection && tr.docChanged) {
+      const i = selection.$head.index(0), gap = gaps.find(g => i >= g[0] && i < g[1]);
+      if (gap) {
+        let at = 0; const to = Math.min(gap[2] + i - gap[0], gap[3] - 1);
+        after.slice(0, Math.max(0, to)).forEach(c => { at += c.nodeSize; });
+        const $at = tr.doc.resolve(Math.min(at + Math.min(selection.head - starts[i], Math.max(1, (after[to]?.nodeSize ?? 2) - 1)), tr.doc.content.size));
+        tr.setSelection($at.parent.inlineContent ? TextSelection.create(tr.doc, $at.pos) : Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true) ?? tr.selection);
+      }
+    }
     // Handwriting on the text: new and changed notes come from the other version.
     const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
     const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });

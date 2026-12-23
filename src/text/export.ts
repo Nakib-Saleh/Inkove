@@ -1,10 +1,11 @@
-// Saves a typed page as a .md file, or as a .zip when it has pictures or pages inside it.
+// Saves a typed page or a database as a .md file, or as a .zip when it has pictures or pages inside it.
 import { strToU8, zipSync, type Zippable } from 'fflate';
+import { tableOf, withDetails } from '../base/markdown';
 import { database, saved } from '../data/db';
 import { endingFor, filesOf } from '../data/docs';
-import { childrenOf, allItems, getItem } from '../data/library';
+import { baseOf, childrenOf, allItems, getItem, withContents } from '../data/library';
 import { changeLinks } from '../data/links';
-import type { DocJson, Item } from '../data/types';
+import type { DocJson, DocRec, Item } from '../data/types';
 import { inkPng, withInk } from './ink-export';
 import { nameNow } from './links';
 import { writeMarkdown } from './markdown';
@@ -17,15 +18,22 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
   await saved();
   const db = await database(), pages: { item: Item; path: string }[] = [], taken = new Set<string>();
   const free = (path: string, ending: string) => { let name = `${path}${ending}`; for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${path} ${i}${ending}`; taken.add(name.toLowerCase()); return name; };
+  // Most pages in a database are only a name with details. Those are in its table, and only the others get a file.
+  const blank = (rec: DocRec | undefined) => !rec || (!rec.jots?.length && rec.doc.content?.every(b => b.type === 'paragraph' && !b.content?.length));
+  const full = new Set<string>();
+  for (const i of withContents(item.id)) if (i.kind === 'page' && !i.trashed && baseOf(i) && !blank(await db.get('docs', i.id))) full.add(i.id);
   const walk = (i: Item, folder: string) => {
+    const inside = childrenOf(allItems(), i.id).filter(c => c.kind === 'page' || c.kind === 'base');
+    if (baseOf(i) && i !== item && !inside.length && !full.has(i.id)) return;
     const path = free(folder + fileName(i.title), '.md');
     pages.push({ item: i, path });
-    for (const c of childrenOf(allItems(), i.id)) if (c.kind === 'page') walk(c, `${path.slice(0, -3)}/`);
+    for (const c of inside) walk(c, `${path.slice(0, -3)}/`);
   };
   walk(item, '');
   let marks = 0;   // on typed words, where a .md file has no place for them
   const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map(pages.map(p => [p.item.id, p.path]));
   for (const { item: page, path } of pages) {
+    if (page.kind === 'base') { out[path] = strToU8(`# ${page.title.trim() || 'Untitled'}\n\n${tableOf(page, childrenOf(allItems(), page.id), r => paths.has(r.id) ? encodeURI('../'.repeat(path.split('/').length - 1) + paths.get(r.id)!) : null)}`); continue; }
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
     for (const id of rec ? filesOf(rec.doc) : []) if (!pictures.has(id)) {   // pictures placed like handwriting are in its pictures
       const f = await db.get('files', id);
@@ -49,10 +57,11 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
       return file ? { text, href: file, title: '' } : text ? { text, href: r.href, title: r.times ? text : '' } : null;
     }));
     const text = writeMarkdown(withTitle(named, page.title), {
-      page: id => { const to = getItem(id); return to ? { title: to.title || 'Untitled', href: link(id) ?? `#/page/${id}` } : null; },
+      page: id => { const to = getItem(id); return to ? { title: to.title || 'Untitled', href: link(id) ?? `#/${to.kind}/${id}` } : null; },
       image: id => pictures.has(id) ? encodeURI(up + pictures.get(id)!) : `file:${id}`,
     });
-    out[path] = strToU8(text);
+    const base = baseOf(page);
+    out[path] = strToU8(base ? withDetails(text, page, base) : text);
   }
   const single = pages.length === 1 && !pictures.size, name = fileName(item.title);
   return single ? { file: new Blob([out[pages[0].path] as Uint8Array<ArrayBuffer>], { type: 'text/markdown' }), name: `${name}.md`, pages: 1, marks }

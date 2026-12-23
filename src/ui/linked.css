@@ -5,6 +5,7 @@
 .linked svg { flex: none; margin-top: 2px; color: var(--soft); }
 .linked a > span { min-width: 0; }
 .linked strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.linked em { display: block; font-style: normal; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
 .linked small { display: block; margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--soft); overflow-wrap: anywhere; }
 .linked b { font-weight: 600; color: var(--text); }
 .linked .link { min-height: 40px; }

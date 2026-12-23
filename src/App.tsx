@@ -16,6 +16,8 @@ import { openTemplates, useAsking } from './ui/ask-template';
 const narrow = () => innerWidth < 1000;
 // The text editor is loaded on its own, a moment after the start, so that notebooks open as fast as before.
 const loadPage = () => import('./ui/PageView'), PageView = lazy(() => loadPage().catch((error: unknown) => { console.error(error); return { default: Updated }; }));
+// Databases are loaded when the first one is opened.
+const BaseView = lazy(() => import('./base/BaseView').catch((error: unknown) => { console.error(error); return { default: Updated }; }));
 /** Shown when a part of the app is gone because a newer version has replaced it. */
 const Updated = () => <div className="page"><div className="empty"><p>Inkove was updated. Reload it to open your pages.</p><button className="solid" onClick={() => location.reload()}>Reload</button></div></div>;
 
@@ -73,6 +75,7 @@ export function App() {
       <main>
         {route.at === 'notebook' ? <NotebookView id={route.id} lead={lead} />
           : route.at === 'page' ? <Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense>
+          : route.at === 'base' ? <Suspense fallback={null}><BaseView id={route.id} lead={lead} /></Suspense>
           : <div className="scroll">{lead && <div className="corner">{lead}</div>}{route.at === 'trash' ? <Trash /> : <Folder key={route.id} id={route.id} />}</div>}
       </main>
       {search && <SearchBox onClose={() => setSearch(false)} />}
