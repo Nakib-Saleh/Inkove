@@ -35,7 +35,7 @@ const MAX_PIXELS = 8.5e6;                            // largest page canvas; big
 const MAX_SCALE = 7;
 const HOLD_MS = 450, HOLD_MOVE = 3.5;                // keep the pen this still to straighten a line
 const PALM_MS = 350;                                 // touches this soon after the pen are a palm
-const FLICK_MS = 400, FINGER = 60;                   // unless a touch no wider than this goes somewhere within this time
+const HAND_MS = 120, FLICK_MS = 400, FINGER = 60;    // unless it lands a little later, is no wider than a finger, and goes somewhere within this time
 const SLIDE_PIXELS = 16e6;                           // slide pictures to keep ready for pages off the screen
 
 interface View { s: number; tx: number; ty: number }
@@ -812,7 +812,8 @@ export class Surface {
     if (this.panPen !== null && e.pointerId !== this.panPen) return;   // a hand resting while the pen reads
     keep(timings.touches, `${Math.round(e.width)}x${Math.round(e.height)}${this.live ? ' while writing' : ''}`, 60);
     if (this.live) return;   // a resting hand
-    if (e.timeStamp - this.lastPen < PALM_MS) { this.early = { id: this.early && e.timeStamp - this.early.t < FLICK_MS ? null : e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; return; }
+    const since = e.timeStamp - this.lastPen;
+    if (since < PALM_MS) { this.early = { id: since < HAND_MS || (this.early && e.timeStamp - this.early.t < FLICK_MS) ? null : e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; return; }
     this.takeFinger(e);
   }
   /** Moves that begin right after writing: a small touch that goes somewhere at once is a finger, not a hand. */
