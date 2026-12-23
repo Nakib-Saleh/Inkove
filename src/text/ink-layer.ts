@@ -729,7 +729,6 @@ export class InkLayer {
         const o = this.origin(a), s: Swipe = { ax: (last.x - o.x) / a.k, ay: (last.y - o.y) / a.k, bx: (p.x - o.x) / a.k, by: (p.y - o.y) / a.k, r: r / a.k };
         let changed = false;
         const left = (this.preview.get(a.key) ?? a.strokes).flatMap(rec => {
-          if (hidden && !isTape(rec)) return [rec];
           if ((hidden && !isTape(rec)) || !canErase(rec)) return [rec];
           const rest = whole ? touches(inkOf(rec), s) ? [] : null : cut(inkOf(rec), s);
           if (!rest) return [rec];
