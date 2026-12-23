@@ -1,6 +1,6 @@
 // Runs the browser tests side by side, each in its own Chrome. Needs a build: npm run test:browser
 import { spawn } from 'node:child_process';
-import { serve } from './chrome.mjs';
+import { serve, tidy } from './chrome.mjs';
 const server = await serve(8455), only = process.argv.slice(2);
 const run = name => new Promise(done => {
   const began = Date.now(), p = spawn(process.execPath, [`tests/browser/${name}.mjs`, server.url], { timeout: pairs.includes(name) || busy.includes(name) ? 180_000 : 90_000 });
@@ -28,4 +28,4 @@ failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some
 for (const name of names.filter(n => busy.includes(n))) failed = await run(name) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close
 for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;
-server.stop(); process.exit(failed ? 1 : 0);
+server.stop(); tidy(); process.exit(failed ? 1 : 0);
