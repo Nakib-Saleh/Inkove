@@ -4,7 +4,7 @@ import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
 import { isTyped, painter, typedInk, boxOf } from '../ink/typed';
 import { onRemote } from '../sync/events';
-import { boxesOn, pagesOf, save, strokesOf } from './db';
+import { boxesOn, pagesOf, save, saved, strokesOf } from './db';
 import { getItem, onLibrary, rememberPaper, rememberSize, update } from './library';
 import { A4, newId, sheetOf, type PageRec, type Paper, type StrokeRec } from './types';
 import type { Applied } from '../sync/store';
@@ -74,9 +74,20 @@ export class Notebook {
       const made: Shared = s = { doc: Notebook.read(id), uses: 0 };
       shared.set(id, made);
       made.doc.then(d => { made.ready = d; }, () => { if (shared.get(id) === made) shared.delete(id); });
-    }
+    } else if (!s.uses && s.ready) { const d = s.ready; s.doc = d.again().then(() => d, () => d); }
     s.uses++;
     return s.doc;
+  }
+  /** Nothing showed it for a while, and another tab can have changed it since. */
+  private async again() {
+    const { version } = this;
+    await saved();
+    const now = await pagesOf(this.id), old = new Map(this.pages.map(p => [p.id, p])), text = (p?: PageRec) => JSON.stringify(p);
+    if (!now.length || version !== this.version) return;
+    if (this.boxes.size) { this.boxes.clear(); this.typedReady = this.readTyped(); }
+    const next = now.map(p => text(p) === text(old.get(p.id)) ? old.get(p.id)! : p);
+    if (next.length === this.pages.length && next.every((p, i) => p === this.pages[i])) return;
+    this.pages = next; this.typedReady = this.typedReady.then(() => this.readTyped()); this.changed();
   }
   /** The notebook when it is open already, without opening it. */
   static now(id: string) { return shared.get(id)?.ready; }
