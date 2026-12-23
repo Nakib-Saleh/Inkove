@@ -167,7 +167,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
 // Strokes never change once written, so the same ids in the same places mean the same notebook.
 async function sameInk(notebook: string, pages: PageRec[], ink: Map<string, PlainStroke[]>, boxes: BoxRec[]) {
   const mine = await pagesOf(notebook);
-  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => [p.id, p.paper.pattern, p.paper.color, p.paper.gap, p.paper.file, p.mark, p.w, p.h, p.slide?.file, p.slide?.page].join(':')).join();
+  const key = (list: PageRec[]) => [...list].sort((a, b) => a.order - b.order).map(p => [p.id, p.paper.pattern, p.paper.color, p.paper.gap, p.paper.file, p.mark, p.w, p.h, p.grows, p.sheet, p.slide?.file, p.slide?.page].join(':')).join();
   if (key(mine) !== key(pages)) return false;
   for (const p of mine) {
     const ids = new Set((await strokesOf(p.id)).map(s => s.id)), theirs = ink.get(p.id)!;
