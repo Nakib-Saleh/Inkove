@@ -4,7 +4,8 @@ import { drawInk, layered } from './draw';
 import { Ink, linesOf, moved, pack, unpack } from './ink';
 import { coverOf, isScribble, levelled, recognise, type Point } from './shapes';
 import type { Grain } from './pencil';
-import type { LinePoint, Stroke } from './stroke';
+import { hits, type LinePoint, type Stroke } from './stroke';
+import { isPeeled, tapesOf } from './tape';
 import { tools, type PenLook } from './tools';
 
 const FREE = 8;              // the pen moves a little while it lifts: up to this far, the shape stays as it is
@@ -67,9 +68,9 @@ export class Shaping {
 /** What a scribble goes over, when scribbling erases: nearly all of a stroke has to be under it. */
 export function scribbled(pen: Pen, line: Point[], inks: Ink[], toScreen: (p: Point) => Point): Ink[] {
   if (!tools().writing.scribble || pen === 'marker' || pen === 'pencil' || pen === 'tape' || !isScribble(line)) return [];
-  const over = coverOf(line);
-  return inks.filter(({ rec }) => {
-    if (rec.src || rec.pen === 'tape') return false;
+  const over = coverOf(line), tapes = tapesOf(inks).filter(i => !isPeeled(i.rec.id));
+  return inks.filter(({ rec, box }) => {
+    if (rec.src || rec.pen === 'tape' || tapes.some(t => hits(t.box, box))) return false;   // never something that is hidden
     const points = linesOf(rec).flat(), step = Math.max(1, Math.floor(points.length / 60)), some = points.filter((_, i) => i % step === 0);
     return some.filter(p => over(toScreen(p))).length >= some.length * 0.75;
   });

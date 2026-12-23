@@ -123,17 +123,20 @@ describe('kept settings', () => {
     expect(t.pens.fountain.sharp).toBe(true); expect(t.pens.brush.size).toBe(5); expect(t.colors.ink).toEqual(T.INK_COLORS);
   });
   it('no favourites stays no favourites, and an empty palette stays empty', () => {
-    const t = T.mend({ favourites: [], colors: { ink: [], marker: ['#ffffff'] } });
-    expect(t.favourites).toEqual([]); expect(t.colors).toEqual({ ink: [], marker: ['#ffffff'] });
+    const t = T.mend({ favourites: [], colors: { ink: [], marker: ['#ffffff'] } } as unknown as Parameters<typeof T.mend>[0]);
+    expect(t.favourites).toEqual([]); expect(t.colors).toEqual({ ink: [], marker: ['#ffffff'], tape: T.TAPE_COLORS });
   });
   it('what a newer version made is left out, and the rest is used', () => {
     const t = T.mend(JSON.parse('{"tool":"crayon","lastPen":"crayon","more":"stamp","pens":{"crayon":{"color":"#123456","size":3},"ball":{"color":"rainbow","size":3},"brush":{"color":"#123456","size":9,"glow":true}},"favourites":[{"pen":"crayon","color":"#123456","size":3},null,{"pen":"brush","color":"#123456","size":9}],"colors":{"ink":["#123456",7,"rainbow"]},"recent":"none"}'));
     expect(t.tool).toBe('ball'); expect(t.more).toBe('brush'); expect(t.pens.ball.color).toBe('#1f1f1f'); expect(t.pens.brush.size).toBe(9);
-    expect(t.lastPen).toBe('ball'); expect(t.favourites.map(f => f.pen)).toEqual(['brush']); expect(t.colors.ink).toEqual(['#123456']); expect(t.recent).toEqual({ ink: [], marker: [] });
+    expect(t.lastPen).toBe('ball'); expect(t.favourites.map(f => f.pen)).toEqual(['brush']); expect(t.colors.ink).toEqual(['#123456']); expect(t.recent).toEqual({ ink: [], marker: [], tape: [] });
+  });
+  it('the tools that are not pens are remembered too', () => {
+    for (const tool of ['tape', 'laser', 'lasso'] as const) { const t = T.mend({ tool, more: tool }); expect(t.tool).toBe(tool); expect(t.more).toBe(tool); }
   });
   it('at most ten favourites', () => { expect(T.mend({ favourites: Array.from({ length: 14 }, (_, i) => ({ pen: 'ball', color: '#123456', size: i + 1 })) }).favourites.length).toBe(10); });
   it('remembers the last colours, each one once', () => {
     T.wrote('ball', '#111111'); T.wrote('brush', '#222222'); T.wrote('ball', '#111111'); T.wrote('marker', '#ffe66b');
-    expect(T.tools().recent).toEqual({ ink: ['#111111', '#222222'], marker: ['#ffe66b'] });
+    expect(T.tools().recent).toEqual({ ink: ['#111111', '#222222'], marker: ['#ffe66b'], tape: [] });
   });
 });

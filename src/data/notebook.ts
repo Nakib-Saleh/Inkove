@@ -155,6 +155,7 @@ export class Notebook {
   /** Shows changes made on another device. They are not added to undo. */
   remote(a: Applied) {
     const puts = a.pages.filter(p => p.notebook === this.id), gone = new Set(a.pagesGone.filter(p => p.notebook === this.id).map(p => p.id));
+    for (const p of a.pages) if (p.notebook !== this.id && this.page(p.id)) gone.add(p.id);   // moved to another notebook
     if (puts.length || gone.size) {
       const all = new Map(this.pages.map(p => [p.id, p]));
       for (const p of puts) all.set(p.id, p);
@@ -203,7 +204,7 @@ export class Notebook {
   async duplicatePage(id: string) {
     const inks = await this.load(id), at = this.pages.findIndex(p => p.id === id);
     if (at < 0) return;
-    const page = { ...this.pages[at], id: newId(), order: this.orderAfter(at) };
+    const { mark: _, ...same } = this.pages[at], page = { ...same, id: newId(), order: this.orderAfter(at) };
     this.insert(page, inks.map(i => new Ink({ ...i.rec, id: newId(), page: page.id })));
     return page;
   }
@@ -243,6 +244,43 @@ export class Notebook {
     const place = (o: number) => this.setPages(this.pages.map(p => p.id === id ? { ...p, order: o } : p));
     place(order);
     this.remember({ undo: () => place(page.order), redo: () => place(order) });
+  }
+  /** Bookmarks a page, gives its bookmark another name, or takes it away. */
+  setMark(id: string, mark: string | undefined) {
+    const old = this.page(id)?.mark;
+    if (!this.page(id) || old === mark) return;
+    const apply = (to: string | undefined) => this.setPages(this.pages.map(p => { if (p.id !== id) return p; const { mark: _, ...rest } = p; return to === undefined ? rest : { ...rest, mark: to }; }));
+    apply(mark);
+    this.remember({ undo: () => apply(old), redo: () => apply(mark), at: { page: id } });
+  }
+  /**
+   * Moves pages into another notebook, after its last page. They stay the same pages, so their ink, their typed text
+   * and links to them stay as they are.
+   */
+  async giveAway(ids: string[], to: string) {
+    const last = (await pagesOf(to)).at(-1)?.order ?? 0, given = this.pages.filter(p => ids.includes(p.id));
+    if (!given.length) return false;
+    const spare: PageRec | null = given.length === this.pages.length ? { ...given[0], id: newId(), slide: undefined, mark: undefined, h: sheetOf(given[0]) } : null;
+    const write = (put: PageRec[], drop: PageRec[]) => save(['pages'], tx => {
+      for (const p of put) void tx.objectStore('pages').put(p);
+      for (const p of drop) void tx.objectStore('pages').delete(p.id);
+    });
+    const give = async () => {
+      if (!await write([...given.map((p, i) => ({ ...p, notebook: to, order: last + 1 + i })), ...(spare ? [spare] : [])], [])) return false;
+      if (spare) this.inks.set(spare.id, []);
+      this.pages = spare ? [spare] : this.pages.filter(p => !ids.includes(p.id));
+      for (const id of ids) this.inks.delete(id);   // it can change there before this is undone
+      this.touch(); this.changed();
+      return true;
+    };
+    const back = () => {
+      this.pages = [...this.pages.filter(p => p.id !== spare?.id), ...given].sort((a, b) => a.order - b.order);
+      void write(given, spare ? [spare] : []);
+      this.touch(); this.changed();
+    };
+    if (!await give()) return false;
+    this.remember({ undo: back, redo: () => void give(), at: { page: given[0].id } });
+    return true;
   }
   /** Changes the paper or the size of pages. What is written stays where it is: outside the page it is hidden, and shows again when there is room. */
   private reshape(ids: string[], change: (p: PageRec) => Partial<PageRec>) {

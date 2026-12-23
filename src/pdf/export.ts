@@ -8,6 +8,7 @@ import { sheetOf, type FileRec, type PageRec, type Paper, type StrokeRec } from 
 import { EDGE, fillPath, gapOf, layered, ownBox, PAPER, rulesOf, shownColor, tintOf } from '../ink/draw';
 import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
+import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import { cutsOf } from './cuts';
 import { addGrain, pencilShape } from './pencil';
@@ -89,15 +90,16 @@ function inkShapes(inks: Ink[], page: PageRec, area: Box, grain: Set<number>) {
     if (rec.pen === 'pencil') { out.push(pencilShape(ink, rgb(shownColor(rec.color, page.paper.color)), () => new Shape(), s => s.out.join('\n'), grain)); continue; }
     if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
     const shape = new Shape();
-    for (const line of linesOf(rec)) trace(simplify(line, 0.06), rec.shape && line.length === 2 ? 1e4 : 3, shape);
+    if (isTape(rec)) traceTape(rec, shape); else for (const line of linesOf(rec)) trace(simplify(line, 0.06), rec.shape && line.length === 2 ? 1e4 : 3, shape);
     out.push(shape.out.join('\n'), '\nf\n');
   }
   return `${out.join('')}${marker ? 'Q\n' : ''}Q\n`;
 }
 
-export interface Exported { file: Blob; pictures: number }
-/** Makes the PDF. `pictures` counts slides that could only be added as a picture. */
-export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal): Promise<Exported> {
+/** `pictures` counts slides that could only be added as a picture, and `tape` strips of tape, also when they were left out. */
+export interface Exported { file: Blob; pictures: number; tape: number }
+/** Makes the PDF, with the tape or with what is under it. */
+export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal, withTape = true): Promise<Exported> {
   const pages = await pagesOf(notebook), db = await database(), { Util } = await engine();
   const out = await PDFDocument.create(), { context } = out;
   out.setTitle(getItem(notebook)?.title || 'Untitled'); out.setCreator('Inkove'); out.setProducer('Inkove');
@@ -141,11 +143,12 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   const parts: { page: PageRec; from: number; to: number }[] = [];
   for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, (await strokesOf(page.id)).map(r => new Ink(r).box)) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
 
-  let pictures = 0;
+  let pictures = 0, tape = 0;
   for (const [i, { page, from, to }] of parts.entries()) {
     stop.throwIfAborted();
     progress(i, parts.length);
-    const inks = (await strokesOf(page.id)).map(r => new Ink(r)), { slide, w, h } = page, tall = slide ? h : sheetOf(page);
+    const all = await strokesOf(page.id), strips = all.filter(isTape).length, inks = all.filter(r => withTape || !isTape(r)).map(r => new Ink(r)), { slide, w, h } = page, tall = slide ? h : sheetOf(page);
+    tape += strips;
     let sheet = copies.get(page.id), place: Matrix = [POINT, 0, 0, -POINT, 0, (from + tall) * POINT];   // page units to PDF points
     let shapes = '';
     if (slide && sheet) {
@@ -193,7 +196,7 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   }
   progress(parts.length, parts.length);
   const bytes = await out.save({ objectsPerTick: 200 });
-  return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures };
+  return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures, tape };
 }
 
 /** A slide as a picture, for files that can be shown but not copied from. */

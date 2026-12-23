@@ -5,6 +5,7 @@ import { fill, type Grain } from './pencil';
 import { pictureBox, pictureOf } from './pictures';
 import { edgeOf, isClosed } from './shapes';
 import { hits, type Box, type Path } from './stroke';
+import { allCovered, drawTape, isTape } from './tape';
 
 /** `strong` is for lines that divide the page, and for music staves. */
 export const PAPER: Record<PaperColor, { page: string; rule: string; strong: string }> = {
@@ -126,17 +127,18 @@ function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: S
   ctx.restore();
 }
 
-/** Pictures go under everything, then what shapes are filled with, and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
+/** Pictures go under everything, then what shapes are filled with, and highlighter under the ink, so writing stays crisp, and tape over it all. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
-  const rank = ({ rec }: Ink) => rec.src ? 0 : isFill(rec) ? 1 : rec.pen === 'marker' ? 2 : 3;
+  const rank = ({ rec }: Ink) => rec.src ? 0 : isFill(rec) ? 1 : rec.pen === 'marker' ? 2 : isTape(rec) ? 4 : 3;
   const all = inks.some(i => i.rec.fill) ? inks.flatMap(i => i.rec.fill && i.rec.size && isClosed(i.rec) ? [i.fill, i] : [i]) : inks;
-  return all.some(i => rank(i) < 3) ? [0, 1, 2, 3].flatMap(r => all.filter(i => rank(i) === r)) : all;
+  return all.some(i => rank(i) !== 3) ? [0, 1, 2, 3, 4].flatMap(r => all.filter(i => rank(i) === r)) : all;
 }
 /** Whether new ink can simply be put on top of what is there. Everything else has something above it. */
 export const goesOnTop = (rec: StrokeRec) => rec.pen !== 'marker' && !rec.src && !rec.fill;
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
+  if (isTape(ink.rec)) { drawTape(t.ctx, ink.rec, shownColor(ink.rec.color, paper)); return; }
   if (isFill(ink.rec)) { drawFill(t.ctx, ink.rec, paper); return; }
   if (ink.rec.pen === 'pencil') { fill(t.ctx, ink.shades(t.res), shownColor(ink.rec.color, paper), t.res, t.grain); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';   // a pen that a newer version has is plain ink
@@ -210,6 +212,6 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
     ctx.drawImage(picture, 0, 0, base.width, base.height);
   }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(thumbHeight(page) * res);
-  paint(targetOf(canvas, res, base), page, inks);
+  allCovered(() => paint(targetOf(canvas, res, base), page, inks));
   if (base) base.width = base.height = 0;
 }

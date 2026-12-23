@@ -1,6 +1,6 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { database, filesOfPage, filesOfStrokes, pagesOf, save, SYNCED } from './db';
+import { database, filesOfPage, filesOfStrokes, pagesOf, save, SYNCED, type Tx } from './db';
 import { onRemote } from '../sync/events';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
@@ -132,6 +132,14 @@ export async function addPdfNotebook(title: string, parent: string | null, file:
   return item;
 }
 
+/** Adds a notebook and saves what `fill` writes together with it: either all of it, or nothing. */
+export async function addNotebook(title: string, parent: string | null, paper: Paper, fill: (tx: Tx, id: string) => void) {
+  const now = Date.now(), item: Item = { id: newId(), kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper };
+  if (!await save(['items', 'pages', 'strokes', 'boxes'], tx => { void tx.objectStore('items').put(item); fill(tx, item.id); })) return null;
+  items.set(item.id, item);
+  changed();
+  return item;
+}
 /** Adds imported pages with their pictures. Either all of them are saved, or nothing. */
 export async function addPages(made: { item: Item; doc: DocRec; text: TextRec }[], files: FileRec[], folders: Item[] = []) {
   const ok = await save(['items', 'docs', 'texts', 'files'], tx => {

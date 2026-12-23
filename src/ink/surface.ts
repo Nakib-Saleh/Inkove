@@ -22,9 +22,12 @@ import { scribbled, Shaping } from './shaping';
 import { grow, hits, join, newBox, outline, Stroke, type Box } from './stroke';
 import { Taps } from './taps';
 import { clip, setClip } from './clipboard';
+import { study } from './extras';
+import { linkAt, linkOf, linksOf, signLinks } from './links';
 import { felt, LivePencil } from './pencil';
 import { firstSize, loadPicture, onPictures, pictureStroke } from './pictures';
 import { colorAt, pixelOf } from './take';
+import { flipTape, freshTape, isPeeled, onTape, overTape, tapeAt, tapeIn, tapesOf } from './tape';
 import { eraserLifted, isPen, onTools, takingColor, tookColor, tools, wrote, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
@@ -65,11 +68,13 @@ interface Gesture {
   turns?: boolean; again?: boolean;            // swiping to another page, and doing so while the last one was still coming in
 }
 
-/** `ink` is false when only pictures are chosen, which have no colour. `fill` is there with a closed shape: '' is no fill, null is several. */
-export interface Selection { count: number; color: string | null; ink: boolean; fill?: string | null; rect: { x: number; y: number; w: number; h: number } }
+/** `ink` is false when only pictures are chosen, which have no colour. `fill` is there with a closed shape: '' is no fill, null is several. `link` is where all of it goes, when tapped. */
+export interface Selection { count: number; color: string | null; ink: boolean; fill?: string | null; link?: string; rect: { x: number; y: number; w: number; h: number } }
 /** Words selected on a slide. */
 export interface Words { text: string; rect: Selection['rect'] }
-export interface SurfaceState { page: number; pages: number; scale: number; fit: boolean; selection: Selection | null; words: Words | null; clipboard: boolean }
+export interface SurfaceState { page: number; pages: number; scale: number; fit: boolean; selection: Selection | null; words: Words | null; clipboard: boolean; tape: boolean }
+/** A page, and how far it is scrolled. Its top when `offset` is missing. */
+interface Spot { page: string; offset?: number }
 /** A place where searched words were found. */
 export interface Hit { page: string; boxes: Box[] }
 
@@ -97,6 +102,8 @@ export class Surface {
   private detailDue = true;
   private live: { id: number; action: Action; pen: boolean } | null = null;
   private lastPen = -1e9;
+  private wrote = -1e9;            // when the pen last wrote something
+  private calm = true;             // nothing moved when the finger landed, and it is alone
   /** In read mode the pen and the mouse move the pages like a finger, and nothing is written. */
   private reads = false;
   /** The pen that is moving the pages in read mode: fingers that touch meanwhile are a resting hand. */
@@ -126,6 +133,8 @@ export class Surface {
   private hits = new Map<string, { hit: Hit; now: boolean }[]>();
   /** Called when the text tool is used on a page without text. */
   noText = () => {};
+  /** Called when a link in the handwriting is tapped. */
+  openLink = (_to: string) => {};
   /** Called when two fingers (undo) or three (redo) tapped the page. */
   tapped = (_fingers: number) => {};
   private taps = new Taps(n => { if (!this.reads && tools().writing.taps) this.tapped(n); });
@@ -139,7 +148,7 @@ export class Surface {
   private goal: View = this.view; // where the page that is coming in will be
   private burst = { at: -1e9, pull: 0, turned: false, top: false, bottom: false };   // wheel movements that belong together
 
-  constructor(private host: HTMLElement, private doc: Notebook, private tell: (s: SurfaceState) => void, start?: { page: string; offset: number } | null, addPage?: HTMLElement, sideways = false) {
+  constructor(private host: HTMLElement, private doc: Notebook, private tell: (s: SurfaceState) => void, start?: Spot | null, addPage?: HTMLElement, sideways = false) {
     this.sideways = sideways;
     this.world.className = 'world';
     this.end.className = 'world-end';
@@ -163,6 +172,10 @@ export class Surface {
     document.addEventListener('visibilitychange', hidden); this.stops.push(() => document.removeEventListener('visibilitychange', hidden));
     on('contextmenu', e => e.preventDefault());
 
+    tapeIn(doc.id);
+    this.stops.push(() => tapeIn(''), onTape(ids => {
+      for (const v of this.views) for (const i of tapesOf(this.doc.ink(v.page.id) ?? [])) if (!ids || ids.includes(i.rec.id)) this.inkChanged({ page: v.page.id, box: i.box });
+    }));
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
     this.stops.push(() => { doc.onInk.delete(this.inkChanged); doc.onChange.delete(this.pagesChanged); });
     this.stops.push(onPictures(() => {   // a picture that was still loading is there now
@@ -260,6 +273,7 @@ export class Surface {
       }
       this.divide(v);
       v.el.style.background = PAPER[page.paper.color].page;
+      if (page.mark === undefined) delete v.el.dataset.mark; else v.el.dataset.mark = page.mark;
       v.top = top; top += page.h + GAP;
       return v;
     });
@@ -364,6 +378,7 @@ export class Surface {
     const next: SurfaceState = {
       page, pages: this.views.length, scale: Math.round(s / this.fitScale() * 100) / 100, fit: this.fitting,
       selection: this.selectionState(), words: this.wordsState(), clipboard: clip().length > 0,
+      tape: this.shown().some(v => tapesOf(this.doc.ink(v.page.id) ?? []).length > 0),
     };
     const key = JSON.stringify(next);
     if (key !== this.state) { this.state = key; this.tell(next); }
@@ -475,6 +490,7 @@ export class Surface {
         this.placeStrip(v, strip);
         v.el.prepend(canvas);
         if (old) { old.remove(); free(old); }
+        this.sign(v); this.report();
       },
     };
   }
@@ -539,15 +555,21 @@ export class Surface {
       const all = new Set(inks);
       if (!this.selected.inks.every(i => all.has(i))) this.select(null);
     }
+    this.sign(v);
     this.schedule();
   };
+  /** Shows which handwriting is a link. */
+  private sign(v: PageView) {
+    const { w, h } = v.page, part = (a: number, all: number) => `${a / all * 100}%`;
+    signLinks(v.el, linksOf(this.doc.ink(v.page.id) ?? [], i => i), b => ({ left: part(b.x0, w), top: part(b.y0, h), width: part(b.x1 - b.x0, w), height: part(b.y1 - b.y0, h) }));
+  }
   /** Returns false when a slide's picture is not ready, so that the page has to be drawn again later. */
   private repaint(v: PageView, box: Box | null, added?: Ink[]) {
     const inks = this.doc.ink(v.page.id);
     let complete = true;
     if (!inks) return false;
-    // New ink goes on top of the picture. Highlighter and fills belong under the ink, so those need a repaint.
-    const quick = added?.every(i => goesOnTop(i.rec));
+    // New ink goes on top of the picture. Highlighter and fills belong under the ink, and tape over it, so those need a repaint.
+    const quick = added?.every(i => goesOnTop(i.rec) && (i.rec.pen === 'tape' || !tapesOf(inks).some(t => hits(t.box, i.box))));
     for (const t of this.targets(v)) {
       if (!quick && v.page.slide && !t.base) { complete = false; continue; }
       if (!quick) { paint(t, v.page, inks, box, this.lifted ?? undefined); continue; }
@@ -584,7 +606,7 @@ export class Surface {
     const v = this.sideways ? this.views[this.now] : this.shown()[0];
     return v ? { page: v.page.id, offset: (this.view.ty + v.top * this.view.s) / this.view.s } : null;
   }
-  private goBack(at: { page: string; offset: number } | null) {
+  private goBack(at: Spot | null) {
     const v = at && this.views.find(p => p.page.id === at.page);
     if (this.sideways) {
       if (v) this.now = this.views.indexOf(v);
@@ -592,8 +614,10 @@ export class Surface {
       const s = this.fitting ? this.fitScale() : this.view.s;   // pages can differ in size
       if (s !== this.S) { this.view.s = this.S = s; this.layout(); }
     }
-    if (v) this.view.ty = (at.offset - v.top) * this.view.s;
+    if (v) this.view.ty = at.offset === undefined ? this.above - v.top * this.view.s : (at.offset - v.top) * this.view.s;
   }
+  /** Goes straight to a place, for links and the way back from them. */
+  jumpTo(at: Spot) { this.stopMotion(); this.goBack(at); this.apply(); this.rest(); }
   goTo(index: number) {
     if (this.sideways) { this.turn(index); return; }
     const v = this.views[Math.max(0, Math.min(this.views.length - 1, index))];
@@ -629,6 +653,8 @@ export class Surface {
     };
     this.motion = requestAnimationFrame(step);
   }
+  /** The pen is down or was a moment ago, so what touches a button now is a resting hand. */
+  get writing() { return !!this.live || performance.now() - this.lastPen < PALM_MS; }
   /** Movement has ended: make everything sharp again. */
   private rest() {
     if (Math.abs(this.view.s / this.fitScale() - 1) < 0.04 && !this.fitting) return this.fit();
@@ -795,12 +821,13 @@ export class Surface {
     const w = this.early;
     if (!w || w.id !== e.pointerId) return;
     if (this.live || e.timeStamp - w.t > FLICK_MS || Math.max(e.width, e.height) > FINGER) { this.early = null; return; }
-    if (Math.hypot(e.clientX - w.x, e.clientY - w.y) > 22) { this.early = null; this.takeFinger(e); }
+    if (Math.hypot(e.clientX - w.x, e.clientY - w.y) > 22) { this.early = null; this.takeFinger(e); this.calm = false; }
   }
   private takeFinger(e: PointerEvent) {
     if (this.gesture?.turns && !this.stopTurn()) return;
     this.host.setPointerCapture(e.pointerId);
     this.locate();
+    this.calm = !this.motion && !this.fingers.size && e.width < 60;   // stopping the pages, two fingers or a resting hand is not a tap
     this.stopMotion();
     this.fingers.set(e.pointerId, { x: e.clientX - this.left, y: e.clientY - this.topEdge });
     this.startGesture(this.gesture ?? { from: { ...this.view }, began: e.timeStamp, moved: false });
@@ -833,9 +860,11 @@ export class Surface {
   private fingerUp(e: PointerEvent, cancelled: boolean) {
     const g = this.gesture;
     if (!this.fingers.delete(e.pointerId) || !g) return;
-    if (takingColor() && !g.moved && !cancelled) this.takeColor(this.at(e));
+    const took = takingColor() && !g.moved && !cancelled;
+    if (took) this.takeColor(this.at(e));
     if (this.fingers.size) { this.startGesture(g); return; }
     this.gesture = null;
+    if (!g.moved && this.calm && !took && !cancelled && e.timeStamp - g.began < 400) this.open(this.at(e));
     if (g.turns || (this.loose && !g.moved)) { this.endSwipe(g, e, cancelled); return; }
     if (!g.moved) { this.schedule(); return; }
     const last = g.trail[g.trail.length - 1], first = g.trail.find(p => last.t - p.t < 90), dt = last && first ? last.t - first.t : 0;
@@ -920,6 +949,7 @@ export class Surface {
     const { action } = this.live;
     this.live = null;
     this.slides.pen(false);
+    this.wrote = e.timeStamp;
     action.end(cancelled);
     this.schedule();
   }
@@ -943,8 +973,57 @@ export class Surface {
       this.select(null);
     }
     const v = this.pageAt(p.y);
+    if (v && tool !== 'eraser' && this.under(v, p, e.pointerType === 'mouse')) return this.tapOr(v, p, e, tool);
+    return this.begin(v, p, e, tool);
+  }
+  private begin(v: PageView | undefined, p: Point, e: PointerEvent, tool: Tool): Action | null {
+    if (tool === 'laser') return study()?.point(this.host, e) ?? null;
     if (!v || Math.abs(p.x - this.view.tx - v.mid * this.S) > v.page.w * this.S / 2 + 40) return null;
+    if (tool === 'tape') return this.stick(v, e);
     return tool === 'eraser' ? this.erase(p, e.button !== 5) : tool === 'lasso' ? this.lasso(v, p) : tool === 'text' ? this.pickWords(v, p) : isPen(tool) ? this.write(v, tool, e) : null;
+  }
+  /** Tape or a link at a place on the screen, if there is one. */
+  private under(v: PageView, p: Point, links: boolean) {
+    const inks = this.doc.ink(v.page.id);
+    if (!inks) return null;
+    const { x, y } = this.toPage(v)(p), tape = tapeAt(inks, x, y), link = tape || !links ? undefined : linkAt(linksOf(inks, i => i), x, y);
+    return tape ? { tape } : link ? { link } : null;
+  }
+  /** Does this tap belong to something? Then that is opened, and the answer is yes. Whatever else a tap can do has to ask here first. */
+  private open(p: Point) {
+    const v = this.pageAt(p.y), on = v && this.under(v, p, true);
+    if (on?.tape) flipTape(on.tape.rec.id); else if (on?.link) this.openLink(on.link);
+    return !!on;
+  }
+  /** The pen landed on tape, or the mouse on a link. A tap opens it. Once it moves, or right after writing, it is a stroke like any other. */
+  private tapOr(v: PageView, p: Point, e: PointerEvent, tool: Tool): Action {
+    const held: PointerEvent[] = [], tape = this.under(v, p, false)?.tape;
+    const dot = e.pointerType === 'pen' && isPen(tool) && tool !== 'tape' && !!tape && isPeeled(tape.rec.id) && e.timeStamp - this.wrote < 900;
+    let inner: Action | null = null, started = false;
+    const start = () => { started = true; inner = this.begin(v, p, e, tool); if (held.length) inner?.move(held); };
+    if (dot) start();
+    return {
+      move: events => {
+        if (started) { inner?.move(events); return; }
+        held.push(...events);
+        const q = this.at(events[events.length - 1]);
+        if (Math.hypot(q.x - p.x, q.y - p.y) >= 5) start();
+      },
+      end: cancelled => { if (started) inner?.end(cancelled); else if (!cancelled) { this.wrote = -1e9; this.open(p); } },
+    };
+  }
+  /** Puts tape on the page. */
+  private stick(v: PageView, e: PointerEvent): Action | null {
+    const look = tools().pens.tape, place = this.toPage(v), S = this.S;
+    return study()?.tape(e, look, S, v.page.paper.color, {
+      at: m => this.at(m), draw: (box, f) => this.drawWet(box, f, v), clear: () => this.clearWet(),
+      put: line => {
+        const ink = new Ink({ id: newId(), page: v.page.id, order: this.doc.nextOrder(), pen: 'tape', color: look.color, size: look.size, pts: pack(line.map(p => ({ ...place(p), w: p.w / S }))) });
+        freshTape(ink.rec.id);
+        this.doc.change([], [ink]);
+        wrote('tape', look.color);
+      },
+    }) ?? null;
   }
   /** Gives the pen the colour of the stroke at this place, or else of the paper, slide or picture there. */
   private takeColor(p: Point) {
@@ -1040,15 +1119,20 @@ export class Surface {
 
   private erase(start: Point, back = false): Action {
     const { whole, size } = tools().eraser, r = size * Math.min(this.S, 1.6);   // finer when zoomed in
-    const removed = new Set<Ink>(), pieces = new Set<Ink>();
+    const removed = new Set<Ink>(), pieces = new Set<Ink>(), covers = new Map<PageView, Ink[]>();
     let last = start;
     const sweep = (p: Point) => {
       for (const v of this.shown()) {
         const inks = this.doc.ink(v.page.id), place = this.toPage(v), a = place(last), b = place(p);
         const s: Swipe = { ax: a.x, ay: a.y, bx: b.x, by: b.y, r: r / this.S };
         if (!inks || !hits(swipeBox(s), { x0: 0, y0: 0, x1: v.page.w, y1: v.page.h })) continue;
+        // What is hidden under tape is not erased together with the tape: that would delete things unseen.
+        let cover = covers.get(v);
+        if (!cover) covers.set(v, cover = tapesOf(inks).filter(i => !isPeeled(i.rec.id)));
+        const near = cover.filter(i => overTape(i.rec, b.x, b.y, s.r) || overTape(i.rec, a.x, a.y, s.r));
         const gone: Ink[] = [], left: Ink[] = [];
         for (const ink of inks) {
+          if (near.length && ink.rec.pen !== 'tape' && near.some(i => hits(i.box, ink.box))) continue;
           if (!canErase(ink.rec)) continue;
           if (whole) { if (touches(ink, s)) gone.push(ink); continue; }
           const rest = cut(ink, s);
@@ -1120,6 +1204,7 @@ export class Surface {
     if (!r || !this.selected || this.lifted) return null;
     return {
       ...lookOf(this.selected.inks.map(i => i.rec)),
+      link: linkOf(this.selected.inks.map(i => i.rec)),
       rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) },
     };
   }
@@ -1224,6 +1309,13 @@ export class Surface {
     this.select(null);
     this.doc.change(old, []);
   }
+  /** Makes what is chosen a link, or takes the link away. */
+  setLink(link: string | undefined) {
+    if (!this.selected) return;
+    const old = this.selected.inks, next = old.map(i => variant(i, { link }));
+    this.doc.change(old, next);
+    this.select(next);
+  }
   copy() { if (this.selected) { setClip(this.selected.inks); this.report(); } }
   /** Pastes in the middle of the screen, ready to be dragged into place. */
   /** Puts pictures in the middle of the screen, chosen so they can be moved and resized right away. */
@@ -1243,11 +1335,13 @@ export class Surface {
     const box = made.map(i => i.box).reduce(join), within = (at: number, size: number, most: number) => Math.max(0, Math.min(Math.max(0, most - size), at));
     this.place(made, v.page.id, within(middle.x - (box.x1 - box.x0) / 2, box.x1 - box.x0, v.page.w), within(middle.y - (box.y1 - box.y0) / 2, box.y1 - box.y0, v.page.h));
   }
-  paste() {
+  paste(clipboard = clip()) {
     const v = this.pageAt(this.H / 2) ?? this.shown()[0];
-    const clipboard = clip();
     if (!clipboard.length || !v) return;
-    const box = clipboard.map(i => i.box).reduce(join), w = box.x1 - box.x0, h = box.y1 - box.y0;
+    let box = clipboard.map(i => i.box).reduce(join);
+    const k = Math.min(1, v.page.w * 0.96 / (box.x1 - box.x0), v.page.h * 0.96 / (box.y1 - box.y0));   // from a larger page: make it fit
+    if (k < 1) { clipboard = clipboard.map(i => variant(i, { size: i.rec.size * k, pts: moved(i.rec.pts, 0, 0, k) })); box = clipboard.map(i => i.box).reduce(join); }
+    const w = box.x1 - box.x0, h = box.y1 - box.y0;
     const middle = this.toPage(v)({ x: this.W / 2, y: this.H / 2 });
     const within = (at: number, size: number, most: number) => Math.max(0, Math.min(Math.max(0, most - size), at));
     this.place(clipboard, v.page.id, within(middle.x - w / 2, w, v.page.w) - box.x0, within(middle.y - h / 2, h, v.page.h) - box.y0);

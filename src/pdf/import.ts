@@ -2,6 +2,7 @@
 import { addPdfNotebook, lastPaper } from '../data/library';
 import { besideSlide } from '../data/notebook';
 import { idFor, type Item, type PageRec } from '../data/types';
+import { keepOutline, readOutline } from './outline';
 import { engine, makeThumb } from './pdf';
 
 // Every slide gets about the same width, whatever size the file says. Then pens feel the same on all of them.
@@ -29,6 +30,9 @@ export async function importPdf(file: File, parent: string | null, askPassword: 
       pages.push({ w, h, paper, slide: { file: id, page: i, w, h } });
     }
     const cover = await makeThumb(doc, 1).catch(() => null);
-    return await addPdfNotebook(file.name.replace(/\.pdf$/i, '').trim(), parent, { id, name: file.name, data, ...(password !== undefined && { password }) }, pages, cover && { id: `${id}:1`, data: cover });
+    const outline = await readOutline(doc).catch((error: unknown) => { console.error(error); return null; });
+    const item = await addPdfNotebook(file.name.replace(/\.pdf$/i, '').trim(), parent, { id, name: file.name, data, ...(password !== undefined && { password }) }, pages, cover && { id: `${id}:1`, data: cover });
+    if (item && outline) await keepOutline(id, outline);
+    return item;
   } finally { void doc.loadingTask.destroy(); }
 }

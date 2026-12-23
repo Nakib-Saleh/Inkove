@@ -1,14 +1,19 @@
 // The bar next to handwriting chosen with the lasso, in notebooks and on typed pages.
-import { useRef, useState } from 'react';
-import { ClipboardPaste, Copy, CopyPlus, Image, PaintBucket, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { ClipboardPaste, Copy, CopyPlus, Ellipsis, Image, Link, PaintBucket, Sticker, Trash2 } from 'lucide-react';
 import type { StrokeRec } from '../data/types';
 import { copyAsPicture } from '../ink/picture-of';
 import type { Selection } from '../ink/surface';
 import { INK_COLORS, useTools } from '../ink/tools';
-import { IconButton, notify } from './bits';
+import { anchorOf, IconButton, Menu, notify, type Anchor } from './bits';
 import { Swatches } from './Toolbar';
 
-export interface Chosen { duplicate(): void; copy(): void; remove(): void; recolor(color: string): void; refill(fill: string): void; chosenStrokes(): StrokeRec[] }
+export interface Chosen { duplicate(): void; copy(): void; remove(): void; recolor(color: string): void; refill(fill: string): void; chosenStrokes(): StrokeRec[]; setLink(link: string | undefined): void }
+const LinkDialog = lazy(() => import('./LinkDialog'));
+async function keep(strokes: StrokeRec[]) {
+  const { keepSticker } = await import('../data/stickers');
+  if (await keepSticker(strokes)) notify('Saved to your stickers. You find them under "More tools".');
+}
 
 /** Keeps a small bar next to something on the page, and inside its parent, below `top`. */
 export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement | null, half = 130, top = 0) {
@@ -18,7 +23,7 @@ export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement |
 
 export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () => Chosen; top?: number }) {
   const palette = useTools().colors.ink;
-  const [open, setOpen] = useState<'colour' | 'fill' | null>(null), ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState<'colour' | 'fill' | null>(null), [more, setMore] = useState<Anchor | null>(null), [linking, setLinking] = useState(false), ref = useRef<HTMLDivElement>(null);
   const at = nextTo(sel.rect, ref.current?.parentElement, 130, top), up = at.top < sel.rect.y && at.top - top > 190;   // the choices open away from the shape, to see what they do
   return (
     <div ref={ref} className={up ? 'selbar up' : 'selbar'} role="toolbar" aria-label="Selected ink" style={at}>
@@ -26,7 +31,7 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
       {sel.fill !== undefined && <IconButton icon={PaintBucket} label="Fill" pressed={open === 'fill'} onClick={() => setOpen(open === 'fill' ? null : 'fill')} />}
       <IconButton icon={CopyPlus} label="Duplicate" onClick={() => act().duplicate()} />
       <IconButton icon={Copy} label="Copy" onClick={() => act().copy()} />
-      <IconButton icon={Image} label="Copy as picture" onClick={() => void copyAsPicture(act().chosenStrokes()).then(() => notify('Copied as a picture'), e => { console.warn(e); notify('The picture could not be copied.'); })} />
+      <IconButton icon={Ellipsis} label="More actions" pressed={!!more} onClick={e => setMore(more ? null : anchorOf(e.currentTarget))} />
       <IconButton icon={Trash2} label="Delete" onClick={() => act().remove()} />
       {open === 'fill' && sel.fill !== undefined && <div className="under">
         <div className="choice" role="group" aria-label="Fill">{([['', 'No fill'], ['tint', 'See-through'], ['solid', 'Solid']] as const).map(([fill, label]) =>
@@ -34,6 +39,12 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
         {!!sel.fill && sel.fill !== 'tint' && <Swatches colors={palette} value={sel.fill} onPick={c => act().refill(c)} />}
       </div>}
       {sel.ink && open === 'colour' && <div className="under"><Swatches colors={palette} value={sel.color} onPick={c => act().recolor(c)} /></div>}
+      {more && <Menu anchor={more} onClose={() => setMore(null)} items={[
+        { label: 'Save as sticker', icon: Sticker, run: () => void keep(act().chosenStrokes()).catch(console.error) },
+        { label: sel.link ? 'Change the link…' : 'Link to…', icon: Link, run: () => setLinking(true) },
+        { label: 'Copy as picture', icon: Image, run: () => void copyAsPicture(act().chosenStrokes()).then(() => notify('Copied as a picture'), e => { console.warn(e); notify('The picture could not be copied.'); }) },
+      ]} />}
+      {linking && <Suspense fallback={null}><LinkDialog now={sel.link} onPick={to => act().setLink(to)} onClose={() => setLinking(false)} /></Suspense>}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import type { StrokeRec } from '../data/types';
 import { drawInk, goesOnTop, layered } from '../ink/draw';
 import { Ink } from '../ink/ink';
+import { linksOf, signLinks } from '../ink/links';
 import { hits, join, type Box } from '../ink/stroke';
 
 const known = new WeakMap<StrokeRec, Ink>();
@@ -21,8 +22,8 @@ export class Piece {
 
   constructor(parent: HTMLElement) { this.el.className = 'piece'; parent.append(this.el); }
   remove() { this.tiles.forEach(drop); this.el.remove(); }
-  /** Draws it all again at the next `show`: a picture in it has loaded. */
-  refresh() { if (this.strokes.some(s => s.src)) this.shape = ''; }
+  /** Draws it all again at the next `show`: a picture in it has loaded, or its tape was peeled. */
+  refresh(what = (s: StrokeRec) => !!s.src) { if (this.strokes.some(what)) this.shape = ''; }
 
   /** Shows these strokes with their zero point at (x, y) in the parent, k pixels per unit. */
   show(strokes: StrokeRec[], x: number, y: number, k: number, dark: boolean) {
@@ -30,7 +31,8 @@ export class Piece {
     this.el.style.left = `${x}px`; this.el.style.top = `${y}px`;
     const box = boxOf(strokes), old = this.strokes;
     this.strokes = strokes;
-    if (!box) { this.tiles.forEach(drop); this.tiles = []; this.shape = ''; return; }
+    if (!box) { this.tiles.forEach(drop); this.tiles = []; this.shape = ''; signLinks(this.el, [], () => { throw new Error(); }); return; }
+    signLinks(this.el, linksOf(strokes, inkOf), b => ({ left: `${b.x0 * k}px`, top: `${b.y0 * k}px`, width: `${(b.x1 - b.x0) * k}px`, height: `${(b.y1 - b.y0) * k}px` }));
     const low = (v: number) => Math.floor(v / STEP) * STEP, high = (v: number) => Math.ceil(v / STEP) * STEP, whole = { x0: low(box.x0), y0: low(box.y0), x1: high(box.x1), y1: high(box.y1) };
     const shape = [k, dark, devicePixelRatio, whole.x0, whole.y0, whole.x1, whole.y1].join();
     this.k = k; this.dark = dark;

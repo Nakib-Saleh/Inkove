@@ -2,8 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import type { Pen } from '../data/types';
 
-/** `text` selects words on a slide. */
-export type Tool = Pen | 'eraser' | 'lasso' | 'text';
+/** `text` selects words on a slide, and `laser` points at something without writing. */
+export type Tool = Pen | 'eraser' | 'lasso' | 'text' | 'laser';
 /** 0 is off, 1 light (the usual), 2 medium and 3 strong. */
 export type Steady = 0 | 1 | 2 | 3;
 export interface PenLook {
@@ -22,7 +22,7 @@ export interface PenLook {
 }
 /** Favourites from before pens had settings only have a colour and a thickness. */
 export interface Favourite extends Partial<PenLook> { pen: Pen; color: string; size: number }
-type Kind = 'ink' | 'marker';
+type Kind = 'ink' | 'marker' | 'tape';
 /** How shapes are filled when they are made: with a see-through tint, with the colour of the pen, or not. */
 export type NewFill = 'tint' | 'solid' | 'none';
 /** What the pen and the fingers do, from Settings. `needHold` off makes shapes of big lines without holding the pen still. */
@@ -48,21 +48,22 @@ export interface Tools {
 
 export const INK_COLORS = ['#1f1f1f', '#1f3a8a', '#2563eb', '#d92d20', '#15803d', '#ea580c', '#7c3aed', '#6b7280'];
 export const MARKER_COLORS = ['#ffe66b', '#b9f2a1', '#a9dcff', '#ffc2dc', '#ffd0a1', '#d9c8ff'];
+export const TAPE_COLORS = ['#f2b8a0', '#f6d58a', '#b5d8a6', '#a5cbe8', '#cdb8e6', '#c9c5bd'];
 export const SIZES: Record<Pen | 'eraser', number[]> = {
   ball: [0.9, 1.3, 1.8, 2.7, 4.2],
   fountain: [1.1, 1.6, 2.2, 3.2, 5],
   brush: [2, 3.2, 5, 8, 13],
   pencil: [1.1, 1.6, 2.4, 3.6, 6],
   marker: [8, 12, 17, 24, 34],
-  tape: [16, 22, 30],
+  tape: [16, 22, 30, 44, 64],
   eraser: [5, 9, 15, 26],
 };
 
 /** The thinnest and thickest that the slider goes. */
-export const RANGE: Record<Pen, [number, number]> = { ball: [0.5, 9], fountain: [0.6, 12], brush: [1, 30], pencil: [0.6, 14], marker: [4, 60], tape: [8, 60] };
+export const RANGE: Record<Pen, [number, number]> = { ball: [0.5, 9], fountain: [0.6, 12], brush: [1, 30], pencil: [0.6, 14], marker: [4, 60], tape: [8, 80] };
 export const PEN_NAMES: Record<Pen, string> = { ball: 'Ballpoint', fountain: 'Fountain pen', brush: 'Brush pen', pencil: 'Pencil', marker: 'Highlighter', tape: 'Tape' };
 export const MOST_FAVOURITES = 10, MOST_COLORS = 23;
-export const kindOf = (pen: Pen): Kind => pen === 'marker' || pen === 'tape' ? 'marker' : 'ink';
+export const kindOf = (pen: Pen): Kind => pen === 'marker' || pen === 'tape' ? pen : 'ink';
 
 const look = (color: string, size: number, more: Partial<PenLook> = {}): PenLook => ({ color, size, steady: 1, sharp: false, speed: true, tilt: false, straight: false, ...more });
 const START: Tools = {
@@ -76,11 +77,11 @@ const START: Tools = {
   writing: { hold: true, needHold: true, fill: 'tint', scribble: false, taps: true },
   favourites: [{ pen: 'ball', color: '#1f3a8a', size: 1.3 }, { pen: 'ball', color: '#d92d20', size: 1.3 }, { pen: 'marker', color: '#ffe66b', size: 17 }],
   more: 'brush',
-  colors: { ink: INK_COLORS, marker: MARKER_COLORS },
-  recent: { ink: [], marker: [] },
+  colors: { ink: INK_COLORS, marker: MARKER_COLORS, tape: TAPE_COLORS },
+  recent: { ink: [], marker: [], tape: [] },
 };
 /** The tools that are not a pen. */
-const OTHERS: Tool[] = ['eraser', 'lasso', 'text'];
+const OTHERS: Tool[] = ['eraser', 'lasso', 'text', 'laser'];
 /** Old settings lack what is new, and settings from a newer version can hold what this one doesn't know: only what fits is used. */
 export function mend(kept: Partial<Tools>): Tools {
   const known = (t: unknown): t is Pen => typeof t === 'string' && Object.hasOwn(PEN_NAMES, t), list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
@@ -89,7 +90,7 @@ export function mend(kept: Partial<Tools>): Tools {
   const fits = (f: unknown): f is Favourite => { const { pen, color, size } = (f ?? {}) as Favourite; return known(pen) && colors([color]).length === 1 && size > 0; };
   const pens = { ...START.pens };
   for (const pen of Object.keys(pens) as Pen[]) { const p = { ...pens[pen], ...kept.pens?.[pen] }; if (fits({ ...p, pen })) pens[pen] = p; }
-  const both = (of: 'colors' | 'recent'): Record<Kind, string[]> => { const v = kept[of]; return { ink: v?.ink ? colors(v.ink) : START[of].ink, marker: v?.marker ? colors(v.marker) : START[of].marker }; };
+  const both = (of: 'colors' | 'recent'): Record<Kind, string[]> => { const v = kept[of]; return { ink: v?.ink ? colors(v.ink) : START[of].ink, marker: v?.marker ? colors(v.marker) : START[of].marker, tape: v?.tape ? colors(v.tape) : START[of].tape }; };
   return {
     ...START, ...kept, pens, eraser: { ...START.eraser, ...kept.eraser }, lasso: { ...START.lasso, ...kept.lasso }, writing: { ...START.writing, ...kept.writing },
     tool: usable(kept.tool, START.tool), more: usable(kept.more, START.more), lastPen: known(kept.lastPen) ? kept.lastPen : START.lastPen,
