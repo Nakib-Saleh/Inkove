@@ -4,8 +4,8 @@
 .window-sheet { position: absolute; inset: 0; }
 .window-tile { position: absolute; left: 0; right: 0; display: block; overflow: hidden; }
 .window-tile canvas { display: block; }
-.window-note { display: none; margin: 0; padding: 26px 60px 26px 18px; color: var(--soft); font-size: 15px; }
-.window.gone .window-note { display: block; }
+.typed .window-note { display: none; margin: 0; padding: 16px 52px 16px 16px; min-height: 56px; color: var(--soft); font-size: 15px; }
+.typed .window.gone .window-note { display: block; }
 .window.gone .window-paper { background: var(--hover); }
 .window-bar { position: absolute; z-index: 1; top: 0; right: 0; display: flex; justify-content: flex-end; max-width: 100%; }
 /* Small and quiet, but as big to the finger as every other button. */
@@ -18,5 +18,6 @@
 /* In a small window there is only room for the menu, which opens the notebook too. */
 @container (max-width: 250px) { .window-name { display: none; } .window-bar .window-more { margin-left: 0; } .window-bar .window-name + .window-more::before { left: 4px; border-radius: 13px; } }
 .window.gone .window-bar button { color: var(--soft); }
+.window.gone .window-bar { top: 8px; right: 4px; }
 .window.gone .window-bar button::before { background: var(--bg); }
 .typed .window.ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
