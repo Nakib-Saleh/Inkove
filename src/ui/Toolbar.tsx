@@ -1,12 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Brush, ChevronDown, Eraser, Highlighter, Lasso, Pencil, PenLine, PenTool, Plus, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
 import { isPen, PEN_NAMES, sameLook, setPen, setTools, takeColor, useTakingColor, useTools, type Favourite, type Tool } from '../ink/tools';
 import { anchorOf, notify, Popover, type Anchor } from './bits';
 
-// Loaded on its own, right after the toolbar is there, so that the app starts as fast as without it and the menu still opens at once.
-const loadMenu = () => import('./PenOptions');
-const ToolMenu = lazy<(p: { anchor: Anchor; onClose: () => void }) => React.ReactNode>(() => loadMenu().catch((error: unknown) => { console.error(error); notify('Inkove was updated. Reload it to change your pens.'); return { default: () => null }; }));
+// Loaded on its own, right after the toolbar is there, so that the app starts as fast as without it. Not with `lazy`: React would show it a third of a second late.
+let ToolMenu: typeof import('./PenOptions').default | null = null;
+const loadMenu = async () => { ToolMenu = (await import('./PenOptions')).default; };
 
 interface Entry { tool: Tool; label: string; icon: LucideIcon }
 const TOOLS: Entry[] = [
@@ -43,7 +43,10 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
     if (tool !== t.tool || taking) { setTools({ tool }); setOpen(null); return; }
     setOpen(tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
-  useEffect(() => { loadMenu().catch(() => {}); }, []);
+  const wanted = !!open, [, loaded] = useState(false);
+  useEffect(() => {
+    if (!ToolMenu) loadMenu().then(() => loaded(true), (error: unknown) => { console.error(error); if (wanted) notify('This part could not be loaded. Reload Inkove to change your pens.'); });
+  }, [wanted]);
   useEffect(() => {
     if (!taking) return;
     notify('Tap anything on the page to take its colour');
@@ -78,7 +81,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
           <button key={tool} aria-pressed={tool === t.tool} onClick={() => { setTools({ tool, more: tool }); setMore(null); }}><Icon size={18} strokeWidth={1.75} />{label}</button>
         ))}
       </Popover>}
-      {open && <Suspense><ToolMenu anchor={open} onClose={() => setOpen(null)} /></Suspense>}
+      {open && ToolMenu && <ToolMenu anchor={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }

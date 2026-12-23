@@ -52,6 +52,7 @@ const darkest = i => c.js(`(() => { const v = surface.views[0], r = doc.ink(doc.
 t.ok('a part of a pencil line can be erased', await inks() === n + 1 && await compare() < 60, `${n} ${await inks()} ${await compare()}`); await c.key('z', 2);
 
 // A shape made by holding the pencil still has grain too, at the same places before and after it lifts
+await c.click('Pencil');
 { const corners = [[600, 520], [760, 521], [759, 620], [600, 619], [601, 517]], f = u => { const q = u * 4, i = Math.min(3, Math.floor(q)); return [0, 1].map(k => Math.round(corners[i][k] + (corners[i + 1][k] - corners[i][k]) * (q - i))); }, pen = (type, p) => c.mouse(type, ...p, { pointerType: 'pen', force: .12 }), at = [580, 500, 200, 140];
   await pen('mousePressed', f(0)); for (let i = 1; i <= 70; i++) { void pen('mouseMoved', f(i / 70)); await sleep(7); } await sleep(700); const wet = await area(...at); await pen('mouseReleased', f(1)); await sleep(150); await settled(); d = differ(wet, await area(...at)); d = await d;
   const s = await c.js(`(({ rec }) => ({ pen: rec.pen, shape: rec.shape, levels: doc.ink(doc.pages[0].id).at(-1).shades(2).filter(Boolean).length }))(doc.ink(doc.pages[0].id).at(-1))`);
