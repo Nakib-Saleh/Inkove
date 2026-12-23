@@ -1,6 +1,6 @@
 // A finished stroke on a page, and the geometry for erasing and selecting it.
 import { newId, type StrokeRec } from '../data/types';
-import { edgeOf, isClosed, isShape, strands, type Point } from './shapes';
+import { edgeOf, inset, isClosed, isShape, strands, type Point } from './shapes';
 import { grow, hits, newBox, refine, trace, type Box, type LinePoint } from './stroke';
 
 export class Ink {
@@ -35,10 +35,11 @@ export const linesOf = (rec: StrokeRec) => isShape(rec) ? strands(rec) : [unpack
 const parts = new WeakMap<StrokeRec, [StrokeRec, StrokeRec]>();
 /** Whether this is only the fill of a shape, without its line. */
 export const isFill = (rec: StrokeRec) => !!rec.fill && !rec.size;
-/** A filled shape as its fill alone, which has no thickness, and its line alone. */
+/** A filled shape as its fill alone, which has no thickness, and its line alone. The wide line of a highlighter
+ *  is see-through too, so its fill stays inside it: where they overlap would be darker. */
 export function partsOf(rec: StrokeRec) {
   let p = parts.get(rec);
-  if (!p) parts.set(rec, p = [{ ...rec, size: 0 }, { ...rec, fill: undefined }]);
+  if (!p) parts.set(rec, p = [{ ...rec, size: 0, ...(rec.pen === 'marker' && { pts: inset(rec, rec.size / 2) }) }, { ...rec, fill: undefined }]);
   return p;
 }
 

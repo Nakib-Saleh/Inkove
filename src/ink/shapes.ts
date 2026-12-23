@@ -305,7 +305,7 @@ function diamond(p: Point[]): Point[] | null {
 /** An oval, from the four corners of the box around it, as a line that ends where it began. */
 function dense(p: Point[]): Point[] {
   const c = mid(p[0], p[2]), ax = (p[1].x - p[0].x) / 2, ay = (p[1].y - p[0].y) / 2, bx = (p[3].x - p[0].x) / 2, by = (p[3].y - p[0].y) / 2;
-  const n = Math.max(24, Math.min(120, Math.round(Math.hypot(ax, ay, bx, by) / 2.2))), out: Point[] = [];
+  const n = 4 * Math.max(6, Math.min(30, Math.round(Math.hypot(ax, ay, bx, by) / 9))), out: Point[] = [];
   for (let i = 0; i <= n; i++) { const t = i / n * Math.PI * 2, s = Math.sin(t), k = Math.cos(t); out.push({ x: c.x + ax * k + bx * s, y: c.y + ay * k + by * s }); }
   return out;
 }
@@ -317,6 +317,19 @@ export const isClosed = (r: Pick<StrokeRec, 'shape' | 'pts' | 'src'>) => !r.src 
 
 /** The edge of a closed shape, for filling it and for what is inside. */
 export const edgeOf = (r: Pick<StrokeRec, 'shape' | 'pts'>): Point[] => r.shape === 'ellipse' ? dense(corners(r)) : corners(r);
+
+/** The corners of a closed shape, moved inwards by this much. None are left when it is too small for that. */
+export function inset(r: Pick<StrokeRec, 'shape' | 'pts'>, by: number): Float32Array {
+  const p = corners(r), n = p.length, area = (q: Point[]) => q.reduce((s, a, i) => { const b = q[(i + 1) % n]; return s + a.x * b.y - b.x * a.y; }, 0), side = Math.sign(area(p)) || 1;
+  const out = p.map((b, i) => {
+    const a = p[(i + n - 1) % n], c = p[(i + 1) % n], l = dist(a, b) || 1, m = dist(b, c) || 1;
+    const u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l }, v = { x: (c.x - b.x) / m, y: (c.y - b.y) / m }, turn = 1 + u.x * v.x + u.y * v.y;
+    return turn < 0.05 ? b : { x: b.x - side * (u.y + v.y) * by / turn, y: b.y + side * (u.x + v.x) * by / turn };
+  });
+  // A side that points the other way now has nothing left inside it
+  const gone = out.some((a, i) => { const b = out[(i + 1) % n], c = p[i], d = p[(i + 1) % n]; return (b.x - a.x) * (d.x - c.x) + (b.y - a.y) * (d.y - c.y) <= 0; });
+  return Float32Array.from(gone ? p.flatMap(() => [p[0].x, p[0].y, 0]) : out.flatMap(q => [q.x, q.y, 0]));
+}
 
 /** The lines a shape is drawn with. Every one is either straight, with two points, or a smooth curve. */
 export function strands(r: Pick<StrokeRec, 'shape' | 'pts'>): LinePoint[][] {

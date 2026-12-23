@@ -1,6 +1,6 @@
 // Draw and hold: rough strokes that must become shapes, and writing that must stay as it is.
 import { describe, expect, it } from 'vitest';
-import { coverOf, edgeOf, isBox, isScribble, recognise, reshape, strands, type Found, type Point } from '../src/ink/shapes';
+import { coverOf, edgeOf, inset, isBox, isScribble, recognise, reshape, strands, type Found, type Point } from '../src/ink/shapes';
 import { pack } from '../src/ink/ink';
 
 /** The same numbers every time. */
@@ -190,5 +190,18 @@ describe('scribble to erase', () => {
     const over = coverOf(byHand(zig(120, 40, 10), 80, 3).map(q => ({ x: q.x - 500, y: q.y - 500 })));
     expect(over({ x: 60, y: 20 })).toBe(true); expect(over({ x: 100, y: 30 })).toBe(true);
     expect(over({ x: 60, y: 70 })).toBe(false); expect(over({ x: 150, y: 20 })).toBe(false);
+  });
+});
+
+describe('the fill of a highlighter shape', () => {
+  const flat = (...p: [number, number][]) => Float32Array.from(p.flatMap(([x, y]) => [x, y, 10]));
+  const xy = (p: Float32Array) => Array.from(p).filter((_, i) => i % 3 < 2).map(v => Math.round(v * 100) / 100);
+  it('stays inside the line, whichever way round it was drawn', () => {
+    expect(xy(inset({ shape: 'polygon', pts: flat([0, 0], [100, 0], [100, 60], [0, 60]) }, 5))).toEqual([5, 5, 95, 5, 95, 55, 5, 55]);
+    expect(xy(inset({ shape: 'polygon', pts: flat([0, 0], [0, 60], [100, 60], [100, 0]) }, 5))).toEqual([5, 5, 5, 55, 95, 55, 95, 5]);
+    expect(xy(inset({ shape: 'ellipse', pts: flat([0, 0], [80, 0], [80, 80], [0, 80]) }, 10))).toEqual([10, 10, 70, 10, 70, 70, 10, 70]);
+  });
+  it('is gone when the line covers it all', () => {
+    expect(new Set(xy(inset({ shape: 'polygon', pts: flat([0, 0], [100, 0], [100, 8], [0, 8]) }, 5)))).toEqual(new Set([0]));
   });
 });

@@ -36,5 +36,6 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
   );
 }
 
-export const PasteButton = ({ onPaste, top = 12 }: { onPaste: () => void; top?: number }) =>
-  <button className="paste" style={{ top }} onClick={onPaste}><ClipboardPaste size={17} strokeWidth={1.75} />Paste</button>;
+/** At the bottom, where the menus of the toolbar don't cover it. On a typed page the toolbar is there, and it goes to the top. */
+export const PasteButton = ({ onPaste, top }: { onPaste: () => void; top?: number }) =>
+  <button className="paste" style={top === undefined ? undefined : { top, bottom: 'auto' }} onClick={onPaste}><ClipboardPaste size={17} strokeWidth={1.75} />Paste</button>;
