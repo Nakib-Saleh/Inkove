@@ -82,6 +82,12 @@ await c.click('Database actions'); await c.click('Export as Markdown'); await c.
 await c.js(`location.hash = '#/'`); await sleep(300); await c.click('New database'); await c.until(`document.querySelector('.base-full .base-table')`, 'a new one'); await sleep(150); await c.type('Books'); await c.key('Enter'); await sleep(100); await c.js(`location.hash = '#/'`); await sleep(300); await c.shot('base-12-library.png');
 await is('the library shows databases and pages, not rows', c.js(`[...document.querySelectorAll('.books li')].map(l => l.querySelector('p strong').textContent)`), ['Autumn term', 'Books']);
 
+/* ---------- a version from a newer Inkove ---------- */
+await c.js(`location.hash = '#/page/${page}'`); await c.until(`window.page?.id === '${page}' && document.querySelector('.base-block .base-table')`, 'the page'); await sleep(200);
+await c.js(`page.focus()`); await c.type('typed just now'); await c.js(`window.before = page; page.remote({ doc: { type: 'doc', content: [{ type: 'from_the_future' }] }, jots: [] }, 'later.other')`);
+await c.until(`window.page !== window.before && window.page.id === '${page}'`, 'the page opened again'); await sleep(200);
+t.ok('blocks it does not know are never saved over, and what was typed stays', (await c.js('page.view.state.doc.textContent')).includes('typed just now'), await doc());
+
 /* ---------- small and dark ---------- */
 const size = async (width, height) => { await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false }); await sleep(300); };
 const wide = () => c.js(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.base-bar, .base-top, .topbar')].every(e => e.getBoundingClientRect().right <= innerWidth + 1)`);

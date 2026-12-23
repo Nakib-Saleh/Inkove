@@ -27,13 +27,13 @@ export interface ViewProps {
 }
 const widthOf = (f: Field) => f.width ?? (f.id === NAME ? WIDE : f.kind === 'check' ? 110 : USUAL);
 
-/** The part of a long list that is near the screen, in steps of 8 rows. */
+/** The part of a long list that is near the screen, in steps of 4 rows. */
 function useNear(body: RefObject<HTMLElement | null>, scroller: HTMLElement, count: number) {
   const [near, setNear] = useState<[number, number]>([0, 24]);
   useLayoutEffect(() => {
     const look = () => {
       const s = scroller.getBoundingClientRect(), top = body.current!.getBoundingClientRect().top, extra = Math.max(400, s.height * 0.8);
-      const from = Math.max(0, Math.floor((s.top - extra - top) / ROW / 8) * 8), to = Math.max(0, Math.min(count, Math.ceil((s.bottom + extra - top) / ROW / 8) * 8));
+      const from = Math.max(0, Math.floor((s.top - extra - top) / ROW / 4) * 4), to = Math.max(0, Math.min(count, Math.ceil((s.bottom + extra - top) / ROW / 4) * 4));
       setNear(n => n[0] === from && n[1] === to ? n : [from, to]);
     };
     look();
