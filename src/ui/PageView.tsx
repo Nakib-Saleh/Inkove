@@ -22,7 +22,7 @@ import { InkLayer, type PadAt } from '../text/ink-layer';
 import { jotsOf } from '../text/jots';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
-import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
 import { DeskButton } from './Desk';
@@ -40,7 +40,7 @@ import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
 import { openLink, openTarget } from './follow';
 
-const Stickers = lazy(() => import('./Stickers'));
+const Stickers = part(() => import('./Stickers'));
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: null, chosen: null, math: null, table: null };
 

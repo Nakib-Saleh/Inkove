@@ -1,5 +1,5 @@
 // Small building blocks shared by every screen: menus, dialogs and short messages.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 
@@ -121,6 +121,21 @@ function Question({ ask: a }: { ask: Ask }) {
       </form>
     </Dialog>
   );
+}
+
+/**
+ * A part of the app that is only loaded when it is needed. After an update its file can be gone. Then a message says so,
+ * and everything else stays on the screen.
+ */
+export const part = <T extends ComponentType<any>>(load: () => Promise<{ default: T }>) => lazy(() => load().catch((error: unknown) => { console.error(error); return { default: Gone as unknown as T }; }));
+/** `first` is where a tap asked for typed text: every tap gets the message. */
+function Gone({ onClose, first }: { onClose?: () => void; first?: unknown }) {
+  useEffect(() => {
+    notify('This part could not be loaded. Reload Inkove and try again.', { label: 'Reload', run: () => location.reload() }, 'problem');
+    (document.activeElement as HTMLElement | null)?.blur();   // a hidden field may be keeping the keyboard open for it
+    onClose?.();
+  }, [first]);
+  return null;
 }
 
 /** "Today", "Yesterday" or a date. */

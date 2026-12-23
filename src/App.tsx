@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft, FileUp, PanelLeft } from 'lucide-react';
 import { folderOf, getItem } from './data/library';
 import { cameFrom, SCREENS, useRoute, type Route } from './route';
-import { IconButton, Overlays } from './ui/bits';
+import { IconButton, Overlays, part } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { nameOf } from './ui/items';
 import { NotebookView } from './ui/NotebookView';
@@ -21,7 +21,7 @@ const BaseView = lazy(() => import('./base/BaseView').catch((error: unknown) => 
 /** Shown when a part of the app is gone because a newer version has replaced it. */
 const Updated = () => <div className="page"><div className="empty"><p>Inkove was updated. Reload it to open your pages.</p><button className="solid" onClick={() => location.reload()}>Reload</button></div></div>;
 
-const Templates = lazy(() => import('./ui/TemplateBox'));
+const Templates = part(() => import('./ui/TemplateBox'));
 
 /** Lets PDFs and Markdown files be dropped anywhere in the window. */
 function DropZone({ route }: { route: Route }) {

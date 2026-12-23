@@ -1,11 +1,11 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Bookmark, BookmarkPlus, BookmarkX, Check, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
-import { anchorOf, count, IconButton, Menu, notify, type Anchor } from './bits';
+import { anchorOf, count, IconButton, Menu, notify, part, type Anchor } from './bits';
 import { PageThumb } from './Thumb';
 
-const loadContents = () => import('./Contents'), Contents = lazy(loadContents), SendPages = lazy(() => import('./SendPages'));
+const loadContents = () => import('./Contents'), Contents = part(loadContents), SendPages = part(() => import('./SendPages'));
 export type PagesTab = 'pages' | 'contents';
 /** The part that was open last. */
 export const lastTab = (): PagesTab => localStorage.getItem('pages-tab') === 'contents' ? 'contents' : 'pages';

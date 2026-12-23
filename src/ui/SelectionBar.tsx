@@ -1,15 +1,15 @@
 // The bar next to handwriting chosen with the lasso, in notebooks and on typed pages.
-import { lazy, Suspense, useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { ClipboardPaste, Copy, CopyPlus, Ellipsis, Image, Link, PaintBucket, Sticker, Trash2 } from 'lucide-react';
 import type { StrokeRec } from '../data/types';
 import { copyAsPicture } from '../ink/picture-of';
 import type { Selection } from '../ink/surface';
 import { INK_COLORS, useTools } from '../ink/tools';
-import { anchorOf, IconButton, Menu, notify, type Anchor } from './bits';
+import { anchorOf, IconButton, Menu, notify, part, type Anchor } from './bits';
 import { Swatches } from './Toolbar';
 
 export interface Chosen { duplicate(): void; copy(): void; remove(): void; recolor(color: string): void; refill(fill: string): void; chosenStrokes(): StrokeRec[]; setLink(link: string | undefined): void }
-const LinkDialog = lazy(() => import('./LinkDialog'));
+const LinkDialog = part(() => import('./LinkDialog'));
 async function keep(all: StrokeRec[]) {
   const strokes = all.filter(s => !s.typed);   // stickers are made of ink and pictures
   const { keepSticker } = await import('../data/stickers');

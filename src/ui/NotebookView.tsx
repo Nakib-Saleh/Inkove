@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
+import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
 import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
 import { database } from '../data/db';
@@ -9,7 +9,7 @@ import { Notebook } from '../data/notebook';
 import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState, type TapAt } from '../ink/surface';
-import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
 import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
@@ -24,10 +24,10 @@ import type { TextUndo } from './Typing';
 import { instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
-const Stickers = lazy(() => import('./Stickers'));
+const Stickers = part(() => import('./Stickers'));
 
-const PaperMenu = lazy(() => import('./PaperMenu'));
-const Typing = lazy(() => import('./Typing'));
+const PaperMenu = part(() => import('./PaperMenu'));
+const Typing = part(() => import('./Typing'));
 /** iPadOS only opens its keyboard within a tap. So while typing still has to be loaded, a hidden field keeps the keyboard open, and what is typed already. */
 function holdKeyboard() {
   const field = Object.assign(document.createElement('textarea'), { ariaHidden: 'true' });
