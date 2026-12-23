@@ -47,6 +47,7 @@ const ROOM = 64;             // empty space kept under handwriting in a block, f
 const LANE = 420;            // the paper beside the text is this many units wide on every screen
 const MIN_ROOM = 40;         // the least room the pen makes between two paragraphs
 const FULL = 720;            // how wide the text is on a wide screen (text.css): what is put in is made for that, and shown smaller where the text is narrower
+const MANY = 40;             // with more marks than this on a page, only those near the screen are measured after a change
 const SMALL = 0.42, SMALL_TALL = 170, SMALL_PAD = 8;
 const PAD_BAR = 44;
 
@@ -95,6 +96,16 @@ export class InkLayer {
   private wetBox: Box | null = null;
   private left = 0; private top = 0; private dpr = 1;
   private areas: Area[] = [];
+  /** Where the page was scrolled to when handwriting far from the screen was last left out, or null when all of it is measured. */
+  private skipped: number | null = null;
+  /**
+   * On a page with many marks: where they are in the block of the page they are in, as they were last measured. Kept while the block stays the
+   * same and as wide, so that typing in one block does not measure the marks in the others again. All are measured again when anything else may
+   * have moved them, and a moment after kept places were used.
+   */
+  private spots = new WeakMap<Node, { w: number; at: Map<string, Point> }>();
+  private kept = false;
+  private settle = 0;
   private pieces = new Map<string, Piece>();
   private live: { id: number; action: Action; pen: boolean } | null = null;
   private lastPen = -1e9;
@@ -244,7 +255,7 @@ export class InkLayer {
           update: (_, old) => {
             // The line typed in stays where it was on the screen when room above it closed.
             if (this.steady) { const { pos, top } = this.steady; this.steady = null; if (pos <= view.state.doc.content.size) this.scroller.scrollTop += view.coordsAtPos(pos).top - top; }
-            if (old.doc !== view.state.doc || jotsOf(old) !== jotsOf(view.state)) this.render();
+            if (old.doc !== view.state.doc || jotsOf(old) !== jotsOf(view.state)) this.render(true);
           },
         };
       },
@@ -274,7 +285,7 @@ export class InkLayer {
   }
   destroy() {
     this.live?.action.end(true); this.live = null; setPenDown(false);
-    cancelAnimationFrame(this.frame); this.taps.stop();
+    cancelAnimationFrame(this.frame); clearTimeout(this.settle); this.taps.stop();
     this.stops.forEach(f => f());
     this.pieces.forEach(p => p.remove()); this.windows.destroy();
     this.wet.width = this.wet.height = 0; this.wet.remove(); this.ink.remove(); this.under.remove();
@@ -297,7 +308,7 @@ export class InkLayer {
     const b = boxOf(strokes), o = this.origin(a);
     return b && { x0: o.x + b.x0 * a.k, y0: o.y + b.y0 * a.k, x1: o.x + b.x1 * a.k, y1: o.y + b.y1 * a.k };
   }
-  private find(): Area[] {
+  private find(keep = false): Area[] {
     const out: Area[] = [], { view, ink } = this, { doc } = view.state, taken = new Map<string, number>();
     const unique = (key: string) => { const c = (taken.get(key) ?? 0) + 1; taken.set(key, c); return c > 1 ? `${key}#${c}` : key; };   // copies have the same id
     doc.descendants((node, pos) => {
@@ -318,12 +329,33 @@ export class InkLayer {
       out.push({ key: unique(id), kind: 'small', on: ink, ...this.toLayer(r.left + (SMALL_PAD - box.x0 * k) * f, r.top + (SMALL_PAD - box.y0 * k) * f), k: k * f, strokes: strokes.map(bolder), pos, h });
       return false;
     });
-    const beside: { a: Area; b: Box }[] = [], lane = this.lane?.getBoundingClientRect();
-    for (const jot of jotsOf(view.state)) {
-      const line = this.lineRect(jot), b = boxOf(jot.strokes);
+    const beside: { a: Area; b: Box }[] = [], lane = this.lane?.getBoundingClientRect(), jots = jotsOf(view.state), tops: number[] = [];
+    doc.forEach((_, at) => tops.push(at));
+    const many = jots.length > MANY, near = many ? this.nearby(tops) : null, boxes = new Map<number, DOMRect | null>();
+    this.skipped = near && this.scroller.scrollTop; this.kept = false;
+    const topBox = (i: number) => { let r = boxes.get(i); if (r === undefined) { const dom = view.nodeDOM(tops[i]); boxes.set(i, r = dom instanceof HTMLElement ? dom.getBoundingClientRect() : null); } return r; };
+    // Where a mark's word or line is: as it was in its block, when the block stayed the same.
+    const spot = (jot: Jot) => {
+      let i = 0;
+      for (let hi = tops.length - 1; i < hi;) { const mid = (i + hi + 1) >> 1; if (tops[mid] <= jot.pos) i = mid; else hi = mid - 1; }
+      const r = i < tops.length ? topBox(i) : null;
+      if (!r) return this.lineRect(jot);
+      const node = doc.child(i), key = `${jot.id} ${jot.pos - tops[i]} ${jot.to}`;
+      let known = this.spots.get(node);
+      if (!known || known.w !== r.width) this.spots.set(node, known = { w: r.width, at: new Map() });
+      const was = keep && known.at.get(key);
+      if (was) { this.kept = true; return { x: r.left + was.x, y: r.top + was.y }; }
+      const p = this.lineRect(jot);
+      if (p) known.at.set(key, { x: p.x - r.left, y: p.y - r.top });
+      return p;
+    };
+    const base = ink.getBoundingClientRect(), at = (x: number, y: number): Point => ({ x: this.snap(x) - base.left, y: this.snap(y) - base.top });   // as toLayer, measured once
+    for (const jot of jots) {
+      if (near && !jot.side && (jot.pos < near.from || jot.pos > near.to) && !this.chosen.has(jot.id)) continue;
+      const line = many ? spot(jot) : this.lineRect(jot), b = boxOf(jot.strokes);
       if (!line || !b) continue;
-      if (!jot.side) out.push({ key: jot.id, kind: 'jot', on: ink, ...this.toLayer(line.x, line.y), k: jot.w && this.col ? Math.min(1, this.col / jot.w) : 1, strokes: jot.strokes, pos: jot.pos, h: 0, jot });
-      else if (lane) beside.push({ b, a: { key: jot.id, kind: 'side', on: ink, ...this.toLayer(lane.left, line.y), k: lane.width / LANE, strokes: jot.strokes, pos: jot.pos, h: 0, jot } });
+      if (!jot.side) out.push({ key: jot.id, kind: 'jot', on: ink, ...at(line.x, line.y), k: jot.w && this.col ? Math.min(1, this.col / jot.w) : 1, strokes: jot.strokes, pos: jot.pos, h: 0, jot });
+      else if (lane) beside.push({ b, a: { key: jot.id, kind: 'side', on: ink, ...at(lane.left, line.y), k: lane.width / LANE, strokes: jot.strokes, pos: jot.pos, h: 0, jot } });
     }
     // When the text gets shorter, notes beside it would land on each other. The lower one makes way.
     let low = -Infinity;
@@ -335,6 +367,21 @@ export class InkLayer {
     }
     this.body.style.minHeight = beside.length ? `${Math.ceil(low) + 260}px` : '';
     return out;
+  }
+  /**
+   * On a page with many marks, only those near the screen are measured, so that a typed letter stays quick: the part of the text that is on the
+   * screen or up to a screen away from it, as positions. Notes beside the text are always measured, as they make way for each other.
+   */
+  private nearby(starts: number[]): { from: number; to: number } | null {
+    if (!starts.length) return null;
+    const { view } = this, { doc } = view.state, s = this.scroller.getBoundingClientRect(), top = s.top - s.height, bottom = s.bottom + s.height;
+    const rect = (i: number) => { const dom = view.nodeDOM(starts[i]); return dom instanceof HTMLElement ? dom.getBoundingClientRect() : null; };
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1, r = rect(mid); if (r && r.bottom < top) lo = mid + 1; else hi = mid; }   // the first block that ends below `top`
+    const first = lo;
+    hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1, r = rect(mid); if (r && r.top > bottom) hi = mid - 1; else lo = mid; }   // the last that starts above `bottom`
+    return { from: starts[first], to: starts[lo] + doc.child(lo).nodeSize };
   }
   /** Where the word or line is that a piece of handwriting holds on to. Null when it is inside a closed toggle. */
   private lineRect(j: Jot): Point | null {
@@ -349,10 +396,24 @@ export class InkLayer {
     return { x: inside ? view.coordsAtPos($pos.start(), 1).left : c.left, y: c.top };
   }
 
-  private soon() { this.frame ||= requestAnimationFrame(() => { this.frame = 0; if (!this.live) { this.fill(); this.windows.wake(); } if (this.chosen.size) this.report(); }); }
-  render() {
+  private soon() {
+    this.frame ||= requestAnimationFrame(() => {
+      this.frame = 0;
+      if (!this.live) {
+        // Scrolled half a screen from where handwriting far away was left out: what is near now is measured.
+        if (this.skipped !== null && Math.abs(this.scroller.scrollTop - this.skipped) > this.scroller.clientHeight / 2) this.render(true); else this.fill();
+        this.windows.wake();
+      }
+      if (this.chosen.size) this.report();
+    });
+  }
+  /** Measures where all handwriting is and shows it. With `keep`, on a page with many marks, those in blocks that stayed the same are not measured again. */
+  render(keep = false) {
     if (!this.view || this.view.isDestroyed) return;
-    this.areas = this.find();
+    clearTimeout(this.settle);
+    if (!keep) this.spots = new WeakMap();
+    this.areas = this.find(keep);
+    if (this.kept) this.settle = window.setTimeout(() => { if (!this.live) this.render(); }, 400);   // for what moves without a change to the text, like a formula that finished loading
     this.show();
     if (this.chosen.size) this.select(this.chosen);   // undo can take chosen strokes away, and the page can move
   }
@@ -419,10 +480,11 @@ export class InkLayer {
   allowTyping() { this.titleFor(false); if (!this.typable) { this.typable = true; this.view.updateState(this.view.state); } }
   /** What was written last, for typing to go on below it from a keyboard. Null once something was typed: then typing goes on at the cursor. */
   writtenLast(): { pos: number; line: boolean } | null {
-    const a = !this.typed && this.last ? this.areas.find(x => x.key === this.last!.key) : undefined;
-    if (!a) return null;
-    if (a.kind === 'pad') { const pos = this.blockOf(this.padId); return pos >= 0 ? { pos, line: false } : null; }
-    return a.jot ? { pos: a.jot.pos, line: a.jot.to !== 'block' } : { pos: a.pos, line: false };
+    if (this.typed || !this.last) return null;
+    const { key } = this.last, a = this.areas.find(x => x.key === key);
+    if (a?.kind === 'pad') { const pos = this.blockOf(this.padId); return pos >= 0 ? { pos, line: false } : null; }
+    const jot = a ? a.jot : jotsOf(this.view.state).find(j => j.id === key);   // far from the screen, it is not measured
+    return jot ? { pos: jot.pos, line: jot.to !== 'block' } : a ? { pos: a.pos, line: false } : null;
   }
   private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen || this.reads; }
   /** The pen is on the page: put the keyboard away and show the pens. */

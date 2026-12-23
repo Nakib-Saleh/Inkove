@@ -21,7 +21,7 @@ export class Piece {
   private strokes: StrokeRec[] = [];
   private tiles: Tile[] = [];
   private shape = '';
-  private y = 0; private k = 1; private dark = false;
+  private x = 0; private y = 0; private k = 1; private dark = false; private dpr = 1;
 
   constructor(parent: HTMLElement) { this.el.className = 'piece'; parent.append(this.el); }
   remove() { this.tiles.forEach(drop); this.el.remove(); }
@@ -30,7 +30,8 @@ export class Piece {
 
   /** Shows these strokes with their zero point at (x, y) in the parent, k pixels per unit. */
   show(strokes: StrokeRec[], x: number, y: number, k: number, dark: boolean) {
-    this.y = y;
+    if (this.shape && strokes === this.strokes && x === this.x && y === this.y && k === this.k && dark === this.dark && devicePixelRatio === this.dpr) return;   // as it was
+    this.x = x; this.y = y; this.dpr = devicePixelRatio;
     this.el.style.left = `${x}px`; this.el.style.top = `${y}px`;
     const box = boxOf(strokes), old = this.strokes;
     this.strokes = strokes;

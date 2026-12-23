@@ -80,11 +80,12 @@ How: new handwriting remembers whether it was drawn on words or beside them. Old
 - In the + menu, "Handwriting page" and "From a notebook…" become one entry, "Notebook page…", with a new page first in its list.
 - The page's own notebook is no longer listed again at the end of the page.
 
-### 7. Typing stays quick on a page full of marks
+### 7. Typing stays quick on a page full of marks (built)
 
-- A typed letter only measures the handwriting near the screen. The rest is measured when you scroll to it.
+- On a page with more than 40 marks, a typed letter only measures the handwriting near the screen. The rest is measured when you scroll to it.
+- Marks in the paragraphs you did not type in keep the place they were measured at. A moment after you stop typing, everything near the screen is measured again, in case something moved without a change to the text, like a formula that finished loading.
 
-**Done when:** with 500 marks on a page, a letter takes about as long as on a page without any.
+**Done when:** with 500 marks on a page, a letter takes about as long as on a page without any. Measured on the laptop (`tests/browser/marks.mjs`): 3.8 ms before, 0.5 to 0.7 ms after, against 0.2 to 0.3 ms on a page without marks.
 
 ### Small
 
@@ -102,3 +103,5 @@ How: new handwriting remembers whether it was drawn on words or beside them. Old
 Steps 1 to 4 come first, as they fix what goes wrong on ordinary pages. Step 5 is small. Step 6 waits for your choice, and step 7 comes last.
 
 Together they add less than 3 KB to the app, and less still if a way of writing is retired. They add nothing to the time a stroke takes. Each step gets checks in `tests/browser/handwriting.mjs`, at the normal width and with the notebook beside.
+
+As built (steps 1 to 5 and 7): 2.6 KB gzipped in all. 1.8 KB of it is in the page's own code, which loads when a page opens, and 68 bytes in the code that starts the app. The checks are in `tests/browser/page-ink.mjs`, at the normal width and with the notebook beside, in `tests/jots.test.ts` for step 3, and in `tests/browser/marks.mjs` for step 7.
