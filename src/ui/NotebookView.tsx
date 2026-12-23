@@ -25,14 +25,20 @@ import type { TextUndo } from './Typing';
 import { cameFrom, instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 import { pair, usedHere } from './side';
+import type { Win } from '../data/window-id';
 
+/** What is chosen, as a window onto that part of its page, with a little room around it. */
+function partOf(doc: Notebook, s: Surface): Win | null {
+  const part = s.chosenPart(), EDGE = 16, p = part && doc.page(part.page);
+  if (!part || !p) return null;
+  const b = part.box;
+  return { book: doc.id, page: p.id, area: { x0: Math.max(0, b.x0 - EDGE), y0: Math.max(0, b.y0 - EDGE), x1: Math.min(p.w, b.x1 + EDGE), y1: Math.min(p.h, b.y1 + EDGE) } };
+}
 /** Puts what is chosen into the typed page beside the notebook, at its cursor: a window onto that part of the page, live. */
 function putInPage(doc: Notebook, s: Surface) {
-  const part = s.chosenPart(), EDGE = 16;
-  if (!part || !pair.put) return;
-  const p = doc.page(part.page), b = part.box;
-  if (!p) return;
-  pair.put({ book: doc.id, page: p.id, area: { x0: Math.max(0, b.x0 - EDGE), y0: Math.max(0, b.y0 - EDGE), x1: Math.min(p.w, b.x1 + EDGE), y1: Math.min(p.h, b.y1 + EDGE) } });
+  const win = partOf(doc, s);
+  if (!win || !pair.put) return;
+  pair.put(win);
   s.clearSelection();
   notify('Put in the page, live: what changes here shows there too.');
 }
@@ -204,7 +210,7 @@ function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: Re
         </div>}
         {state?.tape && (reading || tool === 'tape') && <TapeButtons on={tape} />}
         {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
-        {state && !reading && <SelectionBar state={state} s={s} onPut={beside ? () => putInPage(doc, s()) : undefined} />}
+        {state && !reading && <SelectionBar state={state} s={s} onPut={beside ? () => putInPage(doc, s()) : undefined} send={() => partOf(doc, s())} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && findable && <FindBar start={words} doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
         {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}
@@ -253,8 +259,8 @@ function WordsBar({ words, s }: { words: NonNullable<SurfaceState['words']>; s: 
   );
 }
 
-function SelectionBar({ state, s, onPut }: { state: SurfaceState; s: () => Surface; onPut?: () => void }) {
+function SelectionBar({ state, s, onPut, send }: { state: SurfaceState; s: () => Surface; onPut?: () => void; send: () => Win | null }) {
   const { tool } = useTools();
   if (!state.selection) return tool === 'lasso' && state.clipboard ? <PasteButton onPaste={() => s().paste()} /> : null;
-  return <Chosen sel={state.selection} act={s} onPut={onPut} />;
+  return <Chosen sel={state.selection} act={s} onPut={onPut} send={send} />;
 }

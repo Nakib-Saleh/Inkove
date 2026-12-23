@@ -14,8 +14,8 @@ import { webAddress } from '../ink/address';
 import type { Spot } from '../ui/here';
 import { onSyncStatus, setSyncStatus, syncStatus, type PeerState } from './status';
 
-/** Which of these messages this version knows. 1: opening things. 2 will be: putting things at the cursor. */
-export const DESK = 1;
+/** Which of these messages this version knows. 1: opening things. 2: putting things at the cursor. */
+export const DESK = 2;
 
 /** `text` is true for a typed page that has something on it, so that the other device waits until that is there too. */
 export interface ToOpen { do: 'open'; kind: 'page' | 'notebook' | 'base'; id: string; text?: true; at?: Spot }
@@ -25,9 +25,10 @@ export type Wish = ToOpen | ToPut;
 /**
  * What came of it. 'asked': the other device is in use, and asks there first. 'behind': done, but Inkove is not on its screen.
  * 'waiting': not there yet, and still coming. 'missing': it did not come. 'gone': it is in the trash there. 'cannot': it doesn't know how.
+ * 'nowhere': no typed page is open there to put it in.
  */
-export type Said = 'opened' | 'behind' | 'asked' | 'waiting' | 'missing' | 'gone' | 'cannot';
-const SAID: Said[] = ['opened', 'behind', 'asked', 'waiting', 'missing', 'gone', 'cannot'];
+export type Said = 'opened' | 'behind' | 'asked' | 'waiting' | 'missing' | 'gone' | 'cannot' | 'nowhere';
+const SAID: Said[] = ['opened', 'behind', 'asked', 'waiting', 'missing', 'gone', 'cannot', 'nowhere'];
 /** How long the other device gets to answer, and to say more when it is waiting for something. */
 export const SOON = 4000, LONGER = 14_000;
 

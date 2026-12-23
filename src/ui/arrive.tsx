@@ -1,4 +1,4 @@
-// Opens what another device asks for. When this screen is being used, a small bar asks first, and goes away by itself. Otherwise
+// Opens what another device asks for, or puts what it sends at the cursor of the page that is open here. When this screen is being used, a small bar asks first, and goes away by itself. Otherwise
 // it opens at once: whoever asked is at the other device, and one tap goes back to where this one was.
 import { useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -8,10 +8,10 @@ import { getItem, inTrash, onLibrary } from '../data/library';
 import type { Item } from '../data/types';
 import { penPause } from '../ink/pen';
 import { follow, routeNow } from '../route';
-import type { Said, ToOpen, Wish } from '../sync/desk';
+import type { Said, ToOpen, ToPut, Wish } from '../sync/desk';
 import { onRemote } from '../sync/events';
 import { IconButton, notify } from './bits';
-import { isOpen, showAt, type Spot } from './here';
+import { isOpen, pageHere, showAt, type Spot } from './here';
 import { inUse } from './in-use';
 import { nameOf, routeOf } from './items';
 
@@ -56,16 +56,16 @@ async function isHere({ id, kind, at, text }: ToOpen) {
   return kind === 'notebook' && at?.page ? (await db.get('pages', at.page))?.notebook === id : kind === 'page' && text ? !!await db.getKey('docs', id) : true;
 }
 /** Resolves when it has come from the other device, or when it takes too long or nobody waits for it any more. */
-const coming = (wish: ToOpen, over: () => boolean) => new Promise<boolean>(done => {
+const coming = (here: () => Promise<boolean>, over: () => boolean) => new Promise<boolean>(done => {
   const end = (yes: boolean) => { clearTimeout(timer); stops.forEach(f => f()); done(yes); };
-  const look = () => { if (over()) end(false); else void isHere(wish).then(yes => { if (yes) end(true); }); };
+  const look = () => { if (over()) end(false); else void here().then(yes => { if (yes) end(true); }); };
   const stops = [onRemote(look), onLibrary(look)], timer = setTimeout(() => end(false), WAITS);
   look();
 });
 
 let latest = 0;
 export async function arrive(from: string, wish: Wish, say: (s: Said) => void) {
-  if (wish.do !== 'open') { say('cannot'); return; }
+  if (wish.do === 'put') { await put(from, wish, say); return; }
   const mine = ++latest, over = () => mine !== latest, { id, kind } = wish, no = () => { if (!over()) latest++; hide(); };
   hide();   // only the last thing asked for counts
   let { at } = wish;
@@ -74,7 +74,7 @@ export async function arrive(from: string, wish: Wish, say: (s: Said) => void) {
     await penPause(300, 3000);
     if (over()) return;
     show({ text: `Waiting for a ${KIND[kind]} from ${from}…`, close: () => { no(); say('missing'); }, stays: true });
-    const came = await coming(wish, over);
+    const came = await coming(() => isHere(wish), over);
     if (over()) return;
     hide();
     // Its page was deleted here, but the notebook can still be opened.
@@ -92,6 +92,32 @@ export async function arrive(from: string, wish: Wish, say: (s: Said) => void) {
   }
   say(document.visibilityState === 'visible' ? 'opened' : 'behind');
   if (open(item, at)) { const here = location.hash; notify(`Opened from ${from}`, { label: 'Go back', run: () => { if (location.hash === here) history.back(); } }); }
+}
+
+/** Puts it at the cursor of the typed page that is open here. A part of a notebook page waits for that page to come, if it has not yet. */
+async function put(from: string, wish: ToPut, say: (s: Said) => void) {
+  const mine = ++latest, over = () => mine !== latest;
+  hide();
+  const nowhere = () => { say('nowhere'); notify(`${from} sent something, but no typed page is open here. Open one, put the cursor where it should go, and send it again.`); };
+  if (!pageHere()) { nowhere(); return; }
+  if (wish.window) {
+    const { page } = wish.window, book = async () => { const p = await (await database()).get('pages', page); return p && getItem(p.notebook); };
+    if (!await book()) {
+      say('waiting');
+      show({ text: `Waiting for a notebook page from ${from}…`, close: () => { if (!over()) latest++; hide(); say('missing'); }, stays: true });
+      const came = await coming(async () => !!await book(), over);
+      if (over()) return;
+      hide();
+      if (!came) { say('missing'); notify(`The notebook page from ${from} is not here yet. Try again in a moment.`); return; }
+    }
+    const item = await book();
+    if (item && inTrash(item)) { say('gone'); return; }
+  }
+  await penPause(300, 3000);   // not under the pen
+  if (over()) return;
+  if (!pageHere()?.put!(wish)) { nowhere(); return; }
+  say(document.visibilityState === 'visible' ? 'opened' : 'behind');
+  notify(`Put here from ${from}`);
 }
 
 /** Opens it over what is on the screen, which Back returns to. False when it was open already and only moved. */

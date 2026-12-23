@@ -160,7 +160,14 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
       if (words) e.find(words); else scroll.scrollTop = top = Number(localStorage.getItem(place)) || 0;
-      closed = opened({ id, where: () => placeIn(e.view, scroll), show: at => goToPlace(e.view, scroll, at) });
+      closed = opened({ id, where: () => placeIn(e.view, scroll), show: at => goToPlace(e.view, scroll, at), put: wish => {
+        if (layer.reading) return false;
+        if (wish.ink) return layer.putInk(wish.ink.strokes, wish.ink.w, wish.ink.h);
+        const { notebook: book, page, area: a } = wish.window ?? {};
+        if (!book || !page) return false;
+        showSheet({ book, page, ...(a && { area: { x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h } }) });
+        return true;
+      } });
       const { doc } = e.view.state;
       if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
       else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
@@ -269,7 +276,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       </div>}
       {taped && (reading || (penOn && tool === 'tape')) && <TapeButtons on={tapes} />}
       {!reading && shelf && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); ink.current?.paste(inks); }} /></Suspense>}
-      {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} onKeep={ink.current.chosenBlock ? () => { const sketch = ink.current?.chosenBlock; if (sketch) keepSketch(sketch); } : undefined} />}
+      {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} send={() => ink.current?.chosenStrokes() ?? null} onKeep={ink.current.chosenBlock ? () => { const sketch = ink.current?.chosenBlock; if (sketch) keepSketch(sketch); } : undefined} />}
       {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
       {!reading && pad && ink.current && <Pad at={pad} large={large} layer={ink.current} root={root} onKeep={keepSketch} onClose={() => { setPad(null); setLarge(false); }} />}
       {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}

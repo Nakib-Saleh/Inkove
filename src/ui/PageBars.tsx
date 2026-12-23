@@ -9,6 +9,8 @@ import type { Editing, EditorNow, PageEditor } from '../text/editor';
 import { schema } from '../text/schema';
 import { mathHtml } from '../text/views';
 import { anchorOf, IconButton, Menu, type Anchor } from './bits';
+import { useSendItems } from './Desk';
+import type { StrokeRec } from '../data/types';
 import { ButtonMenu, type Choice } from './BlockMenu';
 
 const coarse = () => matchMedia('(pointer: coarse)').matches;
@@ -133,6 +135,7 @@ export function Handle({ editor, body, scroller, now, list, onKeep, onLarge }: {
     d.frame = requestAnimationFrame(step);
   };
   const outer = body.current?.getBoundingClientRect(), node = block.current?.node;
+  const sending = useSendItems(node?.type === schema.nodes.ink ? () => (node.attrs.strokes as StrokeRec[]) : undefined);
   return <>
     {at && <button className="handle" aria-label="Move or change this block" title="Drag to move, tap for more" style={at}
       onMouseDown={e => e.preventDefault()}
@@ -154,7 +157,7 @@ export function Handle({ editor, body, scroller, now, list, onKeep, onLarge }: {
     {drop && outer && <i className="drop-line" style={{ left: drop.left - outer.left, top: drop.y - outer.top, width: drop.width }} />}
     {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={[
       ...(node?.isTextblock || node?.type === schema.nodes.list_item || node?.type === schema.nodes.toggle ? [{ label: 'Turn into…', icon: Repeat2, run: () => setTurn(menu) }] : []),
-      ...(node?.type === schema.nodes.ink ? [{ label: 'Open large', icon: Maximize2, run: () => onLarge(node.attrs.id as string) }, { label: 'Move to a notebook', icon: NotebookPen, run: () => onKeep(node.attrs.id as string) }] : []),
+      ...(node?.type === schema.nodes.ink ? [{ label: 'Open large', icon: Maximize2, run: () => onLarge(node.attrs.id as string) }, { label: 'Move to a notebook', icon: NotebookPen, run: () => onKeep(node.attrs.id as string) }, ...sending] : []),
       { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(b => lineBelow(editor.view.state, b))(); editor.focus(); } },
       { label: 'Duplicate', icon: Copy, run: act(b => copyBlock(editor.view.state, b)) },
       { label: 'Move up', icon: ArrowUp, run: act(b => shiftBlock(editor.view.state, b, true)) },

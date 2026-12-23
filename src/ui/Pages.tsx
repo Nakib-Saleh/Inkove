@@ -1,11 +1,13 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { AppWindow, Bookmark, BookmarkPlus, BookmarkX, Check, ClipboardCopy, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
+import { AppWindow, ArrowLeftToLine, Bookmark, BookmarkPlus, BookmarkX, Check, ClipboardCopy, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
 import { awayHref } from '../data/links';
 import { copySheet } from '../ink/clipboard';
 import { link } from '../route';
 import { anchorOf, confirm, count, IconButton, Menu, notify, part, type Anchor } from './bits';
+import { useSendItems } from './Desk';
+import { pair } from './side';
 import { PageThumb } from './Thumb';
 
 const loadContents = () => import('./Contents'), Contents = part(loadContents), SendPages = part(() => import('./SendPages')), ShownDialog = part(() => import('./LinkedFrom').then(m => ({ default: m.ShownDialog })));
@@ -22,6 +24,7 @@ export const lastTab = (): PagesTab => localStorage.getItem('pages-tab') === 'co
 /** In read mode (`reading`) the pages can only be looked at and exported. */
 export function Pages({ doc, current, onGo, onExport, onClose, reading = false, tab, onTab, place }: { doc: Notebook; current: number; tab: PagesTab; onTab: (tab: PagesTab) => void; place: () => unknown; onGo: (index: number) => void; onExport: () => void; onClose: () => void; reading?: boolean }) {
   const list = useRef<HTMLOListElement>(null), [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
+  const sending = useSendItems(() => menu && { book: doc.id, page: menu.id });
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   // Pages that are chosen to be copied or moved, or null when nothing is being chosen.
   const [chosen, setChosen] = useState<Set<string> | null>(null), [send, setSend] = useState<{ move: boolean } | null>(null), [shown, setShown] = useState<{ id: string; number: number } | null>(null);
@@ -99,6 +102,8 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false, 
         { label: 'Add blank page after', icon: FilePlus2, run: () => { doc.addPage(index); onGo(index + 1); } },
         { label: 'Duplicate', icon: Copy, run: () => void doc.duplicatePage(menu.id) },
         { label: 'Copy, to show in a page', icon: ClipboardCopy, run: () => void copySheet(doc.id, menu.id, awayHref(link({ at: 'notebook', id: doc.id, page: menu.id }))).then(() => notify('Copied. Paste it in a typed page to show it there.'), () => notify('The page could not be copied.')) },
+        ...(pair.put ? [{ label: 'Show in the page beside', icon: ArrowLeftToLine, run: () => pair.put?.({ book: doc.id, page: menu.id }) }] : []),
+        ...sending,
         { label: 'Shown in…', icon: AppWindow, run: () => setShown({ id: menu.id, number: index + 1 }) },
         { label: 'Copy or move to a notebook…', icon: SquareCheck, run: () => setChosen(new Set([menu.id])) },
         { label: doc.page(menu.id)?.mark === undefined ? 'Bookmark…' : 'Rename bookmark…', icon: BookmarkPlus, run: () => void loadContents().then(m => m.askMark(doc, menu.id)) },

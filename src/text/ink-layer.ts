@@ -726,6 +726,14 @@ export class InkLayer {
     if (spot) put(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, put);
     this.render();
   }
+  /** Handwriting from another device, from (0, 0): a new block at the cursor, in one step. When it is wider than the text it is made smaller. */
+  putInk(strokes: StrokeRec[], w: number, h: number) {
+    if (this.reads || !strokes.length) return false;
+    const EDGE = 6, k = Math.min(1, (this.view.dom.clientWidth - 2 * EDGE) / w);
+    const made = strokes.map((r, i) => ({ ...r, id: newId(), page: '', order: i, size: r.size * k, pts: moved(r.pts, EDGE, EDGE, k) }));
+    this.putBlock(n.ink.create({ id: newId(), strokes: made, h: Math.ceil(h * k + 2 * EDGE) }));
+    return true;
+  }
   /** An empty block of handwriting, from the menu. */
   addBlock() { this.newBlock(this.spotHere(), false); }
   /** Puts stored pictures in a new block at the cursor, chosen, so they can be moved and resized right away. */
