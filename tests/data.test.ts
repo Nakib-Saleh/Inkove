@@ -89,6 +89,18 @@ describe('notebook', () => {
     expect(ids(n.ink(page)!.map(i => i.rec))).toEqual([a.rec.id]);
     expect(await stored(n)).toEqual([[a.rec.id]]);
   });
+  it('undoes and redoes on the screen too after a page has left the memory and come back', async () => {
+    const n = await notebook(), page = n.pages[0].id, a = ink(page, 1), half = ink(page, 1);
+    const away = async () => { await saved(); n.keepOnly(new Set()); await n.load(page); }, shown = () => ids(n.ink(page)!.map(i => i.rec));
+    await n.load(page); n.change([], [a]); n.change([a], [half]);
+    await away(); n.undo(); expect(shown()).toEqual([a.rec.id]);
+    await away(); n.undo(); expect(shown()).toEqual([]);
+    await away(); n.redo(); expect(shown()).toEqual([a.rec.id]);
+    await away(); n.redo(); expect(shown()).toEqual([half.rec.id]);
+    n.keepOnly(new Set()); const wait = n.load(page); n.undo(); await wait; await saved();   // and while it is being read
+    expect(shown()).toEqual([a.rec.id]);
+    expect(await stored(n)).toEqual([[a.rec.id]]);
+  });
   it('adds, moves, copies and deletes pages, with undo', async () => {
     const n = await notebook(), first = n.pages[0].id;
     await n.load(first); n.change([], [ink(first)]);
