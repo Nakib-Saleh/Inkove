@@ -2,6 +2,8 @@
 
 What Notion has that a student misses most in Inkove's typed pages: databases, links that work both ways, and templates. It follows the same rules as [Plan-Notebooks.md](Plan-Notebooks.md): no new libraries, code that loads only when it is used, and notes that stay small.
 
+**Status (24 December 2026):** all three are built on the branch `phases-6-to-8`, not online yet, and not yet tried on the iPad.
+
 ## 1. Databases
 
 A database is a list of pages with details: assignments with a due date and a status, books with an author, lectures with a subject.

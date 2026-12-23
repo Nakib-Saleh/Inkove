@@ -1310,7 +1310,7 @@ export class Surface {
     if (typeof part === 'number') return this.dragCorner(part, start);
     const sel = this.selected!, b = sel.box, v = this.views.find(p => p.page.id === sel.page)!, change = dragOf(part, start, this.selectionRect()!, sel.inks.map(i => i.rec));
     const S = this.S, ox = this.view.tx + v.x, oy = this.view.ty + v.y, inks = layered(sel.inks), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, half = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 * S;
-    let now: Change = { dx: 0, dy: 0, k: 1, a: 0 }, started = false;
+    let now: Change = { dx: 0, dy: 0, k: 1, a: 0 }, started = false, last: PointerEvent | null = null;
     const draw = () => {
       const { dx, dy, k, a } = now, x0 = ox + b.x0 * S + dx, y0 = oy + b.y0 * S + dy, res = S * this.dpr * k, mx = ox + cx * S, my = oy + cy * S;
       this.drawWet(a ? { x0: mx - half, y0: my - half, x1: mx + half, y1: my + half } : { x0, y0, x1: x0 + (b.x1 - b.x0) * S * k, y1: y0 + (b.y1 - b.y0) * S * k }, ctx => {
@@ -1322,7 +1322,8 @@ export class Surface {
     };
     return {
       move: events => {
-        const p = this.at(events[events.length - 1]);
+        last = events[events.length - 1];
+        const p = this.at(last);
         if (!started) {
           if (Math.hypot(p.x - start.x, p.y - start.y) < 3) return;
           started = true;
@@ -1332,12 +1333,15 @@ export class Surface {
         }
         now = change(p);
         draw();
+        if (part === 'move') this.dragOver?.(last.clientX, last.clientY);
       },
       end: cancelled => {
         if (!started) { if (!cancelled && part === 'move') this.tapInside(v, start); return; }
+        this.dragOver?.(NaN, NaN);
         this.lifted = null; this.typed?.lift([]);
         const { dx, dy, k, a } = now;
         if (cancelled || (!dx && !dy && !a && k === 1)) { this.repaint(v, b); this.clearWet(); this.select(sel.inks); return; }
+        if (part === 'move' && last && this.dropOut?.(last.clientX, last.clientY)) { this.repaint(v, b); this.clearWet(); this.select(null); return; }
         // Dropping over another page moves the ink to that page.
         const middle = oy + (b.y0 + b.y1) / 2 * S + dy, to = part === 'move' ? this.pageAt(middle) ?? v : v;
         const next = sel.inks.map(i => variant(i, a ? turned(i.rec, a, cx, cy) : {
@@ -1399,6 +1403,10 @@ export class Surface {
   chosenStrokes() { return this.selected?.inks.map(i => i.rec) ?? []; }
   /** What is chosen, as a part of its page. */
   chosenPart() { const s = this.selected; return s && !this.lifted ? { page: s.page, box: s.box } : null; }
+  /** Chosen ink that is dragged here and let go at this point on the screen (not on the canvas) goes there instead, and stays where it was. */
+  dropOut: ((x: number, y: number) => boolean) | null = null;
+  /** Hears where such a drag is now, to show where it would go. NaN when it ended. */
+  dragOver: ((x: number, y: number) => void) | null = null;
   remove() {
     if (!this.selected) return;
     const old = this.selected.inks;

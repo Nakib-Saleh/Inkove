@@ -4,7 +4,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 
 **Now (23 December 2026):** Phases 0 to 5 are online at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on by hand in three ways, chosen per page, with a pop-up pad for quick sketches. Notes sync between devices, straight across on the same Wi-Fi and through Google Drive when apart, and a typed page open on two devices is edited live on both. Inkove installs as an app from Chrome on Android and Windows, and from Safari on the iPad Home Screen.
 
-**Next:** notebooks as good as GoodNotes (Phase 6), planned in detail in [Plan-Notebooks.md](Plan-Notebooks.md). Then typed pages as good as Notion (Phase 7), then bringing the two closer together (Phase 8).
+**Built, not online yet (24 December 2026):** Phases 6, 7 and 8 are built on the branch `phases-6-to-8` and pass their tests in Chrome. They go online after you have tried them on the iPad and say so.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -14,9 +14,9 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 3. Typed pages | Notion-style pages and `.md` import | Done |
 | 4. Typing and handwriting together | Write by hand anywhere on a typed page, quick sketch pad | Done; the rest moved to Phase 8 |
 | 5. Sync | The same notes on iPad and laptop, and live editing on both | Done |
-| 6. Better notebooks | Page sizes, more pens, steadier lines, shapes with fill, study tools | Next: [Plan-Notebooks.md](Plan-Notebooks.md) |
-| 7. Better typed pages | Databases, links between pages, templates | Planned: [Plan-Pages.md](Plan-Pages.md) |
-| 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Planned: [Plan-Together.md](Plan-Together.md) |
+| 6. Better notebooks | Page sizes, more pens, steadier lines, shapes with fill, study tools | Built, to try on the iPad: [Plan-Notebooks.md](Plan-Notebooks.md) |
+| 7. Better typed pages | Databases, links between pages, templates | Built, to try on the iPad: [Plan-Pages.md](Plan-Pages.md) |
+| 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Built, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
@@ -164,32 +164,32 @@ Every change is stored with a time, and typed pages also count their versions on
 
 Handwritten notebooks good enough that you never miss GoodNotes, without making Inkove heavy. The full plan, in stages, is in [Plan-Notebooks.md](Plan-Notebooks.md).
 
-- [ ] **Pages:** sizes (A4, A5, Letter and your own), portrait or landscape, more kinds of paper, and a page that grows as you write
-- [ ] **Pens:** brush pen and pencil, with shading from the pen's tilt; finer thickness; your own colours
-- [ ] **Steadier lines:** a steadiness setting that smooths out shaky lines
-- [ ] **Shapes:** draw and hold to turn a rough shape into a neat one, with a see-through fill you can change or turn off
-- [ ] **Erasing and selecting:** erase only highlighter, go back to the pen after erasing, rectangle select, rotate, two-finger tap to undo, scribble to erase
-- [ ] **Study tools:** tape to cover answers and tap to reveal, a laser pointer, and stickers made from your own handwriting
-- [ ] **Finding your way:** bookmarks, links to pages, copy or move pages between notebooks
+- [x] **Pages:** sizes (A4, A5, Letter and your own), portrait or landscape, more kinds of paper, and a page that grows as you write
+- [x] **Pens:** brush pen and pencil, with shading from the pen's tilt; finer thickness; your own colours
+- [x] **Steadier lines:** a steadiness setting that smooths out shaky lines (not built: a predicted pen tip, which the app has no code for yet)
+- [x] **Shapes:** draw and hold to turn a rough shape into a neat one, with a see-through fill you can change or turn off
+- [x] **Erasing and selecting:** erase only highlighter, go back to the pen after erasing, rectangle select, rotate, two-finger tap to undo, scribble to erase
+- [x] **Study tools:** tape to cover answers and tap to reveal, a laser pointer, and stickers made from your own handwriting
+- [x] **Finding your way:** bookmarks, links to pages, copy or move pages between notebooks
 
 ## Phase 7: Better typed pages
 
 The full plan is in [Plan-Pages.md](Plan-Pages.md).
 
-- [ ] Notion-style databases: table, board and calendar
-- [ ] Links between pages, showing what links back
-- [ ] Page templates
+- [x] Notion-style databases: table, board and calendar
+- [x] Links between pages, showing what links back
+- [x] Page templates
 
 ## Phase 8: Closer together
 
 Typed pages and notebooks working as one. The full plan, built on a few simple rules, is in [Plan-Together.md](Plan-Together.md).
 
-- [ ] **Windows:** a typed page shows a notebook page, or part of one, live. Write in either place and both change. A quick sketch can become a notebook page this way
-- [ ] **A page's own notebook:** notebooks can live inside typed pages, which is how a notebook is attached
-- [ ] **Side by side:** typing on the left, notebook or slides on the right. Drag across, or clip part of a slide into your notes
-- [ ] **Bigger and back:** pinch open any handwriting to full screen, pinch closed to return to the same place
-- [ ] **Type anywhere:** typed text and formulas on notebook pages, found by search
-- [ ] **Two devices, one desk:** type on the laptop and write on the iPad in the same notes, and send things between them
+- [x] **Windows:** a typed page shows a notebook page, or part of one, live. Write in either place and both change. A quick sketch can become a notebook page this way
+- [x] **A page's own notebook:** notebooks can live inside typed pages, which is how a notebook is attached
+- [x] **Side by side:** typing on the left, notebook or slides on the right. Drag across, or clip part of a slide into your notes (not built: dragging typed text onto a notebook page)
+- [x] **Bigger and back:** pinch open any handwriting to full screen, pinch closed to return to the same place
+- [x] **Type anywhere:** typed text and formulas on notebook pages, found by search
+- [x] **Two devices, one desk:** type on the laptop and write on the iPad in the same notes, and send things between them
 
 **Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
 

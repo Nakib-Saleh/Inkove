@@ -19,7 +19,7 @@ const madeStep = (made: Made, added: StrokeRec[]) => new BookStep({ book: made.p
 const oops = 'The page for it could not be made. Is there room left on this device?';
 
 /** Shows a page of a notebook, where the cursor is. */
-export function showPage(layer: InkLayer, win: Win, more: (tr: Transaction) => void = () => {}) { layer.putBlock(n.page.create({ id: windowId(win) }), more); }
+export function showPage(layer: InkLayer, win: Win, more: (tr: Transaction) => void = () => {}, at?: { x: number; y: number }) { layer.putBlock(n.page.create({ id: windowId(win) }), more, at); }
 /** A new page in the notebook of this typed page, ready to write on. */
 export async function newWindow(layer: InkLayer, owner: string) {
   const made = await makePage(owner);

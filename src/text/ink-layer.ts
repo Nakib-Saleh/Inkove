@@ -710,9 +710,11 @@ export class InkLayer {
     });
     return found;
   }
-  /** Where something new goes: at the cursor, after a selected block, or on the screen when nothing was typed yet. Null is at the cursor. */
-  private spotHere(): Spot | null {
+  /** Where something new goes: after the line at `at` (a point on the screen) when it was dropped there, at the cursor, after a selected block, or on the screen when nothing was typed yet. Null is at the cursor. */
+  private spotHere(at?: Point): Spot | null {
     const { selection, doc } = this.view.state, s = this.scroller.getBoundingClientRect();
+    const dropped = at && this.lineNear(at);
+    if (dropped) { const to = dropped.node.isTextblock ? afterBlock(doc.resolve(dropped.pos + 1)) : dropped.pos + dropped.node.nodeSize; return { from: to, to }; }
     if (selection instanceof NodeSelection) { const to = selection.node.isBlock ? selection.to : afterBlock(selection.$to); return { from: to, to }; }
     if (this.typed) return null;
     const line = this.lineNear({ x: s.left + s.width / 3, y: s.top + s.height / 2 });
@@ -720,9 +722,9 @@ export class InkLayer {
     const to = line.node.isTextblock ? afterBlock(doc.resolve(line.pos + 1)) : line.pos + line.node.nodeSize;
     return { from: to, to };
   }
-  /** Puts a block where the cursor is, or in the middle of the screen while the pen is used. `more` adds to the same step. */
-  putBlock(node: Node, more: (tr: Transaction) => void = () => {}) {
-    const { view } = this, spot = this.spotHere(), put = (tr: Transaction) => { more(tr); view.dispatch(closeHistory(tr).scrollIntoView()); };
+  /** Puts a block where the cursor is, or in the middle of the screen while the pen is used, or where it was dropped. `more` adds to the same step. */
+  putBlock(node: Node, more: (tr: Transaction) => void = () => {}, at?: Point) {
+    const { view } = this, spot = this.spotHere(at), put = (tr: Transaction) => { more(tr); view.dispatch(closeHistory(tr).scrollIntoView()); };
     if (spot) put(view.state.tr.replaceWith(spot.from, spot.to, node)); else insertBlock(node)(view.state, put);
     this.render();
   }

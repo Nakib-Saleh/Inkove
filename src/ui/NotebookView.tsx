@@ -24,7 +24,7 @@ import { Toolbar } from './Toolbar';
 import type { TextUndo } from './Typing';
 import { cameFrom, instead, placeLeft, takeWords, useRoute, type Route } from '../route';
 import { openLink } from './follow';
-import { pair, usedHere } from './side';
+import { onPage, pair, usedHere } from './side';
 import type { Win } from '../data/window-id';
 
 /** What is chosen, as a window onto that part of its page, with a little room around it. */
@@ -116,6 +116,17 @@ function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: Re
     // Opened large from a window on a typed page: pinching closed, or Escape, goes back to the same place there.
     const fromPage = () => getItem(cameFrom() ?? null)?.kind === 'page';
     s.pinchedShut = () => { if (fromPage()) history.back(); };
+    // Beside a typed page, ink chosen here can be dragged into the page: it shows there, live, and stays here.
+    if (beside) {
+      s.dragOver = (x, y) => document.querySelector('main.pair > .page-pane')?.classList.toggle('drop-here', onPage(x, y));
+      s.dropOut = (x, y) => {
+        const win = onPage(x, y) && partOf(doc, s);
+        if (!win) return false;
+        pair.put!(win, { x, y });
+        notify('Put in the page, live: what changes here shows there too.');
+        return true;
+      };
+    }
     s.tapped = fingers => {
       if (fingers === 2 ? text.current?.undo() : text.current?.redo()) return;
       const undo = fingers === 2, can = undo ? doc.canUndo : doc.canRedo, at = undo ? doc.undo() : doc.redo();

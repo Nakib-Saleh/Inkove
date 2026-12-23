@@ -13,5 +13,7 @@ export function usedHere(root: Element | null) {
   const used = last?.isConnected ? last.closest('main.pair > .pane') : null;
   return used ? used === pane : pane.classList.contains('page-pane');
 }
-/** The typed page, while a notebook is beside it: puts a window onto part of a notebook page at its cursor. */
-export const pair: { put: ((win: Win) => void) | null } = { put: null };
+/** The typed page, while a notebook is beside it: puts a window onto part of a notebook page at its cursor, or where it was dropped. */
+export const pair: { put: ((win: Win, at?: { x: number; y: number }) => void) | null } = { put: null };
+/** Whether a point on the screen is on the typed page beside, and not on the notebook that may lie over it. */
+export const onPage = (x: number, y: number) => !!pair.put && Number.isFinite(x + y) && !!document.elementFromPoint(x, y)?.closest('main.pair > .page-pane');

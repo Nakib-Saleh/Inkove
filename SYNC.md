@@ -54,6 +54,14 @@ Google calls it a secret, but an app that runs in the browser can't really keep 
 
 Each friend uses their own Google account, so their notes stay in their own Drive. Friends can use the same Google project. They enter the same Client ID and secret, and Google asks each of them to agree.
 
+## Using both devices at once
+
+While fast sync connects your devices, a small button at the top of every page, notebook and database opens it on the other device, at the same place. If someone is writing or typing there, a small bar asks first instead.
+
+**Send to** puts something at the cursor of the typed page that is open on the other device. Choose ink with the lasso and press the three dots, or open the menu of a sketch, a notebook page in the page overview, or a notebook page shown in a typed page. Part of a notebook page arrives as a live view of that page, and handwriting from a typed page arrives as handwriting. One undo on the other device takes it away again.
+
+Both only work over fast sync. Through Google Drive alone, the other device isn't reachable at that moment.
+
 ## When something seems stuck
 
 - **The sidebar says "Sign in to Google again".** Google has ended the sign-in, for example after you changed your password. Open Settings and press **Sign in to Google**. Nothing written meanwhile is lost: it syncs once you're signed in.

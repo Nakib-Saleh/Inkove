@@ -186,7 +186,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     if (own) openBeside(id, own.id);
     else void makePage(id).then(made => { if (made) openBeside(id, made.page.notebook); }).catch(failing('The notebook could not be made.'));
   };
-  const showSheet = (win: Win) => void making().then(m => { if (ink.current) m.showPage(ink.current, win); }).catch(failing('The page could not be shown.'));
+  const showSheet = (win: Win, at?: { x: number; y: number }) => void making().then(m => { if (ink.current) m.showPage(ink.current, win, undefined, at); }).catch(failing('The page could not be shown.'));
   const keepSketch = (sketch: string) => void making().then(m => editor.current && m.toNotebook(editor.current, id, sketch)).then(said => { if (said) notify(said); }).catch(failing('The sketch could not be moved.'));
   const newSheet = () => void making().then(m => ink.current && m.newWindow(ink.current, id)).then(said => { if (said) notify(said); }).catch(failing('The page could not be made.'));
   const showPage = (page: Item) => { const e = editor.current!; insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch); };

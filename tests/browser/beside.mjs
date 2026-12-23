@@ -53,6 +53,18 @@ t.ok('and the notebook lets go of it', await c.js(`!document.querySelector('.boo
 await c.shot('beside-put.png');
 await c.js(`document.querySelector('.page-pane [aria-label="Undo"]').click()`); await sleep(300);
 t.ok('one undo in the page takes the window away, and only it', await wins() === before && (await c.js(`page.view.state.doc.textContent`)).includes('Line 5'), await c.js(`page.view.state.doc.textContent`));
+// Dragging across: ink chosen in the notebook and let go over the page goes in where it was let go, and stays in the notebook.
+await c.click('Select with lasso');
+await c.draw(u => [s.x + 150 + 120 * Math.cos(u * 6.4), s.y + 160 + 50 * Math.sin(u * 6.4)], 220); await sleep(200);
+const kept = await c.js(`JSON.stringify(doc.ink(doc.pages[0].id).map(i => Array.from(i.rec.pts.slice(0, 4))))`);
+const to = await c.js(`(() => { const r = [...page.view.dom.children].find(e => e.textContent === 'Line 2').getBoundingClientRect(); return { x: r.left + 60, y: r.top + r.height / 2 }; })()`);
+await c.draw(u => [s.x + 150 + (to.x - s.x - 150) * u, s.y + 158 + (to.y - s.y - 158) * u], 400, { hold: 0 }); await sleep(100);
+await c.until(`layer.areas.some(a => a.win)`, 'a window from the drag', 5000); await sleep(400);
+const order = await c.js(`(() => { const out = []; page.view.state.doc.forEach(n => out.push(n.type.name === 'page' ? 'window' : n.textContent)); return out.join('|'); })()`);
+t.ok('dragging it across puts it in the page where it is let go', order.startsWith('Line 0|Line 1|Line 2|window|Line 3'), order);
+t.ok('and it stays in the notebook as it was', await c.js(`JSON.stringify(doc.ink(doc.pages[0].id).map(i => Array.from(i.rec.pts.slice(0, 4))))`) === kept);
+t.ok('the page is not outlined any more', await c.js(`!document.querySelector('.drop-here')`));
+await c.js(`document.querySelector('.page-pane [aria-label="Undo"]').click()`); await sleep(300);
 
 /* ---------- the line between them ---------- */
 const d = await rect('.divider');
@@ -79,6 +91,12 @@ await c.click('Its notebook beside'); await c.until(`location.hash.includes('/wi
 t.ok('the same notebook opens again', await c.js(`location.hash.split('/')[4]`) === book);
 await c.click('Close the notebook'); await c.until(`location.hash === ${JSON.stringify(typed)}`, 'closed'); await sleep(200);
 t.ok('its own button closes it too', true);
+// Any notebook can be opened beside the page from its menu in the sidebar.
+await c.js(`document.querySelector('.sidebar [aria-label="Open Waves"]')?.click()`); await sleep(200);
+await c.js(`[...document.querySelectorAll('.sidebar [aria-label="Actions for Waves"]')].at(-1).click()`); await sleep(150);
+await c.click('Open beside this page'); await c.until(`location.hash.includes('/with/')`, 'beside from the sidebar'); await sleep(400);
+t.ok('a notebook\'s menu in the sidebar opens it beside the page', await c.js(`location.hash`) === `${typed}/with/${book}`, await c.js('location.hash'));
+await c.click('Close the notebook'); await c.until(`location.hash === ${JSON.stringify(typed)}`, 'closed again'); await sleep(200);
 
 /* ---------- an upright iPad: the notebook slides over ---------- */
 await c.send('Emulation.setDeviceMetricsOverride', { width: 820, height: 1180, deviceScaleFactor: 2, mobile: false }); await sleep(900);

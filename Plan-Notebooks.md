@@ -2,7 +2,7 @@
 
 The goal: handwritten notebooks good enough that you never miss GoodNotes, while Inkove stays as light and smooth as it is today. This plan compares Inkove with GoodNotes 6 (from GoodNotes' own help pages, December 2026), picks what is worth having, and puts it in stages. Each stage ends with something you can use, and you try it on the iPad before it goes online.
 
-Nothing here is built yet. Your answers to the open questions are under "Decided" at the end.
+**Status (24 December 2026):** all stages are built on the branch `phases-6-to-8`, not online yet, and not yet tried on the iPad. Not built: the predicted pen tip in stage 3. Your answers to the open questions are under "Decided" at the end.
 
 ## What notebooks can do today
 

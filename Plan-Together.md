@@ -1,6 +1,8 @@
 # Closer together (Phase 8)
 
-How typed pages and handwritten notebooks connect, so that using both feels like one app. This comes after better notebooks (Phase 6, [Plan-Notebooks.md](Plan-Notebooks.md)) and better typed pages (Phase 7). Nothing here is built yet.
+How typed pages and handwritten notebooks connect, so that using both feels like one app. This comes after better notebooks (Phase 6, [Plan-Notebooks.md](Plan-Notebooks.md)) and better typed pages (Phase 7).
+
+**Status (24 December 2026):** all six ideas are built on the branch `phases-6-to-8`, not online yet, and not yet tried on the iPad. Not built: dragging typed text onto a notebook page. A lasso selection, or a page from the overview, goes into the page with "Put in the page" or "Show in the page beside", or by dragging the selection across.
 
 The four items moved here from Phase 4 were:
 
