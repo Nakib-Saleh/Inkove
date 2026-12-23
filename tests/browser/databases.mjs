@@ -87,6 +87,18 @@ t.ok('one change draws one row and no sidebar', drawn.rows === 1 && !drawn.side,
 console.log(`  500 rows, processor slowed 4 times: opens in ${Math.round(opened)} ms; scrolling frames: half under ${frames[45].toFixed(1)} ms, 95% under ${frames[85].toFixed(1)} ms; one change ${drawn.ms.toFixed(1)} ms`);
 await c.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 await c.click('Undo'); await sleep(100);
+// Filtering and sorting all of them, and scrolling with a finger
+await c.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+await c.click('Filter'); await c.click('Add a filter'); await sleep(300);
+const timed = (label, value) => c.js(`(async () => { const s = [...document.querySelectorAll('.popover select')].${label}, o = [...s.options].find(o => o.textContent === ${JSON.stringify(value)}); const t = performance.now(); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => requestAnimationFrame(() => setTimeout(r))); return performance.now() - t; })()`);
+const filter = await timed(`find(s => s.getAttribute('aria-label') === 'Choice')`, 'Done');
+const shown = await c.js(`[...document.querySelectorAll('.base-rows .base-row .k-choice')].map(x => x.textContent)`); t.ok('a filter over 500 rows shows only what fits', shown.length > 5 && shown.every(x => x === 'Done'), shown.join());
+await c.click('Take this filter away'); await c.key('Escape'); await c.click('Sort'); await c.click('Add a sorting'); await sleep(300); const sort = await timed('at(1)', 'Down'); await c.click('Take this sorting away'); await c.key('Escape'); await sleep(200);
+await c.js(`document.querySelector('.base-scroll').scrollTop = 0`); const flicks = []; await sleep(200);
+await c.js(`(() => { window.flick = []; let last = performance.now(); const step = () => { const n = performance.now(); flick.push(n - last); last = n; if (!window.still) requestAnimationFrame(step); }; requestAnimationFrame(step); })()`);
+for (let i = 0; i < 4; i++) await c.fingers([c.line(500, 700, 500, 150)], 180); flicks.push(...await c.js(`(() => { const f = flick.slice(1).sort((a, b) => a - b); window.still = true; return f; })()`));
+console.log(`  a filter ${filter.toFixed(0)} ms, a sorting ${sort.toFixed(0)} ms; scrolling with a finger, ${flicks.length} frames: half under ${flicks[flicks.length >> 1].toFixed(1)} ms, 95% under ${flicks[Math.floor(flicks.length * 0.95)].toFixed(1)} ms, longest ${flicks.at(-1).toFixed(1)} ms`);
+await c.send('Emulation.setCPUThrottlingRate', { rate: 1 });
 
 /* ---------- fingers in the table ---------- */
 await c.js(`document.querySelector('.base-scroll').scrollTop = 0`); await sleep(150);

@@ -39,9 +39,10 @@ await b.js('location.reload()'); await sleep(500); await started(b); await b.unt
 await b.js(`page.focus()`); await b.type('Again. '); await sleep(1200); t.ok('also after starting again', want(await blocks(b, page)) && (await blocks(b, page)).join(' ').includes('Again.'), JSON.stringify(await blocks(b, page)));
 
 // Changed on both while apart, and merged by either of them
+const start = c => c.js(`(() => { page.focus(); const v = page.view, S = Object.getPrototypeOf(v.state.selection.constructor); v.dispatch(v.state.tr.setSelection(S.fromJSON(v.state.doc, { type: 'text', anchor: 1, head: 1 }))); })()`);   // as with a tap
 const offline = async (c, on) => { await c.send('Network.enable'); await c.send('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); };
 await Promise.all([connected(a, 'Old'), connected(b, 'New')]); await Promise.all([offline(a, true), offline(b, true)]); await a.js('syncTest.drop()'); await b.js('syncTest.drop()'); await sleep(300);
-await a.js(`page.focus()`); await a.type('Apart new. '); await b.js(`page.focus()`); await b.type('Apart old. '); await sleep(1000);
+await start(a); await a.type('Apart new. '); await start(b); await b.type('Apart old. '); await sleep(1000);
 await a.js(`baseTest.change('${base}', [[baseTest.rowsIn('${base}').find(r => r.title === 'Lab').id, { title: 'Lab report' }]])`); await sleep(200);
 await Promise.all([offline(a, false), offline(b, false)]); for (const c of [a, b]) await c.js(`dispatchEvent(new Event('online'))`);
 const all = s => want(s) && s.join(' ').includes('Apart new.') && s.join(' ').includes('Apart old.');
@@ -60,5 +61,10 @@ t.ok('a new name given there keeps the columns, the views and the pages', await 
 const row = await a.js(`baseTest.rowsIn('${base}').find(r => r.title === 'Essay').id`); await b.js(`location.hash = '#/page/${row}'`); await b.until(`window.page?.id === '${row}'`, 'a page of the database in the old version', 6000); await b.js('page.focus()'); await b.type('Draft'); await sleep(900);
 await a.js(`location.hash = '#/page/${row}'`); await a.until(`window.page?.id === '${row}' && page.view.state.doc.textContent === 'Draft' && document.querySelectorAll('.detail-row').length === 2`, 'what was written in it', 8000); t.ok('a page of the database opens and can be written in there', true);
 await a.js(`location.hash = '#/page/${page}'`); await a.until(`document.querySelectorAll('.base-block .base-rows .base-row').length === 2`, 'the database in its page', 6000); t.ok('and in the new version the database is as it was', true);
+// Known in the old version, and mended in this one: when a change of the line above comes in, the cursor in that line jumps onto the block, and the next letter takes its place
+await b.js(`location.hash = '#/page/${page}'`); await b.until(`window.page?.id === '${page}'`, 'the page'); await sleep(300);
+const above = c => c.js(`(async () => { const v = page.view, S = Object.getPrototypeOf(v.state.selection.constructor); page.focus(); v.dispatch(v.state.tr.setSelection(S.fromJSON(v.state.doc, { type: 'text', anchor: 4, head: 4 }))); const d = v.state.doc.toJSON(), was = v.state; d.content[0].content = [{ type: 'text', text: 'Another line' }]; const f = page.shared?.shared; if (page.shared) page.shared.shared = () => null; const later = page.later; page.later = () => {}; page.known = { doc: was.doc.toJSON(), jots: [] }; page.dirty = false;
+  page.showVersion({ doc: d, jots: [] }); const on = v.state.selection.toJSON().type; v.updateState(was); if (page.shared) page.shared.shared = f; page.later = later; page.dirty = false; return on; })()`);
+console.log(`  the cursor in the line above, after that line changed elsewhere, is a selection of: old ${await above(b)}, new ${await above(a)}`);
 const failed = t.done([...a.errors, ...b.errors].filter(e => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e)));
 await Promise.all([a.close(), b.close()]); server.stop(); process.exit(failed ? 1 : 0);

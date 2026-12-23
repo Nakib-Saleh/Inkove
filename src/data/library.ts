@@ -1,6 +1,6 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { boxesOf, database, filesOfPage, filesOfStrokes, pagesOf, save, saved } from './db';
+import { boxesOf, database, filesOfPage, filesOfStrokes, pagesOf, save, saved, SYNCED } from './db';
 import { onRemote } from '../sync/events';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
@@ -43,6 +43,13 @@ onRemote(a => {
   for (const id of a.itemsGone) items.delete(id);
   if (a.itemsGone.length) findLost(new Set(a.itemsGone));
   changed();
+  // What was changed there may have been in something that was deleted forever here.
+  const unknown = new Set(a.items.flatMap(i => i.parent && !items.has(i.parent) ? i.parent : []));
+  if (unknown.size) void database().then(async db => {
+    const gone = new Set<string>();
+    for (const id of unknown) if ((await db.get('meta', `${SYNCED.items}/${id}`))?.d) gone.add(id);
+    if (gone.size) { findLost(gone); changed(); }
+  }).catch(() => {});   // they show after the next start
 });
 /**
  * Things whose folder, page or database was deleted forever on one device while they were added or changed on another.

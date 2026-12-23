@@ -158,6 +158,14 @@ describe('two devices', () => {
     await loadLibrary(); expect(names(childrenOf(allItems(), null))).toContain('Essay');
     expect(Object.values(now(essay))).toContain('2026-12-30'); expect(done.name).toBe('Done');   // its details stay with it
   });
+  it('and so is one that was changed there while the database was deleted forever here', async () => {
+    const { base, essay } = sample(); await saved();
+    const [r] = await collect([keyFor('items', essay.id)]);
+    await destroy([base.id]); await saved(); expect(childrenOf(allItems(), null)).toEqual([]);
+    const c = later(r.c, 60_000);
+    tellRemote(await apply([{ ...r, c, v: { ...(r.v as Item), title: 'Essay 2' }, f: { ...r.f, title: c } }]));
+    await expect.poll(() => names(childrenOf(allItems(), null))).toEqual(['Essay 2']);
+  });
   it('two columns added at the same time are both there', async () => {
     const { base } = sample(); await saved();
     const k = keyFor('items', base.id), [shared] = await collect([k]), at = later(shared.c);

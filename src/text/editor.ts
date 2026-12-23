@@ -438,6 +438,17 @@ export class PageEditor {
     let a = 0, b = 0;
     for (const [x, y] of pairs) { if (x > a || y > b) gaps.push([a, x, b, y]); a = x + 1; b = y + 1; }
     for (const [a0, a1, b0, b1] of gaps.reverse()) tr.replaceWith(starts[a0], starts[a1], after.slice(b0, b1));
+    // The cursor stays in its line. Left to itself it can move onto a database, a picture or a formula below, and the next letter typed would take that one's place.
+    const { selection } = state;
+    if (selection instanceof TextSelection && tr.docChanged) {
+      const i = selection.$head.index(0), gap = gaps.find(g => i >= g[0] && i < g[1]);
+      if (gap) {
+        let at = 0; const to = Math.min(gap[2] + i - gap[0], gap[3] - 1);
+        after.slice(0, Math.max(0, to)).forEach(c => { at += c.nodeSize; });
+        const $at = tr.doc.resolve(Math.min(at + Math.min(selection.head - starts[i], Math.max(1, (after[to]?.nodeSize ?? 2) - 1)), tr.doc.content.size));
+        tr.setSelection($at.parent.inlineContent ? TextSelection.create(tr.doc, $at.pos) : Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true) ?? tr.selection);
+      }
+    }
     // Handwriting on the text: new and changed notes come from the other version.
     const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
     const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });

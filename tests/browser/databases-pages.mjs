@@ -89,7 +89,7 @@ const row = await c.js('page.id'); await c.js('page.focus()'); await c.type('A l
 await actions('Assignments'); await c.click('Move to trash'); await c.until(`document.querySelector('.text-title')?.value === 'Autumn term' && document.querySelector('.typed .page-link')`, 'the page around it');
 await is('the page around a deleted database says where it is', c.js(`document.querySelector('.typed .page-link').textContent`), 'Assignments (in the trash)');
 await c.js(`page.focus()`); await c.type('Still works. '); await sleep(700); t.ok('and can be used as before', (await doc()).includes('Still works. ') && /, page|\(page/.test(await doc()), await doc());
-await c.click('Undo'); await c.until(`document.querySelectorAll('.base-block .base-rows .base-row').length === 3`, 'the database back in the page');
+await c.js(`[...document.querySelectorAll('.toast button')].find(b => b.textContent === 'Undo').click()`); await c.until(`document.querySelectorAll('.base-block .base-rows .base-row').length === 3`, 'the database back in the page');
 await c.js(`location.hash = '#/page/${row}'`); await c.until(`window.page?.id === '${row}' && document.querySelector('.detail-row')`, 'the page of the row again'); await sleep(200);
 t.ok('undo brings both back, with what was just typed and the details', (await c.js('page.view.state.doc.textContent')).includes('A last line. ') && await c.js(`document.querySelector('.detail-row').textContent`) === 'StatusDoing', await doc());
 // One page can be taken out of the trash while its database stays there.
@@ -102,6 +102,11 @@ await is('it is in the library then', c.js(`[...document.querySelectorAll('.tree
 await c.js(`location.hash = '#/trash'`); await sleep(250); await back('Assignments'); await sleep(150);
 await actions('Essay'); await c.click('Move to…'); await c.until(`document.querySelector('dialog[open] .picker')`, 'the places'); await c.js(`[...document.querySelectorAll('dialog[open] .picker button')].find(b => b.textContent === 'Assignments').click()`); await sleep(200);
 await c.js(`location.hash = '#/base/${base}'`); await c.until(`document.querySelectorAll('.base-rows .base-row').length === 3`, 'the page back in its database'); await is('back in the database it has its details again', value('Essay', 'choice'), 'Doing');
+
+/* ---------- a change of the line above the block comes from another device ---------- */
+await c.js(`location.hash = '#/page/${page}'`); await c.until(`window.page?.id === '${page}' && document.querySelector('.base-block .base-table')`, 'the page'); await sleep(200);
+await c.js(`(() => { page.focus(); const v = page.view, S = Object.getPrototypeOf(v.state.selection.constructor); v.dispatch(v.state.tr.setSelection(S.fromJSON(v.state.doc, { type: 'text', anchor: 4, head: 4 }))); const d = v.state.doc.toJSON(); d.content[0].content = [{ type: 'text', text: 'Not from here' }]; page.remote({ doc: d, jots: [] }, 'line.other'); })()`);
+await c.type('X'); await is('then the cursor stays in its line, and typing does not replace the block', c.js(`page.view.state.doc.firstChild.textContent + ' ' + page.view.state.doc.child(1).type.name`), 'NotX from here page');
 
 /* ---------- a version from a newer Inkove ---------- */
 await c.js(`location.hash = '#/page/${page}'`); await c.until(`window.page?.id === '${page}' && document.querySelector('.base-block .base-table')`, 'the page'); await sleep(200);
