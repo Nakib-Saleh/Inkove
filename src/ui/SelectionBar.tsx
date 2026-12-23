@@ -1,6 +1,6 @@
 // The bar next to handwriting chosen with the lasso, in notebooks and on typed pages.
 import { Suspense, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, CopyPlus, Ellipsis, Image, Link, PaintBucket, Sticker, Trash2 } from 'lucide-react';
+import { ClipboardPaste, Copy, CopyPlus, Ellipsis, Image, Link, NotebookPen, PaintBucket, Sticker, Trash2 } from 'lucide-react';
 import type { StrokeRec } from '../data/types';
 import { copyAsPicture } from '../ink/picture-of';
 import type { Selection } from '../ink/surface';
@@ -22,7 +22,7 @@ export function nextTo({ x, y, w, h }: Selection['rect'], parent?: HTMLElement |
   return { left: Math.max(half, Math.min(wide - half, x + w / 2)), top: Math.max(top + 10, Math.min(tall - 60, above)) };
 }
 
-export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () => Chosen; top?: number }) {
+export function SelectionBar({ sel, act, top = 0, onKeep }: { sel: Selection; act: () => Chosen; top?: number; /** Moves the sketch that the chosen ink is in to a notebook. */ onKeep?: () => void }) {
   const palette = useTools().colors.ink;
   const [open, setOpen] = useState<'colour' | 'fill' | null>(null), [more, setMore] = useState<Anchor | null>(null), [linking, setLinking] = useState(false), ref = useRef<HTMLDivElement>(null);
   const at = nextTo(sel.rect, ref.current?.parentElement, 130, top), up = at.top < sel.rect.y && at.top - top > 190;   // the choices open away from the shape, to see what they do
@@ -43,6 +43,7 @@ export function SelectionBar({ sel, act, top = 0 }: { sel: Selection; act: () =>
       {more && <Menu anchor={more} onClose={() => setMore(null)} items={[
         ...(sel.text ? [] : [{ label: 'Save as sticker', icon: Sticker, run: () => void keep(act().chosenStrokes()).catch(console.error) },
         { label: sel.link ? 'Change the link…' : 'Link to…', icon: Link, run: () => setLinking(true) }]),
+        ...(onKeep ? [{ label: 'Move sketch to a notebook', icon: NotebookPen, run: onKeep }] : []),
         { label: 'Copy as picture', icon: Image, run: () => void copyAsPicture(act().chosenStrokes()).then(() => notify('Copied as a picture'), e => { console.warn(e); notify('The picture could not be copied.'); }) },
       ]} />}
       {linking && <Suspense fallback={null}><LinkDialog now={sel.link} onPick={to => act().setLink(to)} onClose={() => setLinking(false)} /></Suspense>}

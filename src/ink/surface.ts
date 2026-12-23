@@ -27,7 +27,7 @@ import { linkAt, linkOf, linksOf, signLinks } from './links';
 import { felt, LivePencil } from './pencil';
 import { firstSize, loadPicture, onPictures, pictureStroke } from './pictures';
 import { colorAt, pixelOf } from './take';
-import { flipTape, freshTape, isPeeled, onTape, overTape, tapeAt, tapeIn, tapesOf } from './tape';
+import { flipTape, freshTape, isPeeled, onTape, overTape, tapeAt, tapesOf } from './tape';
 import { eraserLifted, isPen, onTools, takingColor, tookColor, tools, wrote, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
@@ -66,6 +66,7 @@ interface Gesture {
   base: View; mx: number; my: number; pinch: number;
   trail: { t: number; x: number; y: number }[];
   turns?: boolean; again?: boolean;            // swiping to another page, and doing so while the last one was still coming in
+  shut?: boolean;                              // pinched closed while the pages already fitted
 }
 
 /** `ink` is false when only pictures are chosen, which have no colour. `fill` is there with a closed shape: '' is no fill, null is several. `link` is where all of it goes, when tapped. `text` when only typed text is chosen. */
@@ -156,6 +157,8 @@ export class Surface {
   openLink = (_to: string) => {};
   /** Called when two fingers (undo) or three (redo) tapped the page. */
   tapped = (_fingers: number) => {};
+  /** Called when the pages were pinched closed while they already fitted the screen. */
+  pinchedShut = () => {};
   private taps = new Taps(n => { if (!this.reads && tools().writing.taps) this.tapped(n); });
   /** Typed text on the pages, once there is some. Until then a tap where text could go is given to `onType`. */
   typed: TextLayer | null = null;
@@ -203,8 +206,7 @@ export class Surface {
     document.addEventListener('visibilitychange', hidden); this.stops.push(() => document.removeEventListener('visibilitychange', hidden));
     on('contextmenu', e => e.preventDefault());
 
-    tapeIn(doc.id);
-    this.stops.push(() => tapeIn(''), onTape(ids => {
+    this.stops.push(() => doc.keepOnly(null, this), onTape(ids => {
       for (const v of this.views) for (const i of tapesOf(this.doc.ink(v.page.id) ?? [])) if (!ids || ids.includes(i.rec.id)) this.inkChanged({ page: v.page.id, box: i.box });
     }));
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
@@ -440,7 +442,7 @@ export class Surface {
     // Let go of pages that are far away. While moving, wait a little longer in case we come back.
     const far = this.H * (moving ? 1.8 : 0.8), wanted = new Set(this.strips(this.shown(far), far).map(([, s]) => s));
     for (const v of this.views) for (const s of v.strips) if (s.canvas && !wanted.has(s)) this.dropStrip(s);
-    if (!moving) this.doc.keepOnly(new Set(this.shown(this.H * 3).map(v => v.page.id)));
+    if (!moving) this.doc.keepOnly(new Set(this.shown(this.H * 3).map(v => v.page.id)), this);
     if (this.job?.strip && !close.some(([, s]) => s === this.job!.strip)) this.dropJob();
     if (this.typed?.show(near)) this.schedule();
 
@@ -932,6 +934,7 @@ export class Surface {
       return;
     }
     if (g.turns) { this.swipe(g.base, dx); keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12); return; }
+    if (g.pinch && !g.shut && g.base.s <= this.fitScale() * 1.02 && now.pinch / g.pinch < 0.6) { g.shut = true; this.pinchedShut(); }
     const z = g.pinch ? this.zoomed(g.base, g.base.s * now.pinch / g.pinch, g.mx, g.my) : g.base;
     this.view = { s: z.s, tx: z.tx + dx, ty: z.ty + dy };
     keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12);
@@ -1080,13 +1083,13 @@ export class Surface {
   /** Does this tap belong to something? Then that is opened, and the answer is yes. Whatever else a tap can do has to ask here first. */
   private open(p: Point) {
     const v = this.pageAt(p.y), on = v && this.under(v, p, true);
-    if (on?.tape) flipTape(on.tape.rec.id); else if (on?.link) this.openLink(on.link);
+    if (on?.tape) flipTape(on.tape.rec); else if (on?.link) this.openLink(on.link);
     return !!on;
   }
   /** The pen landed on tape, or the mouse on a link. A tap opens it. Once it moves, or right after writing, it is a stroke like any other. */
   private tapOr(v: PageView, p: Point, e: PointerEvent, tool: Tool): Action {
     const held: PointerEvent[] = [], tape = this.under(v, p, false)?.tape;
-    const dot = e.pointerType === 'pen' && isPen(tool) && tool !== 'tape' && !!tape && isPeeled(tape.rec.id) && e.timeStamp - this.wrote < 900;
+    const dot = e.pointerType === 'pen' && isPen(tool) && tool !== 'tape' && !!tape && isPeeled(tape.rec) && e.timeStamp - this.wrote < 900;
     let inner: Action | null = null, started = false;
     const start = () => { started = true; inner = this.begin(v, p, e, tool); if (held.length) inner?.move(held); };
     if (dot) start();
@@ -1107,7 +1110,7 @@ export class Surface {
       at: m => this.at(m), draw: (box, f) => this.drawWet(box, f, v), clear: () => this.clearWet(),
       put: line => {
         const ink = new Ink({ id: newId(), page: v.page.id, order: this.doc.nextOrder(), pen: 'tape', color: look.color, size: look.size, pts: pack(line.map(p => ({ ...place(p), w: p.w / S }))) });
-        freshTape(ink.rec.id);
+        freshTape(ink.rec);
         this.doc.change([], [ink]);
         wrote('tape', look.color);
       },
@@ -1216,7 +1219,7 @@ export class Surface {
         if (!inks || !hits(swipeBox(s), { x0: 0, y0: 0, x1: v.page.w, y1: v.page.h })) continue;
         // What is hidden under tape is not erased together with the tape: that would delete things unseen.
         let cover = covers.get(v);
-        if (!cover) covers.set(v, cover = tapesOf(inks).filter(i => !isPeeled(i.rec.id)));
+        if (!cover) covers.set(v, cover = tapesOf(inks).filter(i => !isPeeled(i.rec)));
         const near = cover.filter(i => overTape(i.rec, b.x, b.y, s.r) || overTape(i.rec, a.x, a.y, s.r));
         const gone: Ink[] = [], left: Ink[] = [];
         for (const ink of inks) {

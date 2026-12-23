@@ -6,7 +6,7 @@ import { endingFor, filesOf } from '../data/docs';
 import { baseOf, childrenOf, allItems, getItem, withContents } from '../data/library';
 import { changeLinks } from '../data/links';
 import type { DocJson, DocRec, Item } from '../data/types';
-import { inkPng, withInk } from './ink-export';
+import { inkPng, windowPng, withInk, withWindows } from './ink-export';
 import { nameNow } from './links';
 import { writeMarkdown } from './markdown';
 import { schema } from './schema';
@@ -30,8 +30,14 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     for (const c of inside) walk(c, `${path.slice(0, -3)}/`);
   };
   walk(item, '');
+  // The notebooks in these pages come along as PDFs.
+  const books = pages.flatMap(p => childrenOf(allItems(), p.item.id).filter(c => c.kind === 'notebook').map(c => ({ item: c, path: free(`${p.path.slice(0, -3)}/${fileName(c.title)}`, '.pdf') })));
   let marks = 0;   // on typed words, where a .md file has no place for them
-  const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map(pages.map(p => [p.item.id, p.path]));
+  const out: Zippable = {}, pictures = new Map<string, string>(), paths = new Map([...pages, ...books].map(p => [p.item.id, p.path]));
+  if (books.length) {
+    const { exportPdf } = await import('../pdf/export');
+    for (const b of books) out[b.path] = [new Uint8Array(await (await exportPdf(b.item.id, () => {}, new AbortController().signal, false)).file.arrayBuffer()), { level: 0 }];
+  }
   for (const { item: page, path } of pages) {
     if (page.kind === 'base') { out[path] = strToU8(`# ${page.title.trim() || 'Untitled'}\n\n${tableOf(page, childrenOf(allItems(), page.id), r => paths.has(r.id) ? encodeURI('../'.repeat(path.split('/').length - 1) + paths.get(r.id)!) : null)}`); continue; }
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
@@ -45,11 +51,9 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     const link = (id: string) => { const to = paths.get(id); return to ? encodeURI(up + to) : null; };
     const page0 = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());
     marks += rec?.jots?.filter(j => !j.side).length ?? 0;
-    const doc = await withInk(page0, rec?.jots ?? [], async strokes => {
-      const at = free('images/Handwriting', '.png');
-      out[at] = [await inkPng(strokes), { level: 0 }]; pictures.set(at, at);
-      return `file:${at}`;
-    });
+    const save = (path: string, png: Uint8Array) => { const at = free(path, '.png'); out[at] = [png, { level: 0 }]; pictures.set(at, at); return `file:${at}`; };
+    const inked = await withInk(page0, rec?.jots ?? [], async strokes => save('images/Handwriting', await inkPng(strokes)));
+    const doc = await withWindows(inked, async win => { const png = await windowPng(win); return png && save('images/Handwriting page', png); });
     // Links show the names that things have now. To a page that is in this export they go to its file. Others keep
     // their address in Inkove, with the name as their title, so that they are links again when they come back.
     const named = schema.nodeFromJSON(changeLinks(doc.toJSON() as DocJson, r => {
@@ -63,7 +67,7 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     const base = baseOf(page);
     out[path] = strToU8(base ? withDetails(text, page, base) : text);
   }
-  const single = pages.length === 1 && !pictures.size, name = fileName(item.title);
+  const single = pages.length === 1 && !pictures.size && !books.length, name = fileName(item.title);
   return single ? { file: new Blob([out[pages[0].path] as Uint8Array<ArrayBuffer>], { type: 'text/markdown' }), name: `${name}.md`, pages: 1, marks }
     : { file: new Blob([zipSync(out, { level: 6 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), name: `${name}.zip`, pages: pages.length, marks };
 }

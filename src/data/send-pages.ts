@@ -2,7 +2,7 @@
 import { boxesOf, pagesOf, save, saved, strokesOf, type Tx } from './db';
 import { addNotebook, getItem, update } from './library';
 import { changeLinks, targetOf } from './links';
-import type { Notebook } from './notebook';
+import { Notebook } from './notebook';
 import { newId, type Item, type PageRec } from './types';
 
 /** Puts copies of pages at the end of a notebook, or in a new one with the name `to.title`. Gives the notebook and the first copy. */
@@ -22,6 +22,7 @@ export async function copyPages(doc: Notebook, ids: string[], to: { id: string }
   const page = fresh.get(pages[0].id)!;
   if ('title' in to) { const item = await addNotebook(to.title, getItem(doc.id)?.parent ?? null, paperOf(pages, doc), fill); return item && { item, page }; }
   if (!await save(['pages', 'strokes', 'boxes'], tx => fill(tx, to.id))) return null;
+  Notebook.wrote((await pagesOf(to.id)).filter(p => p.order > last));   // it may be open somewhere
   update(to.id, { updated: Date.now() });
   return { item: getItem(to.id)!, page };
 }

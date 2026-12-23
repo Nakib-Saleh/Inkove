@@ -77,10 +77,10 @@ describe('typed text on notebook pages', () => {
   it('goes along when its page is moved to another notebook, and comes back', async () => {
     const a = await notebook(), b = await notebook(), first = a.pages[0].id, { id: page } = a.addPage();
     await a.load(page); a.change([], [typedInk(box(page, 'moves')), stroke(page)]); await saved();
-    const other = await Notebook.open(b.id); await other.load(other.pages[0].id); await other.typedReady;   // the other notebook, open elsewhere
+    const other = await Notebook.read(b.id); await other.load(other.pages[0].id); await other.typedReady;   // the other notebook, open elsewhere
     await movePages(a, [page], { id: b.id }); await saved();
     expect([a.pages.map(p => p.id), texts(a, page)]).toEqual([[first], []]); expect((await boxesOf(page)).map(x => x.text)).toEqual(['moves']);
-    other.remote({ ...nothing(), pages: (await Notebook.open(b.id)).pages }); await other.typedReady; await other.load(page);
+    other.remote({ ...nothing(), pages: (await Notebook.read(b.id)).pages }); await other.typedReady; await other.load(page);
     expect(texts(other, page)).toEqual(['moves']);
     expect((await typedTexts()).get(b.id)).toMatchObject([{ page, text: 'moves' }]); expect((await typedTexts()).get(a.id) ?? []).toEqual([]);
     a.undo(); await saved(); await a.typedReady; await a.load(page);

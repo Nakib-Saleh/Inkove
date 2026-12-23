@@ -2,9 +2,10 @@
 import { Ink } from '../ink/ink';
 import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
-import { isTyped, typedInk, boxOf } from '../ink/typed';
-import { boxesOn, pagesOf, save, strokesOf } from './db';
-import { getItem, rememberPaper, rememberSize, update } from './library';
+import { isTyped, painter, typedInk, boxOf } from '../ink/typed';
+import { onRemote } from '../sync/events';
+import { boxesOn, pagesOf, save, saved, strokesOf } from './db';
+import { getItem, onLibrary, rememberPaper, rememberSize, update } from './library';
 import { A4, newId, sheetOf, type PageRec, type Paper, type StrokeRec } from './types';
 import type { Applied } from '../sync/store';
 
@@ -27,7 +28,20 @@ const NEAR_END = 0.3, MOST_SHEETS = 30;
 export interface InkChange { page: string; box: Box; added?: Ink[] }
 /** A place on a page, so the screen can go there. */
 export interface Place { page: string; box?: Box }
-interface Step { undo(): void; redo(): void; at?: Place }
+/** `key` names a step that was made somewhere else, such as in a window on a typed page, which has a list of its own of what to undo. */
+interface Step { undo(): void; redo(): void; at?: Place; key?: string; longer?: ((on: boolean) => void) | null }
+
+/**
+ * The notebooks that are open, each only once, however many places show it: so all of them show a change at once, and no
+ * copy can write something old over it. The last few that were closed stay a little, for what can be undone in them.
+ */
+interface Shared { doc: Promise<Notebook>; ready?: Notebook; uses: number }
+const shared = new Map<string, Shared>(), IDLE = 3;
+const NOTHING: Applied = { items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] };
+const tellOpen = (a: Applied) => { for (const s of shared.values()) if (s.ready) s.ready.remote(a); else void s.doc.then(d => d.remote(a), () => {}); };
+onRemote(a => { if (a.pages.length || a.pagesGone.length || a.strokes.length || a.strokesGone.length || a.boxes.length || a.boxesGone.length) tellOpen(a); });
+onLibrary(() => { for (const [id, s] of shared) if (!s.uses && !getItem(id)) shared.delete(id); });
+painter.pageOf = ink => Notebook.holding(ink.rec.page)?.page(ink.rec.page);
 
 export class Notebook {
   pages: PageRec[] = [];
@@ -47,13 +61,52 @@ export class Notebook {
   typedReady: Promise<void>;
   /** Called with the pages where typed text changed. */
   readonly onTyped = new Set<(pages: Set<string>) => void>();
-  /** Puts the change from `base` to `mine` on top of what another device made of it. Set while typed text is shown. */
+  /** Puts the change from `base` to `mine` on top of what another device made of it. Set once typed text was shown. */
   mergeTyped: ((base: Ink, mine: Ink, theirs: Ink) => Ink) | null = null;
   /** Typed text that was taken away by undo after another device had changed it. */
   private lost = new Map<string, Ink>();
 
   private constructor(readonly id: string, pages: PageRec[]) { this.pages = pages; this.typedReady = this.readTyped(); }
-  static async open(id: string) {
+  /** The notebook, shared by everything that shows it. Every `open` needs one `close`. */
+  static open(id: string): Promise<Notebook> {
+    let s = shared.get(id);
+    if (!s) {
+      const made: Shared = s = { doc: Notebook.read(id), uses: 0 };
+      shared.set(id, made);
+      made.doc.then(d => { made.ready = d; }, () => { if (shared.get(id) === made) shared.delete(id); });
+    } else if (!s.uses && s.ready) { const d = s.ready; s.doc = d.again().then(() => d, () => d); }
+    s.uses++;
+    return s.doc;
+  }
+  /** Nothing showed it for a while, and another tab can have changed it since. */
+  private async again() {
+    const { version } = this;
+    await saved();
+    const now = await pagesOf(this.id), old = new Map(this.pages.map(p => [p.id, p])), text = (p?: PageRec) => JSON.stringify(p);
+    if (!now.length || version !== this.version) return;
+    if (this.boxes.size) { this.boxes.clear(); this.typedReady = this.readTyped(); }
+    const next = now.map(p => text(p) === text(old.get(p.id)) ? old.get(p.id)! : p);
+    if (next.length === this.pages.length && next.every((p, i) => p === this.pages[i])) return;
+    this.pages = next; this.typedReady = this.typedReady.then(() => this.readTyped()); this.changed();
+  }
+  /** The notebook when it is open already, without opening it. */
+  static now(id: string) { return shared.get(id)?.ready; }
+  /** The open notebook that has this page, if there is one. */
+  static holding(page: string) { for (const { ready } of shared.values()) if (ready?.page(page)) return ready; return undefined; }
+  /** Not needed here any more. `who` had ink kept in memory. */
+  close(who?: object) {
+    if (who) this.keepOnly(null, who);
+    const s = shared.get(this.id);
+    if (s?.ready !== this || !s.uses || --s.uses) return;
+    this.keeps.clear(); this.keepOnly(null);
+    shared.delete(this.id); shared.set(this.id, s);   // the last one closed is the last in the list
+    const idle = [...shared].filter(([, x]) => !x.uses);
+    for (const [id] of idle.slice(0, Math.max(0, idle.length - IDLE))) shared.delete(id);
+  }
+  /** Pages were written to the storage without going through an open notebook: whoever has theirs open shows them. */
+  static wrote(pages: PageRec[]) { tellOpen({ ...NOTHING, pages }); }
+  /** A copy of its own, as it is stored now. Only for looking at: use `open` for everything that can change. */
+  static async read(id: string) {
     const n = new Notebook(id, await pagesOf(id));
     if (!n.pages.length) {   // should not happen, but a notebook must never be unusable
       const page: PageRec = { id: newId(), notebook: id, order: 1, ...(getItem(id)?.size ?? A4), paper: n.paper };
@@ -83,9 +136,12 @@ export class Notebook {
     }, error => { this.loading.delete(page); throw error; }));
     return wait;
   }
-  /** Forgets ink that is far from the screen, to save memory. It is all stored on the device. */
-  keepOnly(pages: Set<string>) {
-    for (const id of this.inks.keys()) if (!pages.has(id)) this.inks.delete(id);
+  /** What each place that shows this notebook needs to have ready. */
+  private keeps = new Map<object, Set<string>>();
+  /** Forgets ink that is far from the screen, to save memory. It is all stored on the device. What another place still shows stays. Null when `who` needs nothing any more. */
+  keepOnly(pages: Set<string> | null, who: object = this) {
+    if (pages) this.keeps.set(who, pages); else this.keeps.delete(who);
+    for (const id of this.inks.keys()) if (![...this.keeps.values()].some(k => k.has(id))) this.inks.delete(id);
   }
   /* ---------- typed text ---------- */
   private async readTyped() {
@@ -130,7 +186,8 @@ export class Notebook {
   /** Changes what is on the page without saving, for erasing while the pen is still moving. */
   swap(removed: Ink[], added: Ink[]) {
     if (this.anyTyped(removed, added)) { this.swapTyped(removed.filter(typed), added.filter(typed)); removed = removed.filter(plain); added = added.filter(plain); }
-    const gone = new Set(removed.map(i => i.rec.id));   // by id: a page that was read again has the same strokes as new objects
+    // By id: ink that was let go and read again is the same ink, but another object.
+    const gone = new Set(removed.map(i => i.rec.id));
     for (const page of new Set([...removed, ...added].map(i => i.rec.page))) {
       const mine = added.filter(i => i.rec.page === page), lost = removed.filter(i => i.rec.page === page);
       const list = this.inks.get(page);
@@ -140,13 +197,14 @@ export class Notebook {
       }
       const top = list.length ? list[list.length - 1].rec.order : -Infinity;
       const onTop = !lost.length && mine.every(i => i.rec.order >= top);
-      let next = lost.length ? list.filter(i => !gone.has(i.rec.id)) : list;
+      const old = lost.length ? list.filter(i => gone.has(i.rec.id)) : lost;
+      let next = old.length ? list.filter(i => !gone.has(i.rec.id)) : list;
       if (mine.length) {
         next = next.concat(mine);
         if (!onTop) next.sort((a, b) => a.rec.order - b.rec.order);
       }
       this.inks.set(page, next);
-      const box = [...lost, ...mine].map(i => i.box).reduce(join);
+      const box = [...lost, ...old, ...mine].map(i => i.box).reduce(join);
       this.onInk.forEach(f => f({ page, box, ...(onTop && { added: mine }) }));
     }
   }
@@ -160,20 +218,42 @@ export class Notebook {
   }
   private anyTyped(...lists: Ink[][]) { return lists.some(l => l.some(typed)); }
   /** Saves a change that is already on the page, and makes it undoable. */
-  commit(removed: Ink[], added: Ink[]) {
+  commit(removed: Ink[], added: Ink[], key?: string) {
     if (!removed.length && !added.length) return;
     this.store(removed, added);
-    this.step(removed, added);
+    this.step(removed, added, undefined, key);
   }
   /** Makes a change that is saved already undoable. `tall` is how long the page was before, when it has become longer meanwhile. */
-  step(removed: Ink[], added: Ink[], tall?: number) {
+  step(removed: Ink[], added: Ink[], tall?: number, key?: string) {
     const all = [...added, ...removed], page = all[0].rec.page, longer = added.length ? this.roomFor(page, added, tall) : null;
     longer?.(true);
     this.remember({
       at: { page, box: all.filter(i => i.rec.page === page).map(i => i.box).reduce(join) },
       undo: () => { this.swap(added, removed); this.store(added, removed); longer?.(false); },
       redo: () => { longer?.(true); this.swap(removed, added); this.store(removed, added); },
+      ...(key && { key, longer }),
     });
+  }
+  /**
+   * A change made in another place, such as a window on a typed page, which remembers itself what to undo. `key` names the change,
+   * and `back` undoes it. The steps here follow along, so that undo in the notebook never does the same once more. It goes by the
+   * ids of the strokes, because other things may have happened to the page since. False when there was nothing left to do.
+   */
+  outside(page: string, removed: StrokeRec[], added: StrokeRec[], key: string, back = false): boolean {
+    if (!this.page(page)) return false;
+    const list = this.inks.get(page);
+    if (!list) { void this.load(page).then(() => this.outside(page, removed, added, key, back), console.error); return true; }
+    const [drop, put] = back ? [added, removed] : [removed, added], ids = new Set(drop.map(s => s.id)), have = new Map(list.map(i => [i.rec.id, i]));
+    const out = drop.flatMap(s => have.get(s.id) ?? []);
+    // A stroke that only got another look and is gone by now was deleted since: it stays deleted.
+    const mine = put.filter(s => ids.has(s.id) ? have.has(s.id) && !sameStroke(have.get(s.id)!.rec, s) : !have.has(s.id)).map(s => new Ink(s));
+    const again = new Set(put.filter(s => ids.has(s.id)).map(s => s.id)), fresh = new Set(mine.map(i => i.rec.id)), lost = out.filter(i => !again.has(i.rec.id) || fresh.has(i.rec.id));
+    const from = back ? this.past : this.future, at = from.findIndex(s => s.key === key), step = at < 0 ? null : from.splice(at, 1)[0];
+    if (step) (back ? this.future : this.past).push(step);
+    if (!lost.length && !mine.length) { if (step) this.changed(); return false; }
+    this.swap(lost, mine);
+    if (step || back) { this.store(lost, mine); step?.longer?.(!back); this.changed(); } else this.commit(lost, mine, key);
+    return true;
   }
   /** Makes a page that grows longer when these are near its end, and back again. Null when there is room enough. */
   private roomFor(id: string, inks: Ink[], from = this.page(id)?.h ?? 0) {
@@ -278,13 +358,33 @@ export class Notebook {
     for (const i of this.typed(page)) this.boxes.delete(i.rec.id);
     for (const i of all) if (typed(i)) this.boxes.set(i.rec.id, i);
   }
-  async duplicatePage(id: string) {
+  /** A copy of a page that goes after it, with what is on it. It is not in the notebook yet. */
+  async copyOf(id: string) {
     const inks = await this.all(id), at = this.pages.findIndex(p => p.id === id);
-    if (at < 0) return;
-    const { mark: _, ...same } = this.pages[at], page = { ...same, id: newId(), order: this.orderAfter(at) };
-    this.insert(page, inks.map(i => new Ink({ ...i.rec, id: newId(), page: page.id })));
-    return page;
+    if (at < 0) return null;
+    const { mark: _, ...same } = this.pages[at], page: PageRec = { ...same, id: newId(), order: this.orderAfter(at) };
+    return { page, inks: inks.map(i => new Ink({ ...i.rec, id: newId(), page: page.id })) };
   }
+  async duplicatePage(id: string) {
+    const copy = await this.copyOf(id);
+    if (copy) this.insert(copy.page, copy.inks);
+    return copy?.page;
+  }
+  /** Adds a page that was made somewhere else, with what is on it, and takes it away again. What was written on it since then stays, on its page. */
+  add(page: PageRec, strokes: StrokeRec[]) {
+    if (this.page(page.id)) return;
+    const inks = strokes.map(s => new Ink(s));
+    this.fill(page.id, inks); this.setPages([...this.pages, page], [], { put: inks });
+  }
+  async take(id: string, strokes: StrokeRec[]) {
+    const page = this.page(id), mine = new Set(strokes.map(s => s.id));
+    if (!page) return;
+    const all = await this.all(id), rest = all.filter(i => !mine.has(i.rec.id));
+    if (rest.length || this.pages.length === 1) { this.swap(all.filter(i => mine.has(i.rec.id)), []); this.store(all.filter(i => mine.has(i.rec.id)), []); return; }
+    this.fill(id, []); this.setPages(this.pages.filter(p => p.id !== id), [page], { drop: all });
+  }
+  /** An order value for a page after the last one. */
+  get end() { return this.orderAfter(this.pages.length - 1); }
   private insert(page: PageRec, inks: Ink[]) {
     const add = () => { this.fill(page.id, inks); this.setPages([...this.pages, page], [], { put: inks }); };
     // Anything written on the page later has already been undone by the time this runs.
@@ -349,6 +449,7 @@ export class Notebook {
       this.pages = spare ? [spare] : this.pages.filter(p => !ids.includes(p.id));
       for (const id of ids) { this.inks.delete(id); for (const b of this.typed(id)) this.boxes.delete(b.rec.id); }   // it can change there before this is undone
       this.touch(); this.changed();
+      Notebook.wrote(given.map((p, i) => ({ ...p, notebook: to, order: last + 1 + i })));
       return true;
     };
     const back = () => {
@@ -356,6 +457,7 @@ export class Notebook {
       void write(given, spare ? [spare] : []);
       this.touch(); this.changed();
       this.typedReady = this.readTyped();
+      Notebook.wrote(given);
     };
     if (!await give()) return false;
     this.remember({ undo: back, redo: () => void give(), at: { page: given[0].id } });
@@ -422,6 +524,7 @@ export class Notebook {
   }
 }
 
+const sameStroke = (a: StrokeRec, b: StrokeRec) => a === b || (a.color === b.color && a.size === b.size && a.fill === b.fill && a.link === b.link && a.turn === b.turn && a.shape === b.shape && a.pts.length === b.pts.length && a.pts.every((v, i) => v === b.pts[i]));
 const typed = (i: Ink) => isTyped(i.rec), plain = (i: Ink) => !isTyped(i.rec);
 /** How tall a page of whole sheets has to be to hold something that ends at `end`. */
 const sheets = (p: { h: number; sheet?: number }, end: number) => sheetOf(p) * Math.max(1, Math.min(MOST_SHEETS, Math.ceil(end / sheetOf(p))));

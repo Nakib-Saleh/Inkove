@@ -19,7 +19,7 @@ import { shownColor } from '../ink/draw';
 import type { Ink } from '../ink/ink';
 import type { Surface, TapAt, TextLayer } from '../ink/surface';
 import { isPeeled, tapesOf, traceTape } from '../ink/tape';
-import { boxOf, painter, setTall, typedInk } from '../ink/typed';
+import { boxOf, setTall, typedInk } from '../ink/typed';
 import { keyOf, mergePage } from '../sync/merge';
 import { boxEl, look, onLine, placeBox, readBox, renderBox } from './box-dom';
 import { BoxEditor, isBlank } from './box-editor';
@@ -55,10 +55,10 @@ export class Boxes implements TextLayer {
     const fonts = () => { for (const s of this.sheets.values()) this.measure(s); };
     // Anything else in the app that is pressed ends the typing, apart from undo, and what belongs to the text.
     const press = (e: PointerEvent) => { if (this.on && e.target instanceof Element && !desk.querySelector('.surface')?.contains(e.target) && !e.target.closest('.typing-ui, .popover, .selbar, dialog, .toast, [aria-label="Undo"], [aria-label="Redo"]')) this.leave(); };
-    doc.onTyped.add(this.heard); doc.onChange.add(this.pages); doc.mergeTyped = merged; painter.pageOf = ink => doc.page(ink.rec.page);
+    doc.onTyped.add(this.heard); doc.onChange.add(this.pages); doc.mergeTyped = merged;
     waiting.add(flush); addEventListener('pagehide', flush); document.addEventListener('visibilitychange', hidden); document.fonts.addEventListener('loadingdone', fonts); addEventListener('pointerdown', press, true);
     this.stops.push(onLibrary(this.renamed), () => {
-      doc.onTyped.delete(this.heard); doc.onChange.delete(this.pages); doc.mergeTyped = null; painter.pageOf = undefined;
+      doc.onTyped.delete(this.heard); doc.onChange.delete(this.pages);
       waiting.delete(flush); removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hidden); document.fonts.removeEventListener('loadingdone', fonts); removeEventListener('pointerdown', press, true);
     });
     surface.typed = this;
@@ -101,7 +101,7 @@ export class Boxes implements TextLayer {
   }
   /** Tape is drawn with the ink, and the text lies above that. So the strips that are not peeled are shown once more, above the text. */
   private cover(s: Sheet) {
-    const all = tapesOf(this.doc.ink(s.page.id) ?? []), tapes = all.length ? all.filter(i => !isPeeled(i.rec.id) && !this.lifted.has(i.rec.id)) : all, { color } = s.page.paper;
+    const all = tapesOf(this.doc.ink(s.page.id) ?? []), tapes = all.length ? all.filter(i => !isPeeled(i.rec) && !this.lifted.has(i.rec.id)) : all, { color } = s.page.paper;
     const key = tapes.length ? `${color} ${tapes.map(i => i.rec.id).join()}` : '';
     if (key === (s.tape?.key ?? '')) return;
     s.tape?.el.remove(); s.tape = undefined;

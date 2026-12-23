@@ -10,7 +10,7 @@ import type { StrokeRec } from '../src/data/types';
 import { webAddress } from '../src/ink/address';
 import { Ink } from '../src/ink/ink';
 import { linkAt, linksOf } from '../src/ink/links';
-import { allCovered, flipTape, freshTape, isPeeled, overTape, showAll, tapeAt, tapeIn } from '../src/ink/tape';
+import { allCovered, flipTape, freshTape, isPeeled, overTape, showAll, tapeAt } from '../src/ink/tape';
 import { nothing } from '../src/sync/store';
 
 const stroke = (id: string, pts: number[], more: Partial<StrokeRec> = {}): StrokeRec => ({ id, page: 'p', order: 1, pen: 'ball', color: '#000000', size: 2, pts: Float32Array.from(pts), ...more });
@@ -25,15 +25,16 @@ describe('tape', () => {
     expect(tapeAt([new Ink(level), new Ink(stroke('c', [100, 100, 20, 200, 100, 20]))], 150, 100)?.rec.id).toBe('a');
   });
   it('peels one by one or all at once, separately for each notebook', () => {
-    tapeIn('one');
-    flipTape('a'); expect([isPeeled('a'), isPeeled('b')]).toEqual([true, false]);
-    showAll(true); expect([isPeeled('a'), isPeeled('b')]).toEqual([true, true]);
-    flipTape('b'); expect(isPeeled('b')).toBe(false);
-    freshTape('new'); expect(isPeeled('new')).toBe(false);
-    allCovered(() => expect(isPeeled('a')).toBe(false)); expect(isPeeled('a')).toBe(true);
-    tapeIn('two'); expect(isPeeled('a')).toBe(false);
-    tapeIn('one'); expect(isPeeled('a')).toBe(true);
-    showAll(false); expect(isPeeled('a')).toBe(false); tapeIn('');
+    // Two notebooks and a typed page, all of them open at the same time.
+    const a = { id: 'a', page: 'p1' }, b = { id: 'b', page: 'p2' }, fresh = { id: 'new', page: 'p1' }, other = { id: 'c', page: 'q' }, typed = stroke('d', [0, 0, 20, 9, 0, 20], { pen: 'tape', page: '' }), one = { pages: ['p1', 'p2'] };
+    flipTape(a); expect([a, b, other, typed].map(isPeeled)).toEqual([true, false, false, false]);
+    showAll(true, one); expect([a, b, other, typed].map(isPeeled)).toEqual([true, true, false, false]);
+    flipTape(b); expect(isPeeled(b)).toBe(false);
+    freshTape(fresh); expect(isPeeled(fresh)).toBe(false);
+    allCovered(() => expect(isPeeled(a)).toBe(false)); expect(isPeeled(a)).toBe(true);
+    flipTape(other); showAll(true, { strips: [typed] }); expect([a, b, other, typed].map(isPeeled)).toEqual([true, false, true, true]);
+    showAll(false, one); expect([a, b, fresh, other, typed].map(isPeeled)).toEqual([false, false, false, true, true]);
+    showAll(false, { strips: [typed] }); showAll(false, { pages: ['q'] }); expect([other, typed].map(isPeeled)).toEqual([false, false]);
   });
 });
 
@@ -70,7 +71,7 @@ describe('pages', () => {
     expect(a.pages.map(p => p.id)).toEqual([first]); expect((await pagesOf(b.id)).map(p => p.id)).toEqual([own, second]);
     expect((await strokesOf(second)).map(s => s.id)).toEqual(['s1']); expect((await boxesOf(second)).map(x => x.text)).toEqual(['hello']);
     // The other device has the same notebook open
-    const other = await Notebook.open(a.id); other.pages = [...a.pages, { ...a.pages[0], id: second }];
+    const other = await Notebook.read(a.id); other.pages = [...a.pages, { ...a.pages[0], id: second }];
     other.remote({ ...nothing(), pages: await pagesOf(b.id) }); expect(other.pages.map(p => p.id)).toEqual([first]);
     a.undo(); await saved();
     expect((await pagesOf(a.id)).map(p => p.id)).toEqual([first, second]); expect((await pagesOf(b.id)).map(p => p.id)).toEqual([own]);

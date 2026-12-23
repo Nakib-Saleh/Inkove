@@ -58,9 +58,9 @@ describe('import', () => {
 });
 
 describe('pages in the library', () => {
-  it('lets pages hold pages, but not notebooks or folders', () => {
+  it('lets pages hold pages and notebooks, but not folders', () => {
     const p = create('page', null), q = create('page', p.id), n = create('notebook', null), f = create('folder', null);
-    expect([canMove(q.id, p.id), canMove(p.id, q.id), canMove(n.id, p.id), canMove(f.id, p.id), canMove(p.id, f.id)]).toEqual([true, false, false, false, true]);
+    expect([canMove(q.id, p.id), canMove(p.id, q.id), canMove(n.id, p.id), canMove(f.id, p.id), canMove(p.id, f.id)]).toEqual([true, false, true, false, true]);
   });
   it('copies and deletes what is on a page, and keeps pictures that are still used', async () => {
     const [p] = await importFiles([md('a.md', 'some words ![](p.png)'), file('p.png', png)], null);

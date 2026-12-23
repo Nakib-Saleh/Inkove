@@ -1,7 +1,10 @@
 // Handwriting as pictures, for files that can only hold text and pictures.
 import type { Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
+import { database } from '../data/db';
 import type { Jot, StrokeRec } from '../data/types';
+import { windowOf, type Win } from '../data/window-id';
+import { pngOfPage } from '../ink/page-picture';
 import { pictureOfInk } from '../ink/picture-of';
 import { schema } from './schema';
 
@@ -22,5 +25,19 @@ export async function withInk(doc: Node, jots: Jot[], picture: (strokes: StrokeR
   return tr.doc;
 }
 
+/** The page with a picture in place of each window onto a notebook page. A window whose page is gone stays as it is. */
+export async function withWindows(doc: Node, picture: (win: Win) => Promise<string | null>): Promise<Node> {
+  const at: { pos: number; win: Win }[] = [];
+  doc.descendants((c, pos) => { const win = c.type === n.page && windowOf(c.attrs.id); if (win) at.push({ pos, win }); return !c.isTextblock; });
+  const tr = new Transform(doc), made: (string | null)[] = [];
+  for (const { win } of at) made.push(await picture(win));
+  for (let i = at.length - 1; i >= 0; i--) if (made[i]) tr.replaceWith(at[i].pos, at[i].pos + 1, n.paragraph.create(null, n.image.create({ src: made[i], alt: 'Handwriting' })));
+  return tr.doc;
+}
+/** What a window shows, sharp and without tape. Null when its page is gone. */
+export async function windowPng(win: Win): Promise<Uint8Array | null> {
+  const page = await (await database()).get('pages', win.page), { area = undefined } = win;
+  return page ? new Uint8Array(await (await pngOfPage(page, area && { ...area, x1: Math.min(area.x1, page.w), y1: Math.min(area.y1, page.h) }, false)).arrayBuffer()) : null;
+}
 /** Without tape, so that nothing is missing. */
 export const inkPng = async (strokes: StrokeRec[]): Promise<Uint8Array> => new Uint8Array(await (await pictureOfInk(strokes, false)).arrayBuffer());

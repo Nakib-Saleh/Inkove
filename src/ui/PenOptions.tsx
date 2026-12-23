@@ -5,6 +5,7 @@ import type { Pen } from '../data/types';
 import { drawPreview } from '../ink/preview';
 import { isPen, kindOf, MOST_COLORS, MOST_FAVOURITES, PEN_NAMES, RANGE, sameLook, setPen, setTools, SIZES, takeColor, useTools, type Favourite, type PenLook, type Steady } from '../ink/tools';
 import { IconButton, Popover, type Anchor } from './bits';
+import type { Taped } from '../ink/tape';
 import { TapeButtons } from './TapeBar';
 import { EraserMore, LassoMore, ShapeRow } from './ToolOptions';
 
@@ -15,11 +16,11 @@ const HAS: Record<Pen, (keyof PenLook)[]> = {
 };
 const STEADY: [Steady, string][] = [[0, 'Off'], [1, 'Light'], [2, 'Medium'], [3, 'Strong']];
 
-export default function ToolMenu({ anchor, onClose }: { anchor: Anchor; onClose: () => void }) {
+export default function ToolMenu({ anchor, tape, onClose }: { anchor: Anchor; tape: Taped; onClose: () => void }) {
   const { tool, eraser } = useTools();
   return (
     <Popover anchor={anchor} onClose={onClose} className="options" label="Tool options">
-      {isPen(tool) && <PenOptions key={tool} pen={tool} onTake={() => { onClose(); takeColor(tool); }} />}
+      {isPen(tool) && <PenOptions key={tool} pen={tool} tape={tape} onTake={() => { onClose(); takeColor(tool); }} />}
       {tool === 'eraser' && <>
         <h3>Eraser</h3>
         {([[true, 'Whole strokes'], [false, 'Only what you touch']] as const).map(([whole, label]) => (
@@ -35,7 +36,7 @@ export default function ToolMenu({ anchor, onClose }: { anchor: Anchor; onClose:
   );
 }
 
-function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
+function PenOptions({ pen, tape, onTake }: { pen: Pen; tape: Taped; onTake: () => void }) {
   const t = useTools(), look = t.pens[pen], [more, setMore] = useState(false), has = (k: keyof PenLook) => HAS[pen].includes(k);
   const now: Favourite = { ...look, pen }, at = t.favourites.findIndex(f => sameLook(f, now)), full = t.favourites.length >= MOST_FAVOURITES;
   const set = (changes: Partial<PenLook>) => setPen(pen, changes);
@@ -61,7 +62,7 @@ function PenOptions({ pen, onTake }: { pen: Pen; onTake: () => void }) {
         <IconButton icon={ChevronRight} size={18} label="Move this favourite right" disabled={at === t.favourites.length - 1} onClick={() => shift(1)} />
       </>}
     </div>
-    {pen === 'tape' && <TapeButtons />}
+    {pen === 'tape' && <TapeButtons on={tape} />}
     <button className="line fold" aria-expanded={more} onClick={() => setMore(!more)}><ChevronDown size={17} strokeWidth={1.75} />{more ? 'Fewer settings' : 'More settings'}</button>
     {more && <div className="more">
       {has('straight') && <Switch icon={Slash} label="Always straight" on={look.straight} onChange={straight => set({ straight })} />}

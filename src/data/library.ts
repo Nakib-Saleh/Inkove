@@ -134,8 +134,8 @@ export async function addPdfNotebook(title: string, parent: string | null, file:
 }
 
 /** Adds a notebook and saves what `fill` writes together with it: either all of it, or nothing. */
-export async function addNotebook(title: string, parent: string | null, paper: Paper, fill: (tx: Tx, id: string) => void) {
-  const now = Date.now(), item: Item = { id: newId(), kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper };
+export async function addNotebook(title: string, parent: string | null, paper: Paper, fill: (tx: Tx, id: string) => void, id: string = newId()) {
+  const now = Date.now(), item: Item = { id, kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper };
   if (!await save(['items', 'pages', 'strokes', 'boxes'], tx => { void tx.objectStore('items').put(item); fill(tx, item.id); })) return null;
   items.set(item.id, item);
   changed();
@@ -170,15 +170,19 @@ export function updateAll(all: [string, Partial<Item>][]) {
     for (const [id, changes] of here) void store.get(id).then(now => { void store.put(now ? { ...now, ...changes } : full.get(id)!); }).catch(() => {});   // `save` reports it
   }).then(() => { for (const [id, changes] of here) { const left = unsaved.get(id)!.filter(c => c !== changes); if (left.length) unsaved.set(id, left); else unsaved.delete(id); } });
 }
-export const rename = (id: string, title: string) => update(id, { title: title.trim(), updated: Date.now() });
+/** A page's own notebook, the first one in it, has the same name as the page, and keeps it until it gets a name of its own. */
+export function rename(id: string, title: string) {
+  const old = getItem(id), name = title.trim(), own = old?.kind === 'page' ? childrenOf(list, id).find(i => i.kind === 'notebook') : undefined;
+  updateAll([[id, { title: name, updated: Date.now() }], ...(own && own.title === old!.title ? [[own.id, { title: name }] as [string, Partial<Item>]] : [])]);
+}
 export const trash = (id: string) => update(id, { trashed: Date.now() });
 export function restore(id: string) {
   const parent = getItem(getItem(id)?.parent ?? null);
   // If its folder is gone or also in the trash, bring it back at the top level.
   update(id, { trashed: null, parent: parent && !inTrash(parent) ? parent.id : null });
 }
-/** What can be inside what: folders hold everything, pages hold pages and databases, and databases hold pages. */
-export const fits = (kind: Item['kind'], into: Item['kind']) => into === 'folder' || (into === 'page' && (kind === 'page' || kind === 'base')) || (into === 'base' && kind === 'page');
+/** What can be inside what: folders hold everything, pages hold pages, notebooks and databases, and databases hold pages. */
+export const fits = (kind: Item['kind'], into: Item['kind']) => into === 'folder' || (into === 'page' && kind !== 'folder') || (into === 'base' && kind === 'page');
 /** Whether `id` may be moved into `folder` (not into itself or something inside it). */
 export function canMove(id: string, folder: string | null) {
   const target = getItem(folder), item = getItem(id);
