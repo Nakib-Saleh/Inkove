@@ -20,7 +20,7 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false, 
   const pick = (id: string) => setChosen(c => { const next = new Set(c); if (!next.delete(id)) next.add(id); return next; });
   const choose = (to: PagesTab) => { localStorage.setItem('pages-tab', to); setChosen(null); setMenu(null); onTab(to); };
   const held = useRef<{ id: string; pointer: number; x: number; y: number; timer: number; on: boolean } | null>(null);
-  const pages = drag ? arrange(doc.pages.map(p => p.id), drag.id, drag.to).map(id => doc.page(id)!) : doc.pages;
+  const pages = drag ? arrange(doc.pages.map(p => p.id), drag.id, drag.to).flatMap(id => doc.page(id) ?? []) : doc.pages;
 
   useEffect(() => { list.current?.children[current]?.scrollIntoView({ block: 'nearest' }); }, [tab]);   // only when opened
   useEffect(() => {
