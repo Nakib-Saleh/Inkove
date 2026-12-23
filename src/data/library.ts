@@ -48,7 +48,7 @@ onRemote(a => {
   if (unknown.size) void database().then(async db => {
     const gone = new Set<string>();
     for (const id of unknown) if ((await db.get('meta', `${SYNCED.items}/${id}`))?.d) gone.add(id);
-    if (gone.size) { findLost(gone); changed(); }
+    if (gone.size) { findLost(gone); shelf = NONE; changed(); }   // a new list, or nothing would be drawn again
   }).catch(() => {});   // they show after the next start
 });
 /**
