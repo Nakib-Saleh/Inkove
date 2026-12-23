@@ -120,8 +120,8 @@ describe('notebook', () => {
   it('always keeps one page to write on', async () => {
     const n = await notebook(), only = n.pages[0].id;
     await n.load(only); n.change([], [ink(only)]);
-    await n.deletePage(only);
-    expect(n.pages).toHaveLength(1); expect(n.pages[0].id).not.toBe(only); expect(n.ink(n.pages[0].id)).toEqual([]);
+    n.setMark(only, 'Forces'); await n.deletePage(only);
+    expect(n.pages[0].mark).toBeUndefined(); expect(n.pages).toHaveLength(1); expect(n.pages[0].id).not.toBe(only); expect(n.ink(n.pages[0].id)).toEqual([]);
     n.undo(); await saved();
     expect(ids(await pagesOf(n.id))).toEqual([only]); expect(await strokesOf(only)).toHaveLength(1);
   });
