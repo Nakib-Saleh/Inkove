@@ -71,14 +71,14 @@ export class Hub {
     if (penIsDown()) { setTimeout(() => this.soon(), 120); return; }
     const until = performance.now() + 9;
     for (const t of this.tiles.values()) {
-      if (!t.near || !t.stale || !t.view.doc) continue;
+      if (!t.near || !(t.stale || t.job) || !t.view.doc) continue;
       t.job ??= t.view.draw(t);
       while (t.job && !t.job.next().done) if (performance.now() >= until) { this.soon(); return; }
       t.job = null;
     }
     const near = [...this.tiles.values()].filter(t => t.near), wants = near.flatMap(t => t.view.want(t) ?? []);
     this.slides.want(near.flatMap(t => t.soft ? t.view.want(t) ?? [] : [])); this.slides.keep(wants);
-    if (near.some(t => t.stale && t.view.doc)) this.soon();
+    if (near.some(t => (t.stale || t.job) && t.view.doc)) this.soon();
   };
 }
 // Safari frees canvas memory late unless the canvas is shrunk first.

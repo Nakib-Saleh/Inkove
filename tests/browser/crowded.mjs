@@ -38,4 +38,36 @@ await c.fingers([c.line(500, 400, 380, 400), c.line(600, 400, 720, 400)], 400, {
 const t0 = Date.now(); await still(); console.log('  sharp again after zooming in', Date.now() - t0, 'ms'); await c.shot('5-crowded.png');
 await c.key('0', 2); await sleep(400); await still();
 
+// A typed page with ten windows onto pages with 300 strokes each. Writing in one is as quick as writing on the page itself.
+await c.js('Promise.resolve()'); await c.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+const ids = await c.js(`(async () => {
+  const Ink = doc.ink(doc.pages[0].id)[0].constructor, out = [];
+  for (let k = 0; k < 10; k++) {
+    const page = doc.addPage(), add = [];
+    for (let n = 0; n < 300; n++) {
+      let x = 20 + Math.random() * 740, y = 20 + Math.random() * 1070, a = Math.random() * 6; const pts = [];
+      for (let i = 0; i < 45; i++) { a += (Math.random() - .4) * .7; x += Math.cos(a) * 1.1 + .25; y += Math.sin(a) * 1.1; pts.push(x, y, 1.2); }
+      add.push(new Ink({ id: crypto.randomUUID(), page: page.id, order: doc.nextOrder(), pen: 'ball', color: '#1f3a8a', size: 1.3, pts: Float32Array.from(pts) }));
+    }
+    doc.change([], add); out.push('window:' + doc.id + ':' + page.id + '::');
+  }
+  return out; })()`);
+await sleep(600); await c.click('New page'); await c.until('window.page && window.layer?.view', 'a typed page'); await sleep(200); const typed = await c.js('page.id');
+await c.js(`(() => { const s = page.view.state, n = s.schema.nodes; let tr = s.tr; tr.replaceWith(0, s.doc.content.size, [...Array.from({ length: 6 }, (_, i) => n.paragraph.create(null, s.schema.text('A line of text ' + i))), ...${JSON.stringify(ids)}.flatMap((id, i) => [n.page.create({ id }), n.paragraph.create(null, s.schema.text('Below window ' + i))])]); page.view.dispatch(tr); })()`);
+await sleep(1200); await c.js(`location.hash = '#/'`); await sleep(500);
+const near = `window.page?.id === '${typed}' && document.querySelectorAll('.window').length === 10 && layer.areas.some(a => a.win) && layer.areas.filter(a => a.win).every(a => a.win.tiles.every(t => !t.near || (t.canvas && !t.stale)))`;
+await c.send('Emulation.setCPUThrottlingRate', { rate: 4 }); const t1 = Date.now(); await c.js(`location.hash = '#/page/${typed}'`); await c.until(near, 'the windows that are in sight', 15000).catch(async e => { await c.shot('5-ten-failed.png'); console.log(await c.js(`JSON.stringify([window.page?.id, '${typed}', document.querySelectorAll('.window').length, layer.areas.filter(a => a.win).map(a => a.win.tiles.map(t => [t.near, !!t.canvas, t.stale]))])`)); throw e; });
+const took = Date.now() - t1, held = await c.js(`document.querySelectorAll('.window canvas').length`); console.log(`  a page with ten windows opened in ${took} ms, with ${held} tiles drawn`);
+t.ok('a page with ten windows opens quickly, and draws only what is near', took < 2500 && held <= 10, `${took} ms, ${held} tiles`);
+await c.js('layer.penIn()'); await sleep(300); await c.js('window.frameTimes = null'); await c.js(`(() => { const t = []; window.frameTimes = t; let p = 0; requestAnimationFrame(function f(n) { if (p) t.push(n - p); p = n; if (window.frameTimes === t) requestAnimationFrame(f); }); })()`);
+if (await c.js(`${c.byLabel('Ballpoint')}?.getAttribute('aria-pressed') !== 'true'`)) await c.click('Ballpoint');
+const top = await c.js(`document.querySelector('.window-paper').getBoundingClientRect().top`), left = await c.js(`document.querySelector('.window-paper').getBoundingClientRect().left`), had = await c.js(`layer.areas.find(a => a.win).win.strokes.length`);
+const best = async y => { const l = []; for (let n = 0; n < 4; n++) { await sleep(300); await spread(); await c.draw(u => [left + 60 + 300 * u, y + n * 12 + 14 * Math.sin(u * 8)], 900); await sleep(60); l.push(await spread()); } return l.sort((a, b) => a.bad - b.bad)[0]; };
+const onText = await best(top - 130), inWindow = await best(top + 120);
+smooth('writing on a page with ten windows', 17, onText); smooth('writing in one of the ten windows', 17, inWindow);
+t.ok('writing in a window is as quick as on the page', inWindow.bad < onText.bad + 5, `${inWindow.text} / ${onText.text}`);
+t.ok('and all of it is in the notebook', await c.js(`layer.areas.find(a => a.win).win.strokes.length`) === had + 4, `${had} ${await c.js(`layer.areas.find(a => a.win).win.strokes.length`)}`);
+await spread(); await c.fingers([c.line(left + 300, 700, left + 300, 150)], 500, { steps: 60 }); await sleep(200); smooth('scrolling a page with ten windows', 20, await spread());
+await c.js(`document.querySelector('.text-scroll').scrollTop = 1e6`); await sleep(1200); const later = await c.js(`document.querySelectorAll('.window canvas').length`); t.ok('windows that are far away are let go', later <= 10, later); await c.shot('5-ten-windows.png');
+
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);
