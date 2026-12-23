@@ -5,6 +5,7 @@ import { Dialog, count, notify } from './bits';
 import { handOver, size } from './files';
 import { sendReport } from '../report';
 import { SyncSettings } from './SyncSettings';
+import { WritingSettings } from './WritingSettings';
 
 export type Theme = 'system' | 'light' | 'dark';
 export const readTheme = () => (localStorage.getItem('theme') ?? 'system') as Theme;
@@ -49,6 +50,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="choice" role="group" aria-label="Appearance">{(['system', 'light', 'dark'] as const).map(t =>
           <button key={t} aria-pressed={theme === t} onClick={() => { setTheme(t); applyTheme(t); }}>{{ system: 'Match device', light: 'Light', dark: 'Dark' }[t]}</button>)}</div>
       </section>
+      <WritingSettings />
       <SyncSettings />
       <section>
         <h3>Backup</h3>

@@ -4,9 +4,9 @@ import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, pagesOf, strokesOf } from '../data/db';
 import { getItem } from '../data/library';
-import { sheetOf, type FileRec, type PageRec, type Paper } from '../data/types';
-import { EDGE, gapOf, layered, ownBox, PAPER, rulesOf, shownColor } from '../ink/draw';
-import { Ink, unpack } from '../ink/ink';
+import { sheetOf, type FileRec, type PageRec, type Paper, type StrokeRec } from '../data/types';
+import { EDGE, fillPath, gapOf, layered, ownBox, PAPER, rulesOf, shownColor, tintOf } from '../ink/draw';
+import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
 import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
@@ -69,17 +69,25 @@ function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
   }
   return `${out.join('')}Q\n`;
 }
+/** The name of the look that makes a fill see-through. */
+const tintName = (rec: StrokeRec, page: PageRec) => `InkoveTint${Math.round(tintOf(rec, page.paper.color) * 100)}`;
 function inkShapes(inks: Ink[], page: PageRec, area: Box) {
   const out = [`q\n0 ${n(area.y0)} ${n(page.w)} ${n(area.y1 - area.y0)} re\nW n\n`];
   let marker = false, color = '';
   for (const { rec, box } of layered(inks)) {
     if (!hits(box, area)) continue;
     if (rec.src) continue;   // pictures are added on their own
+    if (isFill(rec)) {
+      const shape = new Shape(), tint = rec.fill === 'tint';
+      fillPath(rec, shape);
+      out.push(`q ${tint ? `/${tintName(rec, page)} gs\n` : ''}${rgb(shownColor(tint ? rec.color : rec.fill!, page.paper.color))}${shape.out.join('\n')}\nf\nQ\n`);
+      continue;
+    }
     if (rec.pen === 'marker' && !marker) { out.push(`q /${page.paper.color === 'dark' ? 'InkoveSoft' : 'InkoveMarker'} gs\n`); marker = true; }
     if (rec.pen !== 'marker' && marker) { out.push('Q\n'); marker = false; color = ''; }
     if (rec.color !== color) out.push(rgb(shownColor(color = rec.color, page.paper.color)));
     const shape = new Shape();
-    if (isTape(rec)) traceTape(rec, shape); else trace(simplify(unpack(rec.pts), 0.06), 3, shape);
+    if (isTape(rec)) traceTape(rec, shape); else for (const line of linesOf(rec)) trace(simplify(line, 0.06), rec.shape && line.length === 2 ? 1e4 : 3, shape);
     out.push(shape.out.join('\n'), '\nf\n');
   }
   return `${out.join('')}${marker ? 'Q\n' : ''}Q\n`;
@@ -95,6 +103,7 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   const looks: [string, PDFRef][] = [
     ['InkoveMarker', context.register(context.obj({ Type: 'ExtGState', BM: 'Multiply' }))],
     ['InkoveSoft', context.register(context.obj({ Type: 'ExtGState', ca: 0.35 }))],
+    ...[16, 22, 45].map((n): [string, PDFRef] => [`InkoveTint${n}`, context.register(context.obj({ Type: 'ExtGState', ca: n / 100 }))]),
   ];
 
   // Copy all slides of one file together, so that fonts and pictures they share are added once.
@@ -166,9 +175,11 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
       const b = ownBox(own, w, tall);
       shapes += `q ${n(b.w)} 0 0 ${n(-b.h)} ${n(b.x)} ${n(from + b.y + b.h)} cm ${sheet.node.newXObject('InkovePaper', own.ref).toString()} Do Q\n`;
     }
-    for (const { rec } of inks) if (rec.src && hits(pictureBox(rec), area)) {
+    for (const { rec, box } of inks) if (rec.src && hits(box, area)) {
       const image = await imageFor(rec.src), b = pictureBox(rec);
-      if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
+      const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, c = Math.cos(rec.turn ?? 0), s = Math.sin(rec.turn ?? 0);
+      const turn = rec.turn ? `${[c, s, -s, c, mx - mx * c + my * s, my - mx * s - my * c].map(v => v.toFixed(5)).join(' ')} cm ` : '';
+      if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
     }
     if (inks.length) shapes += inkShapes(inks, page, area);
     if (shapes) {

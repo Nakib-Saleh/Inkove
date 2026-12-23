@@ -85,13 +85,13 @@ const summary = await c.js('doc.id'); await c.js('for (let i = 0; i < 5; i++) do
 for (const y of [240, 340, 440, 540]) { await c.draw(wave(460, y), 160); await sleep(80); }
 const lasso = async y => { await tool('Select with lasso'); await around(440, y - 30, 640, y + 30); };
 const linkOf = i => c.js(`doc.ink(doc.pages[0].id)[${i}].rec.link ?? ''`), ink = () => c.js('doc.ink(doc.pages[0].id).length');
-await lasso(240); await c.click('Link'); await c.until(`document.querySelector('dialog[open] .picker button')`, 'the link window'); await sleep(150); await c.shot('finding-link.png');
+await lasso(240); await c.click('More actions'); await c.click('Link to…'); await c.until(`document.querySelector('dialog[open] .picker button')`, 'the link window'); await sleep(150); await c.shot('finding-link.png');
 await c.js(`[...document.querySelectorAll('dialog .picker button')].find(b => b.textContent.startsWith('Mechanics')).click()`); await c.until(`document.querySelectorAll('.page-pick li').length === 100`, 'its pages'); await sleep(400); await c.shot('finding-link-page.png');
 await c.click('Page 40'); await sleep(150);
 t.ok('writing can lead to a page of another notebook', new RegExp(`^#/notebook/${book}/[\\w-]+$`).test(await linkOf(0)), await linkOf(0));
-await lasso(340); await c.click('Link'); await c.click('A page of this notebook…'); await c.until(`document.querySelectorAll('.page-pick li').length === 6`); await c.click('Page 4'); await sleep(150);
+await lasso(340); await c.click('More actions'); await c.click('Link to…'); await c.click('A page of this notebook…'); await c.until(`document.querySelectorAll('.page-pick li').length === 6`); await c.click('Page 4'); await sleep(150);
 t.ok('to a page of this notebook', await linkOf(1) === await c.js('`#/notebook/${doc.id}/${doc.pages[3].id}`'), await linkOf(1));
-await lasso(440); await c.click('Link'); await c.until(`document.querySelector('dialog input[type=search]')`); await c.js(`document.querySelector('dialog input[type=search]').focus()`); await c.type('javascript:alert(1)'); await sleep(100);
+await lasso(440); await c.click('More actions'); await c.click('Link to…'); await c.until(`document.querySelector('dialog input[type=search]')`); await c.js(`document.querySelector('dialog input[type=search]').focus()`); await c.type('javascript:alert(1)'); await sleep(100);
 t.ok('an address that is not a website is refused', !(await c.js(`document.querySelector('dialog .picker button em')?.textContent === 'website'`)));
 await c.js(`(() => { const i = document.querySelector('dialog input[type=search]'); i.select(); })()`); await c.type('example.com/notes'); await sleep(100); await c.key('Enter'); await sleep(150);
 t.ok('to a website', await linkOf(2) === 'https://example.com/notes', await linkOf(2));
@@ -113,7 +113,7 @@ await c.js('history.back()'); await c.until(`doc.id === '${summary}' && window.s
 t.ok('and Back returns to the same spot there too', await near(left), `${left} ${await c.js('JSON.stringify(surface.position())')}`);
 t.ok('scrolling and reading leave no steps behind', await c.js('history.length') <= steps + 2, `${steps} ${await c.js('history.length')}`);
 await c.js('surface.jumpTo({ page: doc.pages[0].id, offset: 18 })'); await settled();
-await lasso(440); await c.click('Link'); await c.click('Remove the link'); await sleep(120); t.ok('a link can be taken off', await linkOf(2) === ''); await c.click('Undo'); await sleep(100); t.ok('and undo puts it back', await linkOf(2) !== ''); await c.key('Escape');
+await lasso(440); await c.click('More actions'); await c.click('Change the link…'); await c.click('Remove the link'); await sleep(120); t.ok('a link can be taken off', await linkOf(2) === ''); await c.click('Undo'); await sleep(100); t.ok('and undo puts it back', await linkOf(2) !== ''); await c.key('Escape');
 // The same with pages side by side
 await c.js('surface.across = true; surface.goTo(0)'); await sleep(400); await settled();
 const spotOf = async i => c.js(`(() => { const r = surface.views[0].el.querySelectorAll('.links i')[${i}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
@@ -132,7 +132,7 @@ await c.js(`location.hash = '#/notebook/${summary}/gone'`); await c.until(`docum
 /* ---------- a link on a typed page ---------- */
 await c.click('New page'); await c.until('window.layer?.view && window.page', 'the page'); await sleep(200); await c.js(`document.querySelector('.text-title').focus()`); await c.type('Formulas'); await c.js('document.activeElement.blur()');
 const typed = await c.js('location.hash');
-await c.click('Write by hand'); await sleep(300); await tool('Ballpoint'); await c.draw(wave(460, 330), 160); await sleep(200); await lasso(330); await c.click('Link'); await c.until(`document.querySelector('dialog[open] .picker button')`);
+await c.click('Write by hand'); await sleep(300); await tool('Ballpoint'); await c.draw(wave(460, 330), 160); await sleep(200); await lasso(330); await c.click('More actions'); await c.click('Link to…'); await c.until(`document.querySelector('dialog[open] .picker button')`);
 await c.js(`[...document.querySelectorAll('dialog .picker button')].find(b => b.textContent.startsWith('Summary')).click()`); await c.until(`document.querySelectorAll('.page-pick li').length === 6`); await c.click('Page 3'); await sleep(200);
 await tool('Ballpoint'); await sleep(150); t.ok('handwriting on a typed page can be a link', await c.js(`document.querySelectorAll('.piece .links i').length`) === 1); await c.shot('finding-typed-link.png');
 await tapFinger(540, 330); await c.until(`window.doc?.id === '${summary}' && location.hash.startsWith('#/notebook/')`, 'the notebook', 9000); await pageIs(3); t.ok('and a tap follows it', true);

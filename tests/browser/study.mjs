@@ -12,6 +12,8 @@ const dark = (x0, y0, x1, y1) => c.js(`(() => { const v = surface.views[0], r = 
 const count = pen => c.js(`doc.ink(doc.pages[0].id).filter(i => ${pen ? `i.rec.pen === '${pen}'` : 'true'}).length`);
 /** A moment after the pen, since a touch right after it is a resting hand. */
 const tapFinger = async (x, y) => { await sleep(380); await c.touchAt('touchStart', [x, y]); await sleep(40); await c.touchAt('touchEnd'); await sleep(120); };
+/** Chooses a pen. Clicking it once more would open its options, over the page. */
+const pen = async label => { if (await c.js(`${c.byLabel(label)}?.getAttribute('aria-pressed') !== 'true'`)) await c.click(label); };
 const tapPen = async (x, y) => { await c.pen('mousePressed', x, y); await c.pen('mouseReleased', x, y); await sleep(120); };
 const click = async (x, y) => { await c.mouse('mousePressed', x, y); await c.mouse('mouseReleased', x, y); await sleep(120); };
 const wave = (x, y, w = 200) => u => [x + w * u, y + 9 * Math.sin(u * 40)];
@@ -19,7 +21,7 @@ const around = async (x0, y0, x1, y1) => { await c.draw(u => { const q = u * 4, 
 
 /* ---------- tape ---------- */
 await c.click('New notebook'); await c.until('window.doc && window.surface && doc.ink(doc.pages[0].id)', 'a notebook');
-await c.click('Ballpoint'); await c.draw(wave(500, 300), 200); await sleep(80); await c.draw(wave(500, 400), 200); await settled();
+await pen('Ballpoint'); await c.draw(wave(500, 300), 200); await sleep(80); await c.draw(wave(500, 400), 200); await settled();
 const shown = await dark(500, 285, 700, 315);
 t.ok('there is an answer to hide', shown > 200, shown);
 await c.click('Tape'); await c.until('!!performance.getEntriesByType("resource").find(r => /study-/.test(r.name))', 'the code of the tape'); await sleep(80);
@@ -33,15 +35,16 @@ await c.shot('study-peeled.png');
 await tapFinger(600, 300); t.ok('and another tap covers it', await dark(490, 280, 720, 316) === 0);
 await tapPen(600, 300); t.ok('the pen peels it too, while the tape is chosen', await dark(500, 285, 700, 315) > shown * 0.8 && await count('tape') === 1);
 await tapPen(600, 300);
-await c.click('Ballpoint'); const n = await count();
+await pen('Ballpoint'); const n = await count();
 await tapPen(600, 300); t.ok('and while a pen is chosen, without leaving a dot', await dark(500, 285, 700, 315) > shown * 0.8 && await count() === n, `${await count()} ${n}`);
 await sleep(300); await click(600, 300); t.ok('and the mouse', await dark(490, 280, 720, 316) === 0 && await count() === n);
 await tapFinger(600, 400); t.ok('a tap beside the tape does nothing', await dark(490, 280, 720, 316) === 0 && await count() === n);
 // Two fingers or a scroll are not a tap
 await c.fingers([c.line(600, 300, 600, 240)], 120); await sleep(200); await c.js('surface.stopMotion(); surface.view.ty = 18; surface.apply()'); await settled(); await sleep(100);
 t.ok('scrolling over tape does not peel it', await dark(490, 280, 720, 316) === 0);
-await c.touchAt('touchStart', [600, 300], [660, 300]); await sleep(40); await c.touchAt('touchEnd'); await sleep(150);
-t.ok('two fingers do not peel it', await dark(490, 280, 720, 316) === 0);
+await c.touchAt('touchStart', [600, 300], [660, 300]); await sleep(40); await c.touchAt('touchEnd'); await sleep(250);
+const undone = await count('tape') === 0; await c.click('Redo'); await sleep(120); await settled();
+t.ok('two fingers undo, and do not peel it', undone && await count('tape') === 1 && await dark(490, 280, 720, 316) === 0, `${undone} ${await dark(490, 280, 720, 316)}`);
 // What is written on tape goes under it
 await c.draw(wave(520, 300, 150), 160); await sleep(150); await settled();
 t.ok('new writing goes under the tape', await count() === n + 1 && await dark(490, 280, 720, 316) === 0, await dark(490, 280, 720, 316));
@@ -106,10 +109,10 @@ t.ok('and is never saved', await count() === before);
 t.ok('nothing keeps running', await c.js(`new Promise(r => { const f = requestAnimationFrame; let n = 0; window.requestAnimationFrame = g => { n++; return f(g); }; setTimeout(() => { window.requestAnimationFrame = f; r(n === 0); }, 300); })`));
 
 /* ---------- stickers ---------- */
-await c.click('Ballpoint'); await c.draw(c.line(480, 600, 580, 680), 120); await sleep(60); await c.draw(c.line(580, 600, 480, 680), 120); await sleep(100);
+await pen('Ballpoint'); await c.draw(c.line(480, 600, 580, 680), 120); await sleep(60); await c.draw(c.line(580, 600, 480, 680), 120); await sleep(100);
 await c.click('Select with lasso'); await around(465, 585, 595, 695);
 await c.shot('study-selection.png');
-await c.click('Save as sticker'); await c.until(`document.querySelector('.toast')?.textContent.includes('Saved to your stickers')`, 'the message');
+await c.click('More actions'); await c.click('Save as sticker'); await c.until(`document.querySelector('.toast')?.textContent.includes('Saved to your stickers')`, 'the message');
 await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`, 'the shelf'); await sleep(200); await c.shot('study-shelf.png');
 const had = await count();
 await c.click('Add sticker 1 to the page'); await sleep(250);

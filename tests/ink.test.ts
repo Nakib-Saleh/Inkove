@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cut, Ink, inside, moved, pack, touches } from '../src/ink/ink';
+import { layered } from '../src/ink/draw';
+import { cut, Ink, inside, moved, pack, pickAt, touches, turned } from '../src/ink/ink';
 import { Stroke } from '../src/ink/stroke';
 import type { StrokeRec } from '../src/data/types';
 
@@ -65,5 +66,52 @@ describe('selecting and moving', () => {
   it('moves and scales around a point, including the thickness', () => {
     const p = moved(line(10, 10, 20, 10, 2, 1), 5, 7, 2, 10, 10);
     expect([...p]).toEqual([15, 17, 4, 35, 17, 4]);
+  });
+});
+
+describe('neat shapes among the ink', () => {
+  const corners = (p: [number, number][]) => pack(p.map(([x, y]) => ({ x, y, w: 2 })));
+  const rect = (more: Partial<StrokeRec> = {}) => ink(corners([[0, 0], [400, 0], [400, 200], [0, 200]]), { shape: 'polygon', ...more });
+  const swipe = (ax: number, ay: number, bx: number, by: number, r = 5) => ({ ax, ay, bx, by, r });
+  it('the eraser finds a long straight side between its corners, but not the inside', () => {
+    expect(touches(rect(), swipe(213, -20, 213, 20, 3))).toBe(true);
+    expect(touches(rect({ fill: 'tint' }), swipe(200, 100, 210, 100))).toBe(false);
+    expect(touches(ink(corners([[0, 0], [500, 0]])), swipe(263, -20, 263, 20, 3))).toBe(true);
+  });
+  it('erasing a part of a rectangle leaves one line of plain ink, without a fill', () => {
+    const left = cut(rect({ fill: 'tint' }), swipe(200, -20, 200, 20))!;
+    expect(left).toHaveLength(1);
+    expect(left[0].rec.shape).toBeUndefined(); expect(left[0].rec.fill).toBeUndefined();
+    expect(left[0].box.x0).toBeLessThan(0); expect(left[0].box.x1).toBeGreaterThan(400);
+    expect(cut(rect(), swipe(200, -20, 200, 220))!).toHaveLength(2);
+    expect(cut(rect(), swipe(200, 100, 210, 100))).toBeNull();
+  });
+  it('erasing the point of an arrow leaves its shaft as a straight line', () => {
+    const left = cut(ink(corners([[0, 0], [200, 0]]), { shape: 'arrow' }), swipe(200, -30, 200, 30, 14))!;
+    expect(left).toHaveLength(1); expect(left[0].rec.pts).toHaveLength(6);
+  });
+  it('a loop has to go around a shape, not only around a corner', () => {
+    const loop = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    expect(inside(rect(), loop(-10, -10, 410, 210))).toBe(true);
+    expect(inside(rect(), loop(-10, -10, 100, 210))).toBe(false);
+  });
+  it('a tap finds a filled shape by its inside, and an empty one by its line', () => {
+    const full = rect({ fill: 'tint' }), empty = rect();
+    expect(pickAt([full], 200, 100, 8)).toBe(full);
+    expect(pickAt([empty], 200, 100, 8)).toBeUndefined();
+    expect(pickAt([empty], 200, 4, 8)).toBe(empty);
+  });
+  it('a fill goes under everything written, also what was there before', () => {
+    const word = ink(line(10, 10, 50, 50)), shape = rect({ fill: 'tint' }), marker = ink(line(10, 10, 50, 50), { pen: 'marker' });
+    expect(layered([word, marker, shape]).map(i => i === word ? 'word' : i === marker ? 'marker' : i === shape ? 'line' : 'fill')).toEqual(['fill', 'marker', 'word', 'line']);
+  });
+  it('turning a picture turns it around its middle, and four quarter turns end where they began', () => {
+    let pic: StrokeRec = ink(Float32Array.from([0, 0, 0, 100, 50, 0]), { src: 'x' }).rec;
+    const quarter = () => { pic = { ...pic, ...turned(pic, Math.PI / 2, 50, 25) }; };
+    quarter();
+    const { box } = new Ink(pic);
+    expect(box.x0).toBeCloseTo(24.5); expect(box.y1).toBeCloseTo(75.5);
+    quarter(); quarter(); quarter();
+    expect([...pic.pts]).toEqual([0, 0, 0, 100, 50, 0]); expect(pic.turn).toBeUndefined();
   });
 });

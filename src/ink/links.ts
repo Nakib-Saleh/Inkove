@@ -1,9 +1,12 @@
 // Handwriting that goes somewhere when it is tapped: which strokes belong together, and the faint sign under them.
+import type { StrokeRec } from '../data/types';
 import type { Ink } from './ink';
 import { hits, join, type Box } from './stroke';
 
 export interface Linked { link: string; box: Box }
 const known = new WeakMap<object, Linked[]>(), NEAR = 26, NONE: Linked[] = [];
+/** Where these strokes go, when it is the same for all of them. */
+export const linkOf = (recs: StrokeRec[]) => recs.every(r => r.link === recs[0].link) ? recs[0]?.link : undefined;
 /** Strokes with the same link that are close together are one link. Remembered for as long as the list stays the same. */
 export function linksOf<T>(list: T[], ink: (one: T) => Ink): Linked[] {
   let out = known.get(list);
