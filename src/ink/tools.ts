@@ -2,8 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import type { Pen } from '../data/types';
 
-/** `text` selects words on a slide. */
-export type Tool = Pen | 'eraser' | 'lasso' | 'text';
+/** `text` selects words on a slide, and `laser` points at something without writing. */
+export type Tool = Pen | 'eraser' | 'lasso' | 'text' | 'laser';
 export interface PenLook { color: string; size: number }
 export interface Favourite extends PenLook { pen: Pen }
 export interface Tools {
@@ -15,13 +15,14 @@ export interface Tools {
 
 export const INK_COLORS = ['#1f1f1f', '#1f3a8a', '#2563eb', '#d92d20', '#15803d', '#ea580c', '#7c3aed', '#6b7280'];
 export const MARKER_COLORS = ['#ffe66b', '#b9f2a1', '#a9dcff', '#ffc2dc', '#ffd0a1', '#d9c8ff'];
+export const TAPE_COLORS = ['#f2b8a0', '#f6d58a', '#b5d8a6', '#a5cbe8', '#cdb8e6', '#c9c5bd'];
 export const SIZES: Record<Pen | 'eraser', number[]> = {
   ball: [0.9, 1.3, 1.8, 2.7, 4.2],
   fountain: [1.1, 1.6, 2.2, 3.2, 5],
   brush: [2, 3.2, 5, 8, 13],
   pencil: [1.1, 1.6, 2.4, 3.6, 6],
   marker: [8, 12, 17, 24, 34],
-  tape: [16, 22, 30],
+  tape: [16, 22, 30, 44, 64],
   eraser: [5, 9, 15, 26],
 };
 
@@ -36,7 +37,7 @@ function load(): Tools {
   try {
     const kept = JSON.parse(localStorage.getItem('tools') ?? '{}') as Partial<Tools>;
     // One level deeper, so that pens and settings that are new in this version are there too.
-    return { ...START, ...kept, pens: { ...START.pens, ...kept.pens }, eraser: { ...START.eraser, ...kept.eraser } };
+    return { ...START, ...kept, tool: !kept.tool || kept.tool === 'laser' ? START.tool : kept.tool, pens: { ...START.pens, ...kept.pens }, eraser: { ...START.eraser, ...kept.eraser } };
   } catch { return START; }
 }
 let current = load();

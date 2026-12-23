@@ -3,6 +3,8 @@
 .ink-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .piece, .piece canvas { position: absolute; pointer-events: none; }
 .ink-layer { z-index: 2; }
+.piece.tape { z-index: 1; }
+.with-ink > .tape-buttons { z-index: 7; }
 /* Highlighter shows through from behind the words, so nothing in the text may have a solid background. */
 .with-ink .text-body { isolation: isolate; }
 .ink-layer.under, .wet.over.behind { z-index: -1; }

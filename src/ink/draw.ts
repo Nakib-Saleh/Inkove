@@ -3,6 +3,7 @@ import type { PageRec, Paper, PaperColor, Pattern, Slide } from '../data/types';
 import type { Ink } from './ink';
 import { pictureBox, pictureOf } from './pictures';
 import { hits, type Box } from './stroke';
+import { allCovered, drawTape, isTape } from './tape';
 
 export const PAPER: Record<PaperColor, { page: string; rule: string }> = {
   white: { page: '#ffffff', rule: '#dde3ea' },
@@ -78,14 +79,15 @@ function drawSlide({ ctx, res, x, y }: Target, base: HTMLCanvasElement, slide: S
   ctx.restore();
 }
 
-/** Pictures go under everything and highlighter under the ink, so writing stays crisp. Otherwise strokes keep their order. */
+/** Pictures go under everything, highlighter under the ink, so writing stays crisp, and tape over it all. Otherwise strokes keep their order. */
 export function layered(inks: Ink[]) {
-  const rank = (i: Ink) => i.rec.src ? 0 : i.rec.pen === 'marker' ? 1 : 2;
-  return inks.some(i => rank(i) < 2) ? [0, 1, 2].flatMap(r => inks.filter(i => rank(i) === r)) : inks;
+  const rank = (i: Ink) => i.rec.src ? 0 : i.rec.pen === 'marker' ? 1 : i.rec.pen === 'tape' ? 3 : 2;
+  return inks.some(i => rank(i) !== 2) ? [0, 1, 2, 3].flatMap(r => inks.filter(i => rank(i) === r)) : inks;
 }
 
 export function drawInk(t: Target, ink: Ink, paper: PaperColor) {
   if (ink.rec.src) { drawPicture(t.ctx, ink); return; }
+  if (isTape(ink.rec)) { drawTape(t.ctx, ink.rec, shownColor(ink.rec.color, paper)); return; }
   const { ctx } = t, marker = ink.rec.pen === 'marker';
   if (marker) markerStyle(ctx, paper);
   ctx.fillStyle = shownColor(ink.rec.color, paper);
@@ -138,6 +140,6 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
     ctx.drawImage(picture, 0, 0, base.width, base.height);
   }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(page.h * res);
-  paint(targetOf(canvas, res, base), page, inks);
+  allCovered(() => paint(targetOf(canvas, res, base), page, inks));
   if (base) base.width = base.height = 0;
 }

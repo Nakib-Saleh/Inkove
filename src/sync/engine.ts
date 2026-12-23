@@ -53,7 +53,7 @@ async function take(recs: Rec[], from: Peer | null): Promise<Applied> {
 }
 function shown(a: Applied) {
   if (a.files.length) picturesArrived(a.files);
-  const any = a.items.length + a.itemsGone.length + a.pages.length + a.pagesGone.length + a.strokes.length + a.strokesGone.length + a.docs.length + a.docsGone.length + a.files.length;
+  const any = a.items.length + a.itemsGone.length + a.pages.length + a.pagesGone.length + a.strokes.length + a.strokesGone.length + a.docs.length + a.docsGone.length + a.boxes.length + a.boxesGone.length + a.stickers.length + a.stickersGone.length + a.files.length;
   if (any) tellRemote(a);
 }
 

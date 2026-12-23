@@ -4,15 +4,16 @@ import 'prosemirror-gapcursor/style/gapcursor.css';
 import 'prosemirror-view/style/prosemirror.css';
 import '../text/text.css';
 import '../text/ink.css';
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Ellipsis, FileText, PenLine, Plus, Redo2, Signature, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
 import { pasted, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
+import { isTape, tapeIn } from '../ink/tape';
 import { setTools, useTools } from '../ink/tools';
 import { childrenOf, create, getItem, inTrash, rename, useItems } from '../data/library';
-import type { Item } from '../data/types';
+import type { Item, StrokeRec } from '../data/types';
 import { go, link, takeWords } from '../route';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
@@ -28,7 +29,11 @@ import { Pad } from './Pad';
 import { PasteButton, SelectionBar } from './SelectionBar';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
 import { isReading, ReadButton, useReading } from './reading';
+import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
+import { openLink } from './follow';
+
+const Stickers = lazy(() => import('./Stickers'));
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, chosen: null, math: null, table: null };
 
@@ -68,7 +73,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const root = useRef<HTMLDivElement>(null), lane = useRef<HTMLDivElement>(null), ink = useRef<InkLayer | null>(null);
   // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
   const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
-  const [sel, setSel] = useState<Selection | null>(null), { tool } = useTools(), held = useClip().length > 0;
+  const [sel, setSel] = useState<Selection | null>(null), [shelf, setShelf] = useState(false), { tool } = useTools(), held = useClip().length > 0;
   const reading = useReading(item.id);
   useEffect(() => {
     if (!ready || !ink.current) return;
@@ -79,8 +84,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
+    tapeIn(id);
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
-      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel,
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to),
     });
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
     const key = (e: KeyboardEvent) => {
@@ -122,7 +128,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(scroll.scrollTop))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; remember(); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; tapeIn(''); };
   }, [id]);
 
   const addPage = () => {
@@ -154,7 +160,8 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const bar = () => root.current?.querySelector('.topbar')?.clientHeight ?? 52;
   // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
   const mentioned = new Set<string>();
-  ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); return !n.isTextblock; });
+  let taped = jots.some(j => j.strokes.some(isTape));
+  ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); else if (!taped && n.type === schema.nodes.ink) taped = (n.attrs.strokes as StrokeRec[]).some(isTape); return !n.isTextblock; });
   const inside = ready ? childrenOf(all, id).filter(c => !mentioned.has(c.id)) : [];
   if (failed) return <div className="page"><div className="empty"><p>This page could not be opened. It is still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
   return (
@@ -189,9 +196,11 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
         </div>
       </div>
       {!reading && (penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
-        <Toolbar slides={false} />
+        <Toolbar slides={false} onStickers={() => setShelf(!shelf)} />
         <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
       </div>}
+      {taped && (reading || (penOn && tool === 'tape')) && <TapeButtons />}
+      {!reading && shelf && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); ink.current?.paste(inks); }} /></Suspense>}
       {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} />}
       {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
       {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}

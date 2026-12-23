@@ -4,6 +4,7 @@ import { Transform } from 'prosemirror-transform';
 import type { Jot, StrokeRec } from '../data/types';
 import { drawInk, layered } from '../ink/draw';
 import { ready } from '../ink/pictures';
+import { isTape } from '../ink/tape';
 import { boxOf, inkOf } from './ink-piece';
 import { schema } from './schema';
 
@@ -24,7 +25,7 @@ export async function withInk(doc: Node, jots: Jot[], picture: (strokes: StrokeR
   return tr.doc;
 }
 
-/** On white, so that it can be read in every program. */
+/** On white, so that it can be read in every program, and without tape, so that nothing is missing. */
 export async function inkPng(strokes: StrokeRec[]): Promise<Uint8Array> {
   await ready(strokes);
   const EDGE = 12, b = boxOf(strokes)!, w = b.x1 - b.x0 + EDGE * 2, h = b.y1 - b.y0 + EDGE * 2;
@@ -32,7 +33,7 @@ export async function inkPng(strokes: StrokeRec[]): Promise<Uint8Array> {
   c.width = Math.ceil(w * res); c.height = Math.ceil(h * res);
   ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
   ctx.setTransform(res, 0, 0, res, (EDGE - b.x0) * res, (EDGE - b.y0) * res);
-  for (const ink of layered(strokes.map(inkOf))) drawInk({ ctx, res, x: 0, y: 0 }, ink, 'white');
+  for (const ink of layered(strokes.filter(s => !isTape(s)).map(inkOf))) drawInk({ ctx, res, x: 0, y: 0 }, ink, 'white');
   const file = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
   c.width = c.height = 0;
   if (!file) throw new Error('A picture of the handwriting could not be made');

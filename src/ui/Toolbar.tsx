@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, Star, TextSelect, type LucideIcon } from 'lucide-react';
+import { Check, Eraser, Highlighter, Lasso, PenLine, PenTool, Plus, RectangleHorizontal, Star, Sticker, Target, TextSelect, type LucideIcon } from 'lucide-react';
 import type { Pen } from '../data/types';
-import { INK_COLORS, isPen, MARKER_COLORS, PEN_NAMES, sameLook, setPen, setTools, SIZES, useTools, type Favourite, type Tool } from '../ink/tools';
-import { anchorOf, Popover, type Anchor } from './bits';
+import { INK_COLORS, isPen, MARKER_COLORS, PEN_NAMES, sameLook, setPen, setTools, SIZES, TAPE_COLORS, useTools, type Favourite, type Tool } from '../ink/tools';
+import { TapeButtons } from './TapeBar';
+import { anchorOf, IconButton, Popover, type Anchor } from './bits';
 
 const TOOLS: { tool: Tool; label: string; icon: LucideIcon }[] = [
   { tool: 'ball', label: 'Ballpoint', icon: PenLine }, { tool: 'fountain', label: 'Fountain pen', icon: PenTool },
   { tool: 'marker', label: 'Highlighter', icon: Highlighter }, { tool: 'eraser', label: 'Eraser', icon: Eraser }, { tool: 'lasso', label: 'Select with lasso', icon: Lasso },
   { tool: 'text', label: 'Select text on slides', icon: TextSelect },
+  { tool: 'tape', label: 'Tape', icon: RectangleHorizontal }, { tool: 'laser', label: 'Laser pointer', icon: Target },
 ];
 const labelOf = (pen: Pen) => PEN_NAMES[pen];
 
@@ -36,11 +38,11 @@ function Sizes({ of, value, onPick }: { of: Pen | 'eraser'; value: number; onPic
   );
 }
 
-export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boolean }) {
+export function Toolbar({ slides, lasso = true, onStickers }: { slides: boolean; lasso?: boolean; onStickers?: () => void }) {
   const t = useTools(), [open, setOpen] = useState<Anchor | null>(null);
   const pick = (tool: Tool, el: Element) => {
     if (tool !== t.tool) { setTools({ tool }); setOpen(null); return; }
-    setOpen(tool === 'lasso' || tool === 'text' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
+    setOpen(tool === 'lasso' || tool === 'text' || tool === 'laser' || open ? null : anchorOf(el));   // tap the chosen tool again to change it
   };
   const now: Favourite | null = isPen(t.tool) ? { pen: t.tool, ...t.pens[t.tool] } : null;
   const starred = !!now && t.favourites.some(f => sameLook(f, now));
@@ -51,6 +53,7 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
           <Icon size={20} strokeWidth={1.75} />{isPen(tool) && <i style={{ background: t.pens[tool].color }} />}
         </button>
       ))}
+      {onStickers && <IconButton icon={Sticker} label="Stickers" onClick={onStickers} />}
       {t.favourites.length > 0 && <span className="bar" />}
       {t.favourites.map(f => (
         <button key={`${f.pen}${f.color}${f.size}`} className="fav" aria-label={`Favourite: ${labelOf(f.pen)}, ${f.color}`} title={labelOf(f.pen)}
@@ -62,11 +65,11 @@ export function Toolbar({ slides, lasso = true }: { slides: boolean; lasso?: boo
         {now && <>
           <h3>{labelOf(now.pen)}</h3>
           <Sizes of={now.pen} value={now.size} onPick={size => setPen(now.pen, { size })} />
-          <Swatches colors={now.pen === 'marker' ? MARKER_COLORS : INK_COLORS} value={now.color} onPick={color => setPen(now.pen, { color })} />
-          <button className="line" disabled={!starred && t.favourites.length >= 6}
+          <Swatches colors={now.pen === 'marker' ? MARKER_COLORS : now.pen === 'tape' ? TAPE_COLORS : INK_COLORS} value={now.color} onPick={color => setPen(now.pen, { color })} />
+          {now.pen === 'tape' ? <><p className="hint">Draw it over an answer. Tap the tape to look under it, and tap again to cover it.</p><TapeButtons /></> : <button className="line" disabled={!starred && t.favourites.length >= 6}
             onClick={() => setTools({ favourites: starred ? t.favourites.filter(f => !sameLook(f, now)) : [...t.favourites, now] })}>
             <Star size={17} strokeWidth={1.75} fill={starred ? 'currentColor' : 'none'} />{starred ? 'Remove from favourites' : t.favourites.length >= 6 ? 'Favourites are full (6)' : 'Add to favourites'}
-          </button>
+          </button>}
         </>}
         {t.tool === 'eraser' && <>
           <h3>Eraser</h3>

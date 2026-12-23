@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
 import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Plus, Redo2, Search, Undo2 } from 'lucide-react';
 import { addPicture } from '../data/docs';
@@ -11,11 +11,16 @@ import { Surface, type SurfaceState } from '../ink/surface';
 import { anchorOf, IconButton, notify, Popover, type Anchor } from './bits';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
-import { Pages } from './Pages';
+import { lastTab, Pages, type PagesTab } from './Pages';
 import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
 import { ReadButton, isReading, useReading } from './reading';
+import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
+import { placeLeft, useRoute, type Route } from '../route';
+import { openLink } from './follow';
+
+const Stickers = lazy(() => import('./Stickers'));
 
 export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }) {
   useItems();
@@ -37,17 +42,34 @@ function readPlace(id: string): { page: string; offset: number } | null {
   try { return JSON.parse(localStorage.getItem(`place:${id}`) ?? 'null'); } catch { return null; }
 }
 
+/** The address that was already followed. When the notebook is only drawn again, it stays where it is. */
+let followed: Route | null = null;
+/** Where the address leads: to where a link was followed from, or to a page. Null when it only names the notebook. */
+function placeIn(doc: Notebook, route: Route) {
+  if (route === followed || route.at !== 'notebook' || route.id !== doc.id) return null;
+  followed = route;
+  const left = placeLeft(), { page } = route;
+  if (left || !page) return left ?? null;
+  if (doc.page(page)) return { page, offset: 18 };
+  void import('../data/db').then(m => m.database()).then(db => db.get('pages', page)).then(p => {
+    if (p && getItem(p.notebook)) location.replace(`#/notebook/${p.notebook}/${page}`);   // it was moved to another notebook
+    else notify('That page was deleted, or is not on this device yet.');
+  }, console.error);
+  return null;
+}
+
 function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.ReactNode }) {
   const host = useRef<HTMLDivElement>(null), surface = useRef<Surface | null>(null);
   const [state, setState] = useState<SurfaceState | null>(null), [, refresh] = useReducer((n: number) => n + 1, 0);
-  const [overview, setOverview] = useState(false), [paper, setPaper] = useState<Anchor | null>(null);
+  const [overview, setOverview] = useState<PagesTab | null>(null), [shelf, setShelf] = useState(false), route = useRoute(), { tool } = useTools(), [paper, setPaper] = useState<Anchor | null>(null);
   const [find, setFind] = useState(false), [exporting, setExporting] = useState(false), slides = doc.pages.some(p => p.slide);
   const [add] = useState(() => Object.assign(document.createElement('button'), { className: 'add-page' }));
   const reading = useReading(doc.id);
   useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
   useEffect(() => {
-    const s = surface.current = new Surface(host.current!, doc, setState, readPlace(doc.id), add);
+    const s = surface.current = new Surface(host.current!, doc, setState, placeIn(doc, route) ?? readPlace(doc.id), add);
+    s.openLink = to => openLink(to, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
     s.reading = isReading(doc.id);
     if (tools().tool === 'text' && !doc.pages.some(p => p.slide)) setTools({ tool: 'ball' });
@@ -57,11 +79,13 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     doc.onChange.add(refresh);
     const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
+    const leave = () => { remember(); history.replaceState(null, '', `#/notebook/${doc.id}`); };   // loading the app again comes back here, and not to the page in the address
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
       if (s.reading) {   // only looking around
         if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
+        else if (command && k === 'g') setOverview('contents');
         else if (command && k === '0') s.fit();
         else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
         else if (command && k === '-') s.zoomBy(0.8);
@@ -72,6 +96,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       else if (command && k === 'y') s.reveal(doc.redo());
       else if (command && k === 'f' && doc.pages.some(p => p.slide)) setFind(true);
       else if (command && k === 'c') { const words = s.wordsText(); if (words) void copyText(words); else s.copy(); }
+      else if (command && k === 'g') setOverview('contents');
       else if (command && k === 'd') s.duplicate();
       else if (command && k === '0') s.fit();
       else if (command && (k === '=' || k === '+')) s.zoomBy(1.25);
@@ -91,15 +116,16 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       e.preventDefault();
     };
     addEventListener('keydown', key); addEventListener('paste', paste);
-    addEventListener('pagehide', remember); document.addEventListener('visibilitychange', remember);
+    addEventListener('pagehide', leave); document.addEventListener('visibilitychange', remember);
     return () => {
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
-      removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
+      removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', remember);
       doc.onChange.delete(refresh); stopRemote();
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);
+  useEffect(() => { const at = placeIn(doc, route); if (at) surface.current?.jumpTo(at); }, [route, doc]);
 
   const s = () => surface.current!, page = doc.pages[state?.page ?? 0] ?? doc.pages[0];
   return (
@@ -108,7 +134,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         {lead}
         <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
         {!reading && <>
-          <Toolbar slides={slides} />
+          <Toolbar slides={slides} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
           <span className="bar" />
           <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo} onClick={() => s().reveal(doc.undo())} />
           <IconButton icon={Redo2} label="Redo" disabled={!doc.canRedo} onClick={() => s().reveal(doc.redo())} />
@@ -117,17 +143,20 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
         <ReadButton id={doc.id} />
         {slides && <IconButton icon={Search} label="Find in the slides" pressed={find} onClick={() => setFind(!find)} />}
         {!reading && <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />}
-        <IconButton icon={LayoutGrid} label="Pages" pressed={overview} onClick={() => setOverview(!overview)} />
+        <IconButton icon={LayoutGrid} label="Pages" pressed={!!overview} onClick={() => { setShelf(false); setOverview(overview ? null : lastTab()); }} />
       </header>
       <div className="desk">
         <div className="surface" ref={host} role="application" aria-label="Notebook page" />
-        {state && <button className="where" onClick={() => s().fit()} disabled={state.fit} aria-label={state.fit ? undefined : 'Fit page to screen'}>
-          {state.page + 1} of {state.pages}{!state.fit && ` · ${Math.round(state.scale * 100)}%`}
-        </button>}
+        {state && <div className="where">
+          <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>
+          {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
+        </div>}
+        {state?.tape && (reading || tool === 'tape') && <TapeButtons />}
         {state && !reading && <SelectionBar state={state} s={s} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && slides && <FindBar doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
-        {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(false)} reading={reading} />}
+        {overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}
+        {shelf && !reading && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); s().paste(inks); }} /></Suspense>}
       </div>
       {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
       {paper && !reading && <PaperMenu anchor={paper} doc={doc} page={page.id} onClose={() => setPaper(null)} />}

@@ -14,11 +14,20 @@ export const go = (r: Route) => { location.hash = link(r); };
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
 let current = parse(location.hash);
 const listeners = new Set<() => void>();
-addEventListener('hashchange', () => {
+const arrived = () => {
   current = parse(location.hash);
-  localStorage.setItem('last', location.hash);
+  localStorage.setItem('last', location.hash.split('/').slice(0, 3).join('/'));   // a notebook remembers its own place
   listeners.forEach(f => f());
-});
+};
+addEventListener('hashchange', arrived);
+/** Goes where a link leads, inside the app. Back returns to `at`, which is kept with the place that is left. */
+export function follow(to: string, at?: unknown) {
+  if (at) history.replaceState({ at }, '');
+  if (location.hash !== to) { location.hash = to; return; }
+  history.pushState(null, '', to); arrived();   // followed before, and scrolled away since
+}
+/** The place that was left through a link, when Back brought us here. */
+export const placeLeft = () => (history.state as { at?: { page: string; offset: number } } | null)?.at;
 export const useRoute = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => current);
 
 /** Words that were searched for, so that the page that opens next can go to them. */
