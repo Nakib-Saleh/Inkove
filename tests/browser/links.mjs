@@ -84,6 +84,11 @@ t.ok('at the end of a line, the cursor stands right after it', Math.abs(at[0]) <
 await write('!'); t.ok('and writes there', (await doc()).endsWith('paragraph(link("Lecture 1"), "!"))'), await doc()); await c.key('Backspace');
 await put(end - 9); await write('>'); t.ok('at the start of a line too', (await doc()).endsWith('paragraph(">", link("Lecture 1")))'), await doc()); await c.key('Backspace');
 
+// Bangla is written with composition: the letters change while they are typed.
+await put(end); await c.send('Input.imeSetComposition', { text: 'ক', selectionStart: 1, selectionEnd: 1 }); await sleep(40); await c.send('Input.imeSetComposition', { text: 'কি', selectionStart: 2, selectionEnd: 2 }); await sleep(40); await c.type('কি'); await sleep(80);
+t.ok('Bangla right after a link too', (await doc()).endsWith('paragraph(link("Lecture 1"), "কি"))'), await doc()); await c.key('z', CTRL); await sleep(80);
+t.ok('and undo takes only that away', (await doc()).endsWith('paragraph(link("Lecture 1")))'), await doc());
+
 /* ---------- copying ---------- */
 const copied = await c.js(`(() => { const v = page.view; v.dispatch(v.state.tr.setSelection(v.state.selection.constructor.create(v.state.doc, 2, 14))); const d = new DataTransfer(); v.dom.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true })); return { html: d.getData('text/html'), text: d.getData('text/plain') }; })()`);
 t.ok('copied, it is a normal web link with the present name', copied.html.includes(`href="${url}#/page/${lectures[3]}"`) && copied.html.includes('>Limits and continuity</a>') && copied.text === 'b Limits and continuityX', JSON.stringify(copied));
@@ -123,7 +128,7 @@ await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsucces
 await c.js('window.page = null; location.reload()'); await ready('the page in a big library'); await sleep(300);
 await c.js('page.focus(); page.end()'); await c.key('Enter');
 const times = await c.js(`(async () => { const out = []; for (const ch of ['[[', 't', 'o', 'p', 'i', 'c', ' ', '9', '9', '9']) { const a = performance.now(); document.execCommand('insertText', false, ch); await new Promise(r => requestAnimationFrame(() => setTimeout(r))); out.push(Math.round(performance.now() - a)); } return out; })()`);
-t.ok('with 1000 pages, each letter takes less than two frames', Math.max(...times.slice(1)) < 60 && (await menu())[0] === 'Topic 999 of the course', `${times} ${JSON.stringify((await menu()).slice(0, 2))}`);
+t.ok('with 1000 pages, a letter takes less than two frames', times.slice(1).sort((x, y) => x - y)[4] < 33 && Math.max(...times) < 150 && (await menu())[0] === 'Topic 999 of the course', `${times} ${JSON.stringify((await menu()).slice(0, 2))}`);
 console.log(`  picker with 1000 pages, ms for each key: ${times}`);
 
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

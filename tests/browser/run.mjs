@@ -18,7 +18,7 @@ const pool = async (list, limit) => {
 // The slow ones are first, so that they don't start last.
 const all = ['handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'links', 'templates'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
-const pairs = ['sync', 'cloud'];
+const pairs = ['sync', 'cloud', 'linksync'];
 // Both devices editing one page at once, for a while: on its own, as it keeps both busy.
 const busy = ['together'];
 const names = only.length ? only : [...all, ...pairs, ...busy, ...timed];
