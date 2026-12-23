@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { pagesOf, strokesOf } from '../data/db';
 import { startOf } from '../data/docs';
+import { useRowsIn } from '../data/library';
 import type { Notebook } from '../data/notebook';
 import type { Item, PageRec, StrokeRec } from '../data/types';
 import { drawInk, drawThumb, layered, PAPER, thumbHeight } from '../ink/draw';
@@ -49,6 +50,12 @@ export function PageCover({ item }: { item: Item }) {
   const [start, setStart] = useState<{ text: string; ink: StrokeRec[] }>({ text: '', ink: [] });
   useEffect(() => { let gone = false; void startOf(item.id).then(s => { if (!gone) setStart(s); }); return () => { gone = true; }; }, [item.id, item.updated]);
   return <div className="text-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{start.ink.length > 0 && <InkCover strokes={start.ink} />}{start.text}</div>;
+}
+
+/** The first pages in a database. */
+export function BaseCover({ item }: { item: Item }) {
+  const rows = useRowsIn(item.id).filter(r => !r.trashed);
+  return <div className="text-cover base-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{[...rows].sort((a, b) => a.order - b.order).slice(0, 12).map(r => <p key={r.id}>{r.title || 'Untitled'}</p>)}</div>;
 }
 
 /** The first handwriting on a typed page, as wide as the cover. */

@@ -57,7 +57,7 @@ export async function addFiles(files: File[], parent: string | null) {
   if (made.length === 1 && pdfs.length === 1) go(routeOf(made[0]));
 }
 
-export const ExportDialog = (props: { item: Item; onClose: () => void }) => props.item.kind === 'page' ? <ExportPage {...props} /> : <ExportPdf {...props} />;
+export const ExportDialog = (props: { item: Item; onClose: () => void }) => props.item.kind !== 'notebook' ? <ExportPage {...props} /> : <ExportPdf {...props} />;
 
 function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
   const [done, setDone] = useState<{ file: Blob; name: string; pages: number; marks: number } | null>(null), [failed, setFailed] = useState(false);
@@ -69,7 +69,7 @@ function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
   const keep = async () => { if (done && await handOver(done.file, done.name)) { onClose(); notify('File saved'); } }, zip = done?.name.endsWith('.zip');
   return (
     <Dialog title="Export as Markdown" onClose={onClose} className="small">
-      <p role="status">{failed ? 'The file could not be made. Your page is unchanged.' : !done ? 'Making the file…' : zip ? `"${nameOf(item)}" is ready as a .zip${done.pages > 1 ? `, with ${count(done.pages - 1, 'page')} inside it` : ''}. Pictures and handwriting are in their own folder.` : `"${nameOf(item)}" is ready as a .md file.`}</p>
+      <p role="status">{failed ? 'The file could not be made. Nothing was changed.' : !done ? 'Making the file…' : zip ? `"${nameOf(item)}" is ready as a .zip${done.pages > 1 ? `, with ${count(done.pages - 1, 'page')} inside it` : ''}. Pictures and handwriting are in their own folder.` : `"${nameOf(item)}" is ready as a .md file.`}</p>
       {!!done?.marks && <p>Underlines, circles and highlights made with the pen are not in the file, because a .md file can't hold them.</p>}
       <div className="row end">
         <button className="plain" onClick={onClose}>{failed ? 'Close' : 'Cancel'}</button>

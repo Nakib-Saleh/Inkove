@@ -18,14 +18,16 @@ import { cut, Ink, moved, pack, swipeBox, touches, turned, unpack, variant, type
 import { canErase, dragOf, handled, lookOf, Loop, makeFrame, partAt, pickedBy, recoloured, refilled, roomFor, showCorners, type Change, type Part } from './selecting';
 import { reshape } from './shapes';
 import { scribbled, Shaping } from './shaping';
-import { grow, hits, join, newBox, Stroke, type Box } from './stroke';
+import { grow, hits, join, newBox, outline, Stroke, type Box } from './stroke';
 import { Taps } from './taps';
 import { clip, setClip } from './clipboard';
 import { study } from './extras';
 import { linkAt, linkOf, linksOf, signLinks } from './links';
+import { felt, LivePencil } from './pencil';
 import { firstSize, loadPicture, onPictures, pictureStroke } from './pictures';
+import { colorAt, pixelOf } from './take';
 import { flipTape, freshTape, isPeeled, onTape, overTape, tapeAt, tapeIn, tapesOf } from './tape';
-import { eraserLifted, isPen, onTools, tools, type Tool } from './tools';
+import { eraserLifted, isPen, onTools, takingColor, tookColor, tools, wrote, type Tool } from './tools';
 
 const GAP = 18, TOP = 18, BOTTOM = 120, SIDE = 16;   // space around pages
 const MAX_PIXELS = 8.5e6;                            // largest page canvas; bigger ones risk iPad memory
@@ -839,9 +841,11 @@ export class Surface {
   private fingerUp(e: PointerEvent, cancelled: boolean) {
     const g = this.gesture;
     if (!this.fingers.delete(e.pointerId) || !g) return;
+    const took = takingColor() && !g.moved && !cancelled;
+    if (took) this.takeColor(this.at(e));
     if (this.fingers.size) { this.startGesture(g); return; }
     this.gesture = null;
-    if (!g.moved && this.calm && !cancelled && e.timeStamp - g.began < 400) this.open(this.at(e));
+    if (!g.moved && this.calm && !took && !cancelled && e.timeStamp - g.began < 400) this.open(this.at(e));
     if (g.turns || (this.loose && !g.moved)) { this.endSwipe(g, e, cancelled); return; }
     if (!g.moved) { this.schedule(); return; }
     const last = g.trail[g.trail.length - 1], first = g.trail.find(p => last.t - p.t < 90), dt = last && first ? last.t - first.t : 0;
@@ -920,6 +924,7 @@ export class Surface {
   }
   private actionFor(tool: Tool, e: PointerEvent): Action | null {
     const p = this.at(e);
+    if (takingColor()) { this.takeColor(p); return { move() {}, end() {} }; }
     if (tool === 'lasso' && this.selected) {
       const part = this.frameHit(p);
       if (part) return this.dragSelection(part, p);
@@ -942,9 +947,11 @@ export class Surface {
     const { x, y } = this.toPage(v)(p), tape = tapeAt(inks, x, y), link = tape || !links ? undefined : linkAt(linksOf(inks, i => i), x, y);
     return tape ? { tape } : link ? { link } : null;
   }
+  /** Does this tap belong to something? Then that is opened, and the answer is yes. Whatever else a tap can do has to ask here first. */
   private open(p: Point) {
     const v = this.pageAt(p.y), on = v && this.under(v, p, true);
     if (on?.tape) flipTape(on.tape.rec.id); else if (on?.link) this.openLink(on.link);
+    return !!on;
   }
   /** The pen landed on tape, or the mouse on a link. A tap opens it. Once it moves, or right after writing, it is a stroke like any other. */
   private tapOr(v: PageView, p: Point, e: PointerEvent, tool: Tool): Action {
@@ -972,8 +979,15 @@ export class Surface {
         const ink = new Ink({ id: newId(), page: v.page.id, order: this.doc.nextOrder(), pen: 'tape', color: look.color, size: look.size, pts: pack(line.map(p => ({ ...place(p), w: p.w / S }))) });
         freshTape(ink.rec.id);
         this.doc.change([], [ink]);
+        wrote('tape', look.color);
       },
     }) ?? null;
+  }
+  /** Gives the pen the colour of the stroke at this place, or else of the paper, slide or picture there. */
+  private takeColor(p: Point) {
+    const v = this.pageAt(p.y), { x, y } = v ? this.toPage(v)(p) : p;
+    const ink = v && colorAt(this.doc.ink(v.page.id) ?? [], x, y, 5 / this.S), strip = v && x >= 0 && x < v.page.w ? v.strips.find(s => s.canvas && y >= s.from && y < s.to) : null;
+    tookColor(ink ?? (strip ? pixelOf(strip.canvas!, x * strip.res, y * strip.res - Math.round(strip.from * strip.res)) : null));
   }
   /** Turns screen positions into page units, using the exact place the page is drawn at. */
   private toPage(v: PageView) {
@@ -1007,22 +1021,23 @@ export class Surface {
   }
 
   private write(v: PageView, pen: Pen, e: PointerEvent): Action {
-    const look = tools().pens[pen], size = look.size * this.S, dark = v.page.paper.color === 'dark', stroke = new Stroke(size, pen);
-    const color = shownColor(look.color, v.page.paper.color), box = newBox(), pad = size * 1.5 + 2, marker = pen === 'marker';
-    const start = this.at(e);
+    const look = tools().pens[pen], size = look.size * this.S, dark = v.page.paper.color === 'dark', stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null;
+    const color = shownColor(look.color, v.page.paper.color), box = newBox(), pad = padOf(pen, size), marker = pen === 'marker';
+    const start = this.at(e), grain = { x: this.view.tx + v.x, y: this.view.ty + v.y, k: this.S }, { frames, slowFrames } = timings;
     const shaping = new Shaping(stroke, pen, look, size);
     let now = start, still = start, hold = 0, down = true;
     if (marker) this.wet.style.mixBlendMode = dark ? 'normal' : 'multiply';
-    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, v.page.paper.color), v) : this.drawWet(box, ctx => {
+    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, v.page.paper.color, grain), v) : this.drawWet(box, ctx => {
       if (marker && dark) ctx.globalAlpha = 0.35;
       ctx.fillStyle = color;
-      ctx.fill(stroke.livePath());
+      if (pencil) pencil.draw(ctx, color, this.S * this.dpr, grain);
+      else { const line = shaping.straight(start, now); ctx.fill(line ? outline(line) : stroke.livePath()); }
     }, v);
     const holding = () => { if (down && shaping.held(now)) draw(); };
     const add = (event: PointerEvent) => {
       const p = this.at(event);
       if (shaping.neat) { shaping.follow(p); return; }
-      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event))) { timings.repeats++; return; }
+      if (!stroke.add(p.x, p.y, event.timeStamp, pressureOf(event), leanOf(event))) { timings.repeats++; return; }
       grow(box, p.x, p.y, pad);
       now = p;
       if (Math.hypot(p.x - still.x, p.y - still.y) < HOLD_MOVE) return;
@@ -1041,8 +1056,9 @@ export class Surface {
       end: cancelled => {
         down = false;
         clearTimeout(hold);
+        if (pencil) felt(timings.frames - frames, timings.slowFrames - slowFrames);
         if (cancelled) timings.cancelled++; else shaping.lifted(now);
-        const place = this.toPage(v), { neat } = shaping, line = neat ? shaping.rough : stroke.finish(), S = this.S;
+        const place = this.toPage(v), { neat } = shaping, line = neat ? shaping.rough : shaping.straight(start, now) ?? stroke.finish(), S = this.S;
         const inUnits = (l: { x: number; y: number; w: number }[]) => pack(l.map(p => ({ ...place(p), w: p.w / S }))), base = { page: v.page.id, pen, color: look.color, size: look.size };
         const ink = new Ink({ ...base, id: newId(), order: this.doc.nextOrder(), pts: inUnits(line) });
         const gone = neat || cancelled ? [] : scribbled(pen, line, this.doc.ink(v.page.id) ?? [], p => ({ x: this.view.tx + v.x + p.x * S, y: this.view.ty + v.y + p.y * S }));
@@ -1052,6 +1068,7 @@ export class Surface {
           // Two steps, so that undo brings back the line as it was drawn first.
           if (neat) this.doc.change([ink], [variant(ink, { shape: neat.rec.shape, fill: neat.rec.fill, pts: inUnits(unpack(neat.rec.pts)) })]);
         }
+        if (!gone.length) wrote(pen, look.color);
         this.clearWet();
         this.wet.style.mixBlendMode = '';
       },
@@ -1391,6 +1408,15 @@ export function pressureOf(e: PointerEvent) {
   lastPressure = e.pressure;
   return pressureSeen > 3 ? e.pressure : null;
 }
+/** How far the pen leans over: 0 as in writing, 1 when it lies nearly flat. Safari and newer Chromes give one angle, others two. */
+export function leanOf({ pointerType, altitudeAngle, tiltX, tiltY }: PointerEvent) {
+  if (pointerType !== 'pen') return 0;
+  const up = altitudeAngle ?? Math.atan(1 / Math.hypot(Math.tan(tiltX * Math.PI / 180), Math.tan(tiltY * Math.PI / 180)));
+  const k = Math.max(0, Math.min(1, (0.76 - up) / 0.4));   // from 44 degrees down to 21
+  return k * k * (3 - 2 * k);
+}
+/** How far from the pen its ink can reach. */
+export const padOf = (pen: Pen, size: number) => size * (pen === 'pencil' ? 4.6 : pen === 'brush' ? 2 : 1.5) + 2;
 export function watchFrames(going: () => boolean) {
   let prev = 0;
   requestAnimationFrame(function step(now) {

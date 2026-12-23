@@ -12,7 +12,7 @@ import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/do
 import { pasted } from '../ink/clipboard';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
-import { common, keyOf, mergePage, type PageVersion } from '../sync/merge';
+import { common, keyOf, mergePage, readable, type PageVersion } from '../sync/merge';
 import type { DocJson, Jot } from '../data/types';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
@@ -82,7 +82,7 @@ export class PageEditor {
     const flush = () => this.flush();
     this.view = new EditorView(host, {
       state: EditorState.create({ doc, plugins: this.plugins(jots) }),
-      nodeViews: nodeViews({ editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      nodeViews: nodeViews({ page: id, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
       dispatchTransaction: tr => {
@@ -393,6 +393,7 @@ export class PageEditor {
       if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
       if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
       if (r.found !== null && !this.seen.has(r.found)) {
+        if (!readable(r.doc)) { if (!this.view.isDestroyed) this.outside.stale(); return; }
         // The page here doesn't have what was merged in yet.
         this.seen.add(r.found);
         if (!this.view.isDestroyed) {
@@ -411,6 +412,8 @@ export class PageEditor {
    */
   remote(theirs: PageVersion, w: string) {
     if (this.view.isDestroyed || this.seen.has(w)) return;
+    // Written by a newer Inkove, with blocks that this one doesn't know. It can't be shown, and nothing may be saved over it.
+    if (!readable(theirs.doc)) { this.outside.stale(); return; }
     // Never while the pen is writing: the page must not move under it.
     if (this.outside.ink.busy) { this.later_remote = { v: theirs, w }; setTimeout(() => { const l = this.later_remote; this.later_remote = null; if (l) this.remote(l.v, l.w); }, 300); return; }
     this.seen.add(w); this.remotes++;
@@ -435,6 +438,17 @@ export class PageEditor {
     let a = 0, b = 0;
     for (const [x, y] of pairs) { if (x > a || y > b) gaps.push([a, x, b, y]); a = x + 1; b = y + 1; }
     for (const [a0, a1, b0, b1] of gaps.reverse()) tr.replaceWith(starts[a0], starts[a1], after.slice(b0, b1));
+    // The cursor stays in its line. Left to itself it can move onto a database, a picture or a formula below, and the next letter typed would take that one's place.
+    const { selection } = state;
+    if (selection instanceof TextSelection && tr.docChanged) {
+      const i = selection.$head.index(0), gap = gaps.find(g => i >= g[0] && i < g[1]);
+      if (gap) {
+        let at = 0; const to = Math.min(gap[2] + i - gap[0], gap[3] - 1);
+        after.slice(0, Math.max(0, to)).forEach(c => { at += c.nodeSize; });
+        const $at = tr.doc.resolve(Math.min(at + Math.min(selection.head - starts[i], Math.max(1, (after[to]?.nodeSize ?? 2) - 1)), tr.doc.content.size));
+        tr.setSelection($at.parent.inlineContent ? TextSelection.create(tr.doc, $at.pos) : Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true) ?? tr.selection);
+      }
+    }
     // Handwriting on the text: new and changed notes come from the other version.
     const now = new Map(jotsOf(state).map(j => [j.id, j])), want = new Map(target.jots.map(j => [j.id, j]));
     const drop = [...now.values()].filter(j => { const w = want.get(j.id); return !w || keyOf(w.strokes) !== keyOf(j.strokes) || w.side !== j.side; });

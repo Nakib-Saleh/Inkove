@@ -7,7 +7,7 @@ for (const [d, n] of [[a, 'Laptop'], [b, 'iPad']]) { await d.js(`localStorage.se
 await Promise.all([a.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to iPad')`, 'connected', 20000), b.until(`document.querySelector('.sync-state')?.textContent.includes('Connected to Laptop')`, 'connected', 20000)]);
 await a.click('New notebook'); await a.until('window.doc && doc.ink(doc.pages[0].id)'); const one = await a.js('doc.id'); await a.js('doc.addPage(); doc.addPage(); 0');
 await b.until(`document.querySelectorAll('.tree a').length === 1`, 'the notebook there'); await b.js(`location.hash = '#/notebook/${one}'`); await b.until('window.doc?.pages.length === 3 && doc.ink(doc.pages[0].id)', 'it open there');
-await a.click('Ballpoint'); await a.draw(a.line(480, 300, 620, 360), 150); await b.until('doc.ink(doc.pages[0].id).length === 1');
+await a.draw(a.line(480, 300, 620, 360), 150); await b.until('doc.ink(doc.pages[0].id).length === 1');
 await b.click('3 of 3').catch(() => b.click('1 of 3')).catch(() => {});
 await a.js(`doc.setMark(doc.pages[1].id, 'Week 2')`); await b.until(`doc.pages[1].mark === 'Week 2'`, 'the bookmark there', 5000); await b.until(`[...document.querySelectorAll('.contents li span')].some(s => s.textContent === 'Week 2')`, 'it in the open list', 3000);
 t.ok('a bookmark appears in the list that is open on the other device', true); await b.click('Close pages');

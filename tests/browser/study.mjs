@@ -24,7 +24,7 @@ await c.click('New notebook'); await c.until('window.doc && window.surface && do
 await pen('Ballpoint'); await c.draw(wave(500, 300), 200); await sleep(80); await c.draw(wave(500, 400), 200); await settled();
 const shown = await dark(500, 285, 700, 315);
 t.ok('there is an answer to hide', shown > 200, shown);
-await c.click('Tape'); await c.until('!!performance.getEntriesByType("resource").find(r => /study-/.test(r.name))', 'the code of the tape'); await sleep(80);
+await c.click('More tools'); await c.click('Tape'); await c.until('!!performance.getEntriesByType("resource").find(r => /study-/.test(r.name))', 'the code of the tape'); await sleep(80);
 await c.pen('mousePressed', 485, 298); for (let i = 1; i <= 20; i++) await c.pen('mouseMoved', 485 + i * 12, 298 + i * 0.7);
 await sleep(60); await c.shot('study-tape-drawing.png'); await c.pen('mouseReleased', 725, 312); await sleep(200); await settled();
 t.ok('tape hides the answer completely', await count('tape') === 1 && await dark(490, 280, 720, 316) === 0, await dark(490, 280, 720, 316));
@@ -58,7 +58,12 @@ await c.draw(c.line(490, 500, 720, 500), 160); await sleep(150);
 t.ok('new tape covers, also after show all', await color(600, 506) !== '255,255,255');
 await c.click('Undo'); await sleep(80);
 await c.click('Cover all'); await settled(); t.ok('cover all covers them again', await dark(490, 280, 720, 420) === 0, await dark(490, 280, 720, 420));
-await c.click('Tape'); await sleep(120); await c.shot('study-tape-options.png'); await c.key('Escape');
+await c.click('Tape'); await c.until(`document.querySelector('.options .sizes')`, 'the options of the tape'); await sleep(80); await c.shot('study-tape-options.png'); await c.click('More settings'); await sleep(80);
+t.ok('tape has sizes, its own colours and the two buttons, and nothing that makes no sense for it', await c.js(`(() => { const o = document.querySelector('.options'), has = s => !!o.querySelector(s); return has('.sizes') && has('[aria-label="Colour #f2b8a0"]') && has('.tape-buttons') && !has('canvas') && !has('[role=switch]') && !/shapes|Steadiness|Line ends/i.test(o.textContent); })()`), await c.js(`document.querySelector('.options')?.textContent`));
+await c.shot('study-tape-more.png'); await c.click('Fewer settings'); await c.key('Escape');
+await c.click('Ballpoint'); await c.click('Ballpoint'); await c.click('Take a colour from the page'); await tapFinger(600, 300);
+t.ok('taking a colour from tape takes that of the tape, and does not peel it', await c.js(`JSON.parse(localStorage.getItem('tools')).pens.ball.color === doc.ink(doc.pages[0].id).find(i => i.rec.pen === 'tape').rec.color`) && await dark(490, 280, 720, 316) === 0, await c.js(`localStorage.getItem('tools')`));
+await c.click('Ballpoint'); await c.click('Colour #1f1f1f'); await c.key('Escape');
 // In read mode, for revising
 await c.click('Read mode: the pen only scrolls'); await sleep(100); await tapPen(600, 300); await settled();
 t.ok('in read mode a tap with the pen peels it', await dark(500, 285, 700, 315) > 200);
@@ -90,7 +95,7 @@ await c.click('Tape'); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1
 const [tx, ty] = await screenOf(1500); await c.draw(c.line(tx - 130, ty, tx + 130, ty), 160); await sleep(200);
 t.ok('tape hides on the second sheet of a long page', await shade(1500) === 'tape', await shade(1500));
 await tapFinger(tx, ty); t.ok('and peels there', await shade(1500) === 'ink', await shade(1500)); await tapFinger(tx, ty);
-await c.js('HTMLAnchorElement.prototype.click = function () { window.longPdf = fetch(this.href).then(r => r.arrayBuffer()); }; navigator.canShare = () => false; 0'); await c.click('Pages'); await c.click('Export as PDF'); await exported(); await c.js(`document.querySelector('dialog button.solid').click()`); await c.until('window.longPdf', 'the saved PDF'); await c.js('longPdf.then(() => 0)'); await c.js(`document.querySelector('dialog[open]')?.close()`); await sleep(100); await c.click('Close pages');
+await c.js('HTMLAnchorElement.prototype.click = function () { window.longPdf = fetch(this.href).then(r => r.arrayBuffer()); }; navigator.canShare = () => false; 0'); await c.click('Pages'); await c.click('Export as PDF'); await exported(); await c.js(`document.querySelector('dialog button.solid').click()`); await c.until('window.longPdf', 'the saved PDF'); const longPdf = Buffer.from(await c.js(`longPdf.then(b => { const u = new Uint8Array(b); let s = ''; for (let i = 0; i < u.length; i += 9000) s += String.fromCharCode(...u.subarray(i, i + 9000)); return btoa(s); })`), 'base64'); await c.js(`document.querySelector('dialog[open]')?.close()`); await sleep(100); await c.click('Close pages');
 await c.js('surface.across = true'); await sleep(300); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1200 })`); await sleep(400); await c.until('!surface.job && surface.views[1].strips[1]?.canvas', 'the second sheet, side by side');
 await tapFinger(...await screenOf(1500)); t.ok('side by side it peels too', await shade(1500) === 'ink', await shade(1500)); await tapFinger(...await screenOf(1500));
 await c.js('surface.across = false; surface.goTo(0)'); await sleep(600); await settled(); await c.js(`doc.deletePage(${long}.id)`); await sleep(200);
@@ -107,6 +112,10 @@ await c.pen('mouseReleased', 720, 560); await sleep(300); t.ok('that stays for a
 await sleep(1100); t.ok('then fades away, with its canvas', await red() === -1, await red());
 t.ok('and is never saved', await count() === before);
 t.ok('nothing keeps running', await c.js(`new Promise(r => { const f = requestAnimationFrame; let n = 0; window.requestAnimationFrame = g => { n++; return f(g); }; setTimeout(() => { window.requestAnimationFrame = f; r(n === 0); }, 300); })`));
+
+await c.js('delete window.doc; delete window.surface; location.reload()'); await sleep(500); await c.until('window.doc && window.surface && doc.ink(doc.pages[0].id)', 'the notebook after the laser'); await settled();
+t.ok('the laser is still chosen after opening the app again', await c.js(`${c.byLabel('Laser pointer')}?.getAttribute('aria-pressed') === 'true'`));
+await sleep(300); await c.draw(c.line(480, 560, 700, 560), 160); await sleep(80); t.ok('and works at once', await red() > 200 && await count() === before, await red()); await sleep(1300);
 
 /* ---------- stickers ---------- */
 await pen('Ballpoint'); await c.draw(c.line(480, 600, 580, 680), 120); await sleep(60); await c.draw(c.line(580, 600, 480, 680), 120); await sleep(100);
@@ -152,7 +161,7 @@ t.ok('stickers work on typed pages', await c.js('layer.hasSelection && layer.gro
 
 /* ---------- the PDF of the long page, read back ---------- */
 const pdf = join(mkdtempSync(join(tmpdir(), 'inkove-tape-')), 'Long.pdf');
-writeFileSync(pdf, Buffer.from(await c.js(`longPdf.then(b => { const u = new Uint8Array(b); let s = ''; for (let i = 0; i < u.length; i += 9000) s += String.fromCharCode(...u.subarray(i, i + 9000)); return btoa(s); })`), 'base64'));
+writeFileSync(pdf, longPdf);
 const typed = await c.js('location.hash'); await c.js('window.doc = null'); await c.pick('Import', [pdf]); await c.until('window.doc?.pages.length === 3', 'the PDF as a notebook', 15000);
 const tapeOn = async i => { await c.js(`surface.goTo(${i})`); await sleep(400); await c.until(`!surface.motion && !surface.job && surface.views[${i}].canvas && surface.views[${i}].drawn === surface.views[${i}].version`, 'the page', 9000); return c.js(`(() => { const v = surface.views[${i}].canvas, d = v.getContext('2d').getImageData(0, 0, v.width, v.height).data; let tape = 0, ink = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 225 && d[i + 2] < 200 && d[i + 2] > 130) tape++; if (d[i] < 90 && d[i + 2] < 90) ink++; } return [tape > 2000, ink > 200].join(); })()`); };
 const first = await tapeOn(0), second = await tapeOn(1), third = await tapeOn(2);

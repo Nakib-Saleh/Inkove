@@ -1,6 +1,6 @@
 // Runs the browser tests side by side, each in its own Chrome. Needs a build: npm run test:browser
 import { spawn } from 'node:child_process';
-import { serve } from './chrome.mjs';
+import { serve, tidy } from './chrome.mjs';
 const server = await serve(8455), only = process.argv.slice(2);
 const run = name => new Promise(done => {
   const began = Date.now(), p = spawn(process.execPath, [`tests/browser/${name}.mjs`, server.url], { timeout: pairs.includes(name) || busy.includes(name) ? 180_000 : 90_000 });
@@ -16,9 +16,9 @@ const pool = async (list, limit) => {
   return failed;
 };
 // The slow ones are first, so that they don't start last.
-const all = ['handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'papers', 'sideways', 'shapes', 'erasing', 'study', 'finding'], timed = ['crowded', 'long', 'slides'];
+const all = ['databases', 'databases-pages', 'handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'pens', 'pen-settings', 'papers', 'sideways', 'shapes', 'erasing', 'study', 'finding'], timed = ['crowded', 'long', 'slides'];
 // Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
-const pairs = ['sync', 'cloud', 'study-sync'];
+const pairs = ['sync', 'cloud', 'databases-sync', 'study-sync'];
 // Both devices editing one page at once, for a while: on its own, as it keeps both busy.
 const busy = ['together'];
 const names = only.length ? only : [...all, ...pairs, ...busy, ...timed];
@@ -28,4 +28,4 @@ failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some
 for (const name of names.filter(n => busy.includes(n))) failed = await run(name) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close
 for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;
-server.stop(); process.exit(failed ? 1 : 0);
+server.stop(); tidy(); process.exit(failed ? 1 : 0);
