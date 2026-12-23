@@ -1,6 +1,6 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { boxesOf, database, filesOfPage, filesOfStrokes, pagesOf, save, saved } from './db';
+import { database, filesOfPage, filesOfStrokes, pagesOf, save } from './db';
 import { onRemote } from '../sync/events';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
 
@@ -31,9 +31,9 @@ export const onLibrary = subscribe;
 export const allItems = () => list;
 export const getItem = (id: string | null) => id ? items.get(id) : undefined;
 
-/** Folders first, then notebooks and pages, each in the order they were added. */
+/** Folders first, then notebooks and pages, each in the order they were added. Templates are only shown under Templates. */
 export const childrenOf = (all: Item[], parent: string | null) => all
-  .filter(i => i.parent === parent && !i.trashed)
+  .filter(i => i.parent === parent && !i.trashed && !i.template)
   .sort((a, b) => (a.kind === 'folder') === (b.kind === 'folder') ? a.order - b.order : a.kind === 'folder' ? -1 : 1);
 
 /** The folders and pages an item is inside, outermost first. */
@@ -44,6 +44,8 @@ export function trail(item: Item): Item[] {
 }
 /** True when the item, or a folder it is inside, is in the trash. */
 export const inTrash = (item: Item) => !!item.trashed || trail(item).some(f => f.trashed);
+/** True for a template and everything inside it. */
+export const inTemplate = (item: Item) => !!item.template || trail(item).some(f => f.template);
 
 export const DEFAULT_PAPER: Paper = { pattern: 'lined', color: 'white' };
 export const lastPaper = (): Paper => {
@@ -165,25 +167,10 @@ export async function destroy(ids: string[]) {
   changed();
 }
 
-/** Copies a notebook with all its pages, or a typed page. */
+/** Shows items that were just saved. */
+export function show(made: Item[]) { for (const i of made) items.set(i.id, i); changed(); }
+/** Copies a notebook with all its pages, or a typed page with the pages inside it. */
 export async function duplicate(id: string) {
   const source = getItem(id);
-  if (!source) return;
-  await saved();
-  const db = await database(), now = Date.now(), pages = await pagesOf(id);
-  const copy: Item = { ...source, id: newId(), title: `${source.title || 'Untitled'} (copy)`, order: now, created: now, updated: now };
-  const ids = new Map(pages.map(p => [p.id, newId()]));
-  const strokes = (await Promise.all(pages.map(p => db.getAllFromIndex('strokes', 'page', p.id)))).flat();
-  const [doc, text] = await Promise.all([db.get('docs', id), db.get('texts', id)]), boxes = (await Promise.all(pages.map(p => boxesOf(p.id)))).flat();
-  const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts', 'boxes'], tx => {
-    void tx.objectStore('items').put(copy);
-    if (doc) void tx.objectStore('docs').put({ ...doc, id: copy.id });
-    if (text) void tx.objectStore('texts').put({ ...text, id: copy.id });
-    for (const p of pages) void tx.objectStore('pages').put({ ...p, id: ids.get(p.id)!, notebook: copy.id });
-    for (const s of strokes) void tx.objectStore('strokes').put({ ...s, id: newId(), page: ids.get(s.page)! });
-    for (const b of boxes) void tx.objectStore('boxes').put({ ...b, id: newId(), page: ids.get(b.page)! });
-  });
-  if (!ok) return;
-  items.set(copy.id, copy);
-  changed();
+  if (source) await (await import('./copy')).copyItem(id, { title: `${source.title || 'Untitled'} (copy)` });
 }

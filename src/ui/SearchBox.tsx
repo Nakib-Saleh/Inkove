@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saved } from '../data/db';
 import { allTexts } from '../data/docs';
-import { inTrash, trail, useItems } from '../data/library';
+import { inTemplate, inTrash, trail, useItems } from '../data/library';
 import type { Item } from '../data/types';
 import { bringWords, go } from '../route';
 import { Dialog } from './bits';
@@ -21,7 +21,7 @@ export function SearchBox({ onClose }: { onClose: () => void }) {
   const found = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean }[] = [];
     for (const item of items) {
-      if (inTrash(item)) continue;
+      if (inTrash(item) || inTemplate(item)) continue;
       const name = nameOf(item).toLowerCase(), body = texts.get(item.id) ?? '', low = words.length ? body.toLowerCase() : '', named = words.every(w => name.includes(w));
       if (named || words.every(w => name.includes(w) || low.includes(w))) out.push({ item, named, part: words.length ? around(body, words) : null });
     }

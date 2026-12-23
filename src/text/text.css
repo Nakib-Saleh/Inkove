@@ -28,6 +28,22 @@
 .typed .hint-text::before { content: attr(data-hint); position: absolute; color: var(--faint); opacity: .75; pointer-events: none; white-space: nowrap; }
 .typed .found { background: rgba(255, 196, 0, .5); border-radius: 3px; }
 
+/* Links between pages show the present name, with an icon. The name that is saved in the text stays in its place without any width, so that the cursor and handwriting still find it. */
+.typed .ref-text { display: inline-block; width: 0; overflow: hidden; white-space: pre; vertical-align: top; }
+.typed .ref { font-weight: 500; white-space: normal; }
+.typed .ref::before {
+  content: ''; display: inline-block; width: 1em; height: 1em; margin: 0 .22em 0 .06em; vertical-align: -.13em; background: var(--soft);
+  -webkit-mask: var(--sign) center / contain no-repeat; mask: var(--sign) center / contain no-repeat;
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8'/%3E%3C/svg%3E");
+}
+.typed .ref.notebook::before { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6h4M2 10h4M2 14h4M2 18h4M16 2v20'/%3E%3Crect width='16' height='20' x='4' y='2' rx='2'/%3E%3C/svg%3E"); }
+.typed .ref.base::before { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18'/%3E%3C/svg%3E"); }
+.typed .gone-ref { color: var(--faint); font-weight: 400; }
+.typed .gone-ref::before { background: var(--faint); }
+.typed .gone-ref small { color: inherit; }
+.typed .found.ref-text ~ .ref { background: rgba(255, 196, 0, .5); border-radius: 3px; }
+@media (hover: hover) { .typed a:has(> .ref):hover { background: var(--hover); border-radius: 4px; } }
+
 /* lists */
 .typed ul, .typed ol { list-style: revert; padding: 0 0 0 26px; }
 .typed ul ul { list-style-type: circle; } .typed ul ul ul { list-style-type: square; }
@@ -116,7 +132,7 @@
 .drop-line { position: absolute; z-index: 4; height: 3px; margin-top: -1.5px; border-radius: 2px; background: var(--blue); pointer-events: none; }
 .blocks { width: 284px; overflow-y: auto; overscroll-behavior: contain; }
 .blocks button { min-height: 40px; } .blocks button.on { background: var(--hover); }
-.blocks span { flex: 1; } .blocks kbd { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--faint); }
+.blocks span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .blocks small { flex: 0 1 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .blocks kbd { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--faint); }
 .blocks .quiet { padding: 8px 12px; }
 
 @media (max-width: 700px) { .text-body { padding: 28px 20px 45vh 40px; } .text-title { font-size: 31px; } }

@@ -2,8 +2,9 @@
 // pictures, links between pages, and pages inside pages.
 import { unzipSync } from 'fflate';
 import { pictureRec, pictureType, recordFor, textFor } from '../data/docs';
-import { addPages, lastInk } from '../data/library';
+import { addPages, getItem, lastInk } from '../data/library';
 import { newId, type DocJson, type DocRec, type FileRec, type Item, type TextRec } from '../data/types';
+import { byName as inLibrary, enliven, hrefOf, nameNow } from './links';
 import { parseMarkdown } from './markdown';
 import { schema } from './schema';
 
@@ -36,6 +37,23 @@ export function titled(doc: DocJson, file: string): { title: string; doc: DocJso
   return { title: first.content.map(c => c.text).join(''), doc: { ...doc, content: rest.length ? rest : [{ type: 'paragraph' }] } };
 }
 
+/** Links as Obsidian writes them: [[Name]], [[folder/Name#Heading]] and [[Name|other words]]. */
+const WIKI = /(?<!!)\[\[([^[\]|#\n]+)(?:#[^[\]|\n]*)?(?:\|([^[\]\n]+))?\]\]/g;
+/** Makes links of [[Name]] in one piece of text, when `find` knows the name. Others stay as they are written. */
+function wiki(node: DocJson, find: (name: string) => { href: string; name: string } | null): DocJson[] {
+  const text = node.text!, out: DocJson[] = [];
+  let at = 0;
+  for (const x of text.matchAll(WIKI)) {
+    const to = find(x[1].trim());
+    if (!to) continue;
+    if (x.index > at) out.push({ ...node, text: text.slice(at, x.index) });
+    const words = x[2]?.trim();
+    out.push({ ...node, text: words || to.name, marks: [{ type: 'link', attrs: { href: to.href, title: words && words !== to.name ? '' : to.name } }, ...node.marks ?? []] });
+    at = x.index + x[0].length;
+  }
+  return at ? at < text.length ? [...out, { ...node, text: text.slice(at) }] : out : [node];
+}
+
 /** Adds the files as pages. Gives what was made, topmost first. Throws when nothing in them can be used. */
 export async function importFiles(files: File[], parent: string | null, progress: (done: number, all: number) => void = () => {}): Promise<Item[]> {
   const all = new Map<string, Uint8Array>();
@@ -64,6 +82,8 @@ export async function importFiles(files: File[], parent: string | null, progress
   // A folder can't be inside a page, so it goes to the nearest place that can hold it.
   const insidePage = (folder: string): string | null => { const id = owner(folder); return id && ([...ids.values()] as string[]).includes(id) ? insidePage(folderOf(folder.replace(/\/$/, ''))) : id; };
 
+  /** The page that a page of this import goes into. */
+  const inside = (id: string) => { const path = pages.find(p => ids.get(p) === id); return path === undefined ? null : owner(folderOf(path)); };
   const picture = async (from: string, src: string) => {
     if (/^data:image\//i.test(src)) { try { const blob = await (await fetch(src)).blob(), rec = await pictureRec(blob, 'Picture'); if (rec) { pictures.set(rec.id, rec); return `file:${rec.id}`; } } catch { /* kept as it is */ } return src; }
     if (/^[a-z][\w+.-]*:|^\/\//i.test(src)) return src;
@@ -77,26 +97,43 @@ export async function importFiles(files: File[], parent: string | null, progress
     const path = resolve(from, href), found = ids.has(path) ? path : byName.get(nameIn(path).toLowerCase());
     return found ? ids.get(found) ?? null : null;
   };
-  const made: { item: Item; doc: DocRec; text: TextRec }[] = [];
+  // All names first, because a link shows the name of the page it goes to.
+  const read = new Map<string, { title: string; doc: DocJson }>(), named = new Map<string, string>(), titles = new Map<string, string>();
   for (const [i, path] of pages.entries()) {
-    progress(i, pages.length);
+    progress(Math.floor(i / 2), pages.length);
     if (i % 5 === 4) await new Promise(r => setTimeout(r));   // let the screen update
     const { title, doc } = titled(parseMarkdown(words(all.get(path)!)).toJSON() as DocJson, plainName(path)), id = ids.get(path)!;
+    read.set(path, { title: title.trim(), doc }); titles.set(id, title.trim() || 'Untitled');
+    if (!named.has(title.trim().toLowerCase())) named.set(title.trim().toLowerCase(), id);
+  }
+  for (const path of [...pages].reverse()) named.set(plainName(path).toLowerCase(), ids.get(path)!);   // the name of the file goes before the name inside it
+  const byTitle = (name: string) => {
+    const id = named.get(nameIn(name).replace(/\.md$/i, '').toLowerCase()) ?? named.get(name.toLowerCase()), here = id ? undefined : inLibrary(name);
+    return id ? { href: `#/page/${id}`, name: titles.get(id)! } : here ? { href: hrefOf(here), name: nameNow(here) } : null;
+  };
+  const nameOf = (id: string) => titles.get(id) ?? getItem(id)?.title;
+  const made: { item: Item; doc: DocRec; text: TextRec }[] = [];
+  for (const [i, path] of pages.entries()) {
+    progress(Math.floor((pages.length + i) / 2), pages.length);
+    if (i % 5 === 4) await new Promise(r => setTimeout(r));
+    const { title, doc } = read.get(path)!, id = ids.get(path)!, at = owner(folderOf(path));
     const connect = async (node: DocJson): Promise<DocJson> => {
+      if (node.type === 'code_block' || node.type === 'raw') return node;
       if (node.type === 'image') { const src = await picture(path, node.attrs!.src as string); return src === node.attrs!.src ? node : { ...node, attrs: { ...node.attrs, src, html: null } }; }
       const only = node.type === 'paragraph' && node.content?.length === 1 ? node.content[0] : null, target = only?.marks?.length === 1 && only.marks[0].type === 'link' ? pageAt(path, only.marks[0].attrs!.href as string) : null;
-      if (target && target !== id) return { type: 'page', attrs: { id: target } };
+      // Alone on its line, a link to a page inside this one is that page, shown here. Other links stay links.
+      if (target && inside(target) === id) return { type: 'page', attrs: { id: target } };
       return {
         ...node,
         ...(node.marks && { marks: node.marks.map(m => { const to = m.type === 'link' ? pageAt(path, m.attrs!.href as string) : null; return to ? { ...m, attrs: { ...m.attrs, href: `#/page/${to}` } } : m; }) }),
-        ...(node.content && { content: await Promise.all(node.content.map(connect)) }),
+        ...(node.content && { content: (await Promise.all(node.content.map(connect))).flatMap(c => c.type === 'text' && c.text!.includes('[[') && !c.marks?.some(m => m.type === 'link' || m.type === 'code' || m.type === 'html') ? wiki(c, byTitle) : [c]) }),
       };
     };
-    const done = await connect(doc);
+    const done = enliven(await connect(doc), t => nameOf(t.id));
     // Page links can't stand everywhere, for example in a table.
     let safe = done;
     try { schema.nodeFromJSON(done).check(); } catch { safe = doc; }
-    const item: Item = { id, kind: 'page', parent: owner(folderOf(path)), title: title.trim(), order: now + 1000 + i, created: now, updated: now, trashed: null, ink: lastInk() };
+    const item: Item = { id, kind: 'page', parent: at, title, order: now + 1000 + i, created: now, updated: now, trashed: null, ink: lastInk() };
     made.push({ item, doc: recordFor(id, safe), text: textFor(id, safe) });
   }
   progress(pages.length, pages.length);
