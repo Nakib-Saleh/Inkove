@@ -1,5 +1,5 @@
 import { Ellipsis, FileUp, Folder as FolderIcon, FolderPlus, NotebookPen, RotateCcw, SquarePen, Table2, Trash2 } from 'lucide-react';
-import { childrenOf, destroy, getItem, inTrash, restore, trail, useItems, useShelf, withContents } from '../data/library';
+import { baseOf, childrenOf, destroy, getItem, inTrash, restore, trail, useItems, useShelf, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { link } from '../route';
 import { anchorOf, confirm, count, IconButton, notify, when } from './bits';
@@ -76,7 +76,7 @@ export function Trash() {
       {gone.length ? <ul className="rows">{gone.map(i => (
         <li key={i.id}>
           <ItemIcon item={i} size={19} />
-          <span>{nameOf(i)}<small>Deleted {when(i.trashed!).toLowerCase()}</small></span>
+          <span>{nameOf(i)}<small>{baseOf(i) && `In "${nameOf(baseOf(i)!)}". `}Deleted {when(i.trashed!).toLowerCase()}</small></span>
           <button className="plain" onClick={() => { restore(i.id); notify(`"${nameOf(i)}" restored`); }}><RotateCcw size={16} strokeWidth={1.75} />Restore</button>
           <IconButton icon={Trash2} size={18} label={`Delete ${nameOf(i)} forever`} onClick={() => void remove([i])} />
         </li>))}</ul>

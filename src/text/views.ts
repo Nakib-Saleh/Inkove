@@ -163,7 +163,7 @@ class PageLink implements NodeView {
   private showBase(on: boolean, id: string, page: string) {
     if (on === !!this.base) return;
     if (!on) { this.base!.end(); this.base = null; }
-    this.dom.classList.toggle('base-block', on);
+    this.dom.classList.toggle('base-block', on); this.dom.classList.toggle('page-link', !on);
     if (!on) { this.dom.setAttribute('role', 'link'); return; }
     this.dom.removeAttribute('role');
     let gone = false, unmount = () => {};

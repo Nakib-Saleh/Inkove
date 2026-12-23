@@ -42,7 +42,7 @@ export function Calendar({ base, view, fields, shown, rows, reading, scroller, o
   return (
     <div className="base-calendar" ref={el => { root.current = el; return steady(el); }}>
       <div className="base-month"><b aria-live="polite">{monthName(month)}</b><span className="grow" />
-        {never.length > 0 && <button className="line-button" onClick={e => { if (day) setDay(null); else open(NEVER, e.currentTarget); }}>{never.length} without a date</button>}
+        {never.length > 0 && <button className="line-button undated" onClick={e => { if (day) setDay(null); else open(NEVER, e.currentTarget); }}>{never.length} without a date</button>}
         <IconButton icon={ChevronLeft} size={19} label="Previous month" onClick={() => setMonth(addMonths(month, -1))} /><button className="line-button" onClick={() => setMonth(today())}>Today</button><IconButton icon={ChevronRight} size={19} label="Next month" onClick={() => setMonth(addMonths(month, 1))} />
       </div>
       <div className="base-week" aria-hidden>{weekNames().map(d => <i key={d}>{d}</i>)}</div>

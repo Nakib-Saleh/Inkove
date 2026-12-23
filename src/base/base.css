@@ -25,8 +25,8 @@
 .base-small .base-name b, .base-small .base-name .type-box { font-size: 20px; letter-spacing: -.01em; text-overflow: ellipsis; }
 
 /* inside a page */
-.typed .page-link.base-block { display: block; margin: 12px 0 18px; padding: 0; border-radius: 0; font-weight: 400; cursor: default; background: none; }
-.typed .page-link.base-block > svg, .typed .page-link.base-block > span { display: none; }
+.typed .base-block { margin: 12px 0 18px; }
+.base-block > svg, .base-block > span { display: none; }
 .typed .base-block.ProseMirror-selectednode { outline-offset: 8px; }
 .typed .base a { text-decoration: none; }
 .base-small { --l: 50px; --r: 50px; }
@@ -50,6 +50,7 @@
 /* table */
 .base-table { width: var(--w); margin-left: calc(-1 * min(34px, var(--pad))); outline: none; }
 .base-small .base-table { margin-left: -34px; }
+.base-small .base-row .c0 { left: calc(-1 * var(--l)); }   /* the room beside it counts as inside of what scrolls */
 .base-row { display: grid; grid-template-columns: var(--cols); width: var(--w); height: 40px; border-bottom: 1px solid var(--line); }
 .base-rows { position: relative; }
 .base-rows > .base-row { position: absolute; left: 0; top: 0; contain: layout style; }
@@ -64,7 +65,8 @@
 .base-rows .c0.sel { box-shadow: none; }
 .base-rows .c0.sel::before, .base-new.open .c0::before { content: ''; position: absolute; inset: 0 0 0 34px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--blue); pointer-events: none; }
 .base-head { position: sticky; top: 0; z-index: 3; background: var(--bg); -webkit-touch-callout: none; }
-.base-head > [data-head] { position: relative; display: flex; }
+.base-head > [data-head] { display: flex; }
+.base-head > .base-hold { position: relative; }
 .base-head > .c0 { padding-left: 34px; }
 .base-head > .c0, .base-head > .base-more { height: 39px; }
 .base-head > [data-head] > button { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 39px; padding: 0 9px 0 6px; color: var(--soft); font-size: 14px; font-weight: 500; text-align: left; border-radius: 6px; }
@@ -170,7 +172,7 @@
 
 /* calendar */
 .base-month { display: flex; align-items: center; gap: 2px; min-height: 44px; }
-.base-month b { font-size: 17px; font-weight: 600; }
+.base-month b { font-size: 17px; font-weight: 600; white-space: nowrap; }
 .line-button { min-height: 40px; padding: 0 10px; border-radius: 8px; color: var(--soft); font-weight: 500; white-space: nowrap; }
 .base-week, .base-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .base-week i { padding: 2px 7px 5px; font-size: 13px; font-style: normal; text-align: right; color: var(--faint); }
@@ -188,7 +190,7 @@
 .base-chip.base-carried { background: color-mix(in srgb, rgb(var(--t)) 22%, var(--float)); font-size: 13.5px; }
 .day-list .base-chip { min-height: 38px; font-size: 15px; margin: 3px 2px; }
 @media (hover: hover) { .base-day:hover { background: var(--hover); } }
-@container base (max-width: 620px) { .base-days { grid-auto-rows: minmax(88px, auto); } .base-day { padding: 2px 2px 4px; } .base-chip { padding: 0 4px; font-size: 12px; } .base-chip .cut { text-overflow: clip; } .base-week i { text-align: center; padding: 2px 0 4px; } }
+@container base (max-width: 620px) { .base-month { flex-wrap: wrap; } .base-month .undated { order: 1; margin-left: -10px; } .base-days { grid-auto-rows: minmax(88px, auto); } .base-day { padding: 2px 2px 4px; } .base-chip { padding: 0 4px; font-size: 12px; } .base-chip .cut { text-overflow: clip; } .base-week i { text-align: center; padding: 2px 0 4px; } }
 
 /* the details of a row, on top of its page */
 .base-details { margin: 2px 0 20px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -213,6 +215,7 @@
   .base-full > .base-top { padding-top: 14px; }
   .base-full .base-name .type-box { font-size: 28px; }
   .base-bar { flex-wrap: wrap; } .base-bar > .grow { display: none; } .base-tabs { max-width: 100%; } .base-tools { width: 100%; } .base-tools .solid { margin-left: auto; }
+  .base-small .base-month { flex-wrap: wrap; } .base-small .undated { order: 1; margin-left: -10px; }
   .detail-name { width: 132px; }
   .base-group { width: 244px; }
 }

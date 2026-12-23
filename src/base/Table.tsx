@@ -52,7 +52,7 @@ export function Table({ base, view, fields, shown, rows, reading, scroller, hold
   const [menu, setMenu] = useState<{ field: Field; anchor: Anchor } | null>(null), [more, setMore] = useState<Anchor | null>(null), [drop, setDrop] = useState<number | null>(null);
   const near = useNear(body, scroller, rows.length);
   const setEdit = (e: Edit | null) => { hold(!!e); setEditing(e); };
-  const widths = cols.map(widthOf), total = SIDE + widths.reduce((a, b) => a + b, 0) + (reading ? 0 : 44);
+  const small = scroller.clientWidth < 620, widths = cols.map((f, i) => i || !small ? widthOf(f) : Math.min(180, widthOf(f))), total = SIDE + widths.reduce((a, b) => a + b, 0) + (reading ? 0 : 44);
   const template = (w: number[]) => `${SIDE + w[0]}px ${w.slice(1).map(x => `${x}px`).join(' ')} ${reading ? '' : '44px'}`;
 
   /** Scrolls so that a cell can be seen, clear of the heading and of the names on the left. */
