@@ -66,13 +66,14 @@ export async function toNotebook(editor: PageEditor, owner: string, sketch: stri
   const { view } = editor, find = () => { let at = -1; view.state.doc.descendants((c, pos) => { if (c.type === n.ink && c.attrs.id === sketch) at = pos; return !c.isTextblock; }); return at; };
   const was = find(), node = was < 0 ? null : view.state.doc.nodeAt(was)!, old = (node?.attrs.strokes ?? []) as StrokeRec[], dom = was < 0 ? null : view.nodeDOM(was) as HTMLElement | null;
   if (!node || !dom) return null;
-  const col = (dom.parentElement ?? view.dom).clientWidth || dom.clientWidth, b = boxOf(old) ?? { x0: 0, y0: 0, x1: 240, y1: 120 }, small = !!node.attrs.small, edge = 8 * (b.x1 - b.x0) / Math.max(1, dom.clientWidth - 16);
+  const col = (dom.parentElement ?? view.dom).clientWidth || dom.clientWidth, b = boxOf(old) ?? { x0: 0, y0: 0, x1: 240, y1: 120 }, small = !!node.attrs.small, zoom = (b.x1 - b.x0) / Math.max(1, dom.clientWidth - 16), edge = 8 * zoom;
   // In the text a sketch has no paper of its own: what is seen is as wide as the text, or for a small picture as wide as what is on it.
-  const seen = small ? { x0: b.x0 - edge, y0: b.y0 - edge, x1: b.x1 + edge, y1: b.y1 + edge }
+  // Such a picture hangs out 8 px to the left, and a window doesn't: it has less room there instead, so that the ink stays where it is.
+  const seen = small ? { x0: b.x0 - EDGE * zoom, y0: b.y0 - edge, x1: b.x1 + edge, y1: b.y1 + edge }
     : { x0: Math.min(0, b.x0 - EDGE), y0: Math.min(GAP, b.y0 - EDGE), x1: Math.max(dom.clientWidth || col, b.x1 + EDGE), y1: Math.max((node.attrs.h as number) - GAP, b.y1 + EDGE) };
   const w = Math.max(A4.w, Math.ceil(seen.x1 - seen.x0)), dx = Math.max(0, Math.round((w - (seen.x1 - seen.x0)) / 2)) - seen.x0, dy = 40 - seen.y0, base = Date.now();
   const strokes = old.map((s, i): StrokeRec => ({ ...s, id: newId(), page: '', order: base + i, pts: moved(s.pts, dx, dy) }));
-  const area = { x0: seen.x0 + dx, y0: seen.y0 + dy, x1: seen.x1 + dx, y1: seen.y1 + dy }, wide = small ? dom.getBoundingClientRect().width / col * 100 : undefined;
+  const area = { x0: seen.x0 + dx, y0: seen.y0 + dy, x1: seen.x1 + dx, y1: seen.y1 + dy }, wide = small ? (dom.getBoundingClientRect().width - 8 + EDGE) / col * 100 : undefined;
   const made = await makePage(owner, strokes, { w, h: Math.max(A4.h, Math.ceil(area.y1) + 40), paper: { pattern: 'blank', color: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'white' } });
   if (!made) return oops;
   // Its page is on the screen at once when its ink is there already.

@@ -1199,11 +1199,11 @@ export class InkLayer {
   }
   /** The pop-up tells where its paper is, or that it is gone. */
   paper(el: HTMLElement | null) { this.padEl = el; if (!el) this.padId = null; this.render(); }
-  /** Where the picture of the open sketch is on the page. */
   /** The sketch that is open in the pad. */
   get sketch() { return this.padId; }
   /** The block of handwriting that all chosen strokes are in. */
   get chosenBlock() { const [g, ...more] = this.groups(); return g?.a.kind === 'block' && !more.length ? g.a.key : null; }
+  /** Where the picture of the open sketch is on the page. */
   picture() { return this.padId ? this.scroller.querySelector<HTMLElement>(`.ink-block.small[data-id="${this.padId}"]`) : null; }
   get hasSketch() { return this.blockOf(this.padId) >= 0; }
   /** Puts the open sketch in the text at its full size. */

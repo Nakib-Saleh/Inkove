@@ -64,7 +64,7 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
         { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) },
         { label: 'Import files here', icon: FileUp, run: () => pickFiles(item.id) },
         { label: 'New folder inside', icon: FolderPlus, run: () => void newItem('folder', item.id) }, null,
-      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate, { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) }, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
+      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate, { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) }, { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) }, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
       ...(item.template ? [] : [{ label: 'Move to…', icon: ArrowRightLeft, run: onMove }]),
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),

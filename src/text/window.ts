@@ -180,7 +180,7 @@ export class WindowView {
     this.named();
     if (page === was) return;
     this.tell('');
-    this.paper.style.background = PAPER[page.paper.color].page;
+    this.paper.style.background = PAPER[page.paper.color].page; this.paper.classList.toggle('on-dark', page.paper.color === 'dark');
     this.shape();
     if (was && this.k && was.w === page.w && was.h === page.h && was.slide === page.slide) this.again(); else { this.longer = !!was && was.w === page.w && was.paper === page.paper && !page.slide; if (!this.longer) this.wide = 0; this.settle(); }
     if (!was) { this.text(new Set([page.id])); this.hub.outside.ready(); }
@@ -188,7 +188,7 @@ export class WindowView {
   private missing() {
     const item = this.doc && getItem(this.doc.id);
     this.page = null; this.clear(); this.shape();
-    this.paper.style.background = '';
+    this.paper.style.background = ''; this.paper.classList.remove('on-dark');
     this.tell(item && inTrash(item) ? `"${item.title || 'Untitled'}" is in the trash. This shows again when you restore it.` : 'This handwriting page was deleted, or is not on this device yet.');
   }
   private tell(text: string) { this.note.textContent = text; this.dom.classList.toggle('gone', !!text); this.name.hidden = !!text; }

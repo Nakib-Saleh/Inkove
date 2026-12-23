@@ -15,9 +15,13 @@
 .window-bar button::before { content: ''; position: absolute; z-index: -1; inset: 7px 4px; border-radius: 13px; background: rgba(255, 255, 255, .78); box-shadow: 0 0 0 1px rgba(0, 0, 0, .07); }
 .window-bar .window-name::before { right: 0; border-radius: 13px 0 0 13px; }
 .window-bar .window-name + .window-more::before { left: 8px; border-radius: 0 13px 13px 0; }
+/* On dark paper, in both themes. */
+.on-dark .window-bar button { color: #b5b2ab; }
+.on-dark .window-bar button::before { background: rgba(44, 45, 48, .82); box-shadow: 0 0 0 1px rgba(255, 255, 255, .09); }
 /* In a small window there is only room for the menu, which opens the notebook too. */
 @container (max-width: 250px) { .window-name { display: none; } .window-bar .window-more { margin-left: 0; } .window-bar .window-name + .window-more::before { left: 4px; border-radius: 13px; } }
 .window.gone .window-bar button { color: var(--soft); }
 .window.gone .window-bar { top: 8px; right: 4px; }
 .window.gone .window-bar button::before { background: var(--bg); }
-.typed .window.ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
+/* Not while the pen is used: then the text has no cursor. */
+.typed.ProseMirror-focused .window.ProseMirror-selectednode { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
