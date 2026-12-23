@@ -93,6 +93,8 @@ export interface StrokeRec {
   fill?: string;
   /** Where a tap on it goes: `#/notebook/<id>/<page>`, `#/page/<id>` or a web address. */
   link?: string;
+  /** Only in memory, never stored with the ink: typed text chosen together with it. See `ink/typed.ts`. */
+  typed?: BoxRec;
 }
 export type Shape = 'line' | 'arrow' | 'ellipse' | 'polygon';
 

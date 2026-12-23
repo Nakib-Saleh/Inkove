@@ -2,7 +2,8 @@
 import { Ink } from '../ink/ink';
 import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
-import { pagesOf, save, strokesOf } from './db';
+import { isTyped, typedInk, boxOf } from '../ink/typed';
+import { boxesOn, pagesOf, save, strokesOf } from './db';
 import { getItem, rememberPaper, rememberSize, update } from './library';
 import { A4, newId, sheetOf, type PageRec, type Paper, type StrokeRec } from './types';
 import type { Applied } from '../sync/store';
@@ -40,11 +41,20 @@ export class Notebook {
   /** Called when pages or the undo list change. */
   readonly onChange = new Set<() => void>();
   version = 0;
+  /** Typed text on all pages, by id. There is little of it, so it stays in memory once it has been read. */
+  private boxes = new Map<string, Ink>();
+  /** Resolves once the typed text has been read. */
+  readonly typedReady: Promise<void>;
+  /** Called with the pages where typed text changed. */
+  readonly onTyped = new Set<(pages: Set<string>) => void>();
+  /** Puts the change from `base` to `mine` on top of what another device made of it. Set while typed text is shown. */
+  mergeTyped: ((base: Ink, mine: Ink, theirs: Ink) => Ink) | null = null;
+  /** Typed text that was taken away by undo after another device had changed it. */
+  private lost = new Map<string, Ink>();
 
-  private constructor(readonly id: string) {}
+  private constructor(readonly id: string, pages: PageRec[]) { this.pages = pages; this.typedReady = this.readTyped(); }
   static async open(id: string) {
-    const n = new Notebook(id);
-    n.pages = await pagesOf(id);
+    const n = new Notebook(id, await pagesOf(id));
     if (!n.pages.length) {   // should not happen, but a notebook must never be unusable
       const page: PageRec = { id: newId(), notebook: id, order: 1, ...(getItem(id)?.size ?? A4), paper: n.paper };
       n.pages = [page];
@@ -77,10 +87,49 @@ export class Notebook {
   keepOnly(pages: Set<string>) {
     for (const id of this.inks.keys()) if (!pages.has(id)) this.inks.delete(id);
   }
+  /* ---------- typed text ---------- */
+  private async readTyped() {
+    const found = (await boxesOn(this.pages.map(p => p.id)).catch((error: unknown) => { console.error(error); return []; })).filter(b => !this.boxes.has(b.id));
+    if (!found.length) return;
+    for (const b of found) { this.boxes.set(b.id, typedInk(b)); this.order = Math.max(this.order, b.order); }
+    this.tellTyped(found.map(b => b.page));
+  }
+  private tellTyped(pages: Iterable<string>) { const all = new Set(pages); if (all.size) this.onTyped.forEach(f => f(all)); }
+  get hasTyped() { return this.boxes.size > 0; }
+  box(id: string) { return this.boxes.get(id); }
+  /** The typed text on a page, in the order it was made. */
+  typed(page: string) { const out: Ink[] = []; for (const i of this.boxes.values()) if (i.rec.page === page) out.push(i); return out.sort((a, b) => a.rec.order - b.rec.order); }
+  /** Everything on a page that can be chosen. */
+  things(page: string) { const inks = this.inks.get(page) ?? [], typed = this.boxes.size ? this.typed(page) : []; return typed.length ? inks.concat(typed) : inks; }
+  /** Saves what is being typed, which is not a step to undo yet. `now` is null while nothing is in the box. */
+  type(id: string, now: Ink | null) {
+    const page = (now ?? this.boxes.get(id))?.rec.page;
+    if (!page) return;
+    if (now) this.boxes.set(id, now); else this.boxes.delete(id);
+    if (now) this.roomFor(page, [now])?.(true);
+    this.storeTyped([id]);
+    this.touch(); this.tellTyped([page]);
+  }
+  private storeTyped(ids: string[]) {
+    void save(['boxes'], tx => { for (const id of ids) { const now = this.boxes.get(id); if (now) void tx.objectStore('boxes').put(boxOf(now)); else void tx.objectStore('boxes').delete(id); } });
+  }
+  private swapTyped(removed: Ink[], added: Ink[]) {
+    const next = new Map(added.map(i => [i.rec.id, i])), pages = new Set<string>([...removed, ...added].map(i => i.rec.page));
+    for (const old of removed) {
+      const { id } = old.rec, now = this.boxes.get(id), to = next.get(id);
+      if (now) pages.add(now.rec.page);
+      if (to && now && now !== old && this.mergeTyped) next.set(id, this.mergeTyped(old, to, now));
+      if (!to) { if (now && now !== old) this.lost.set(id, now); this.boxes.delete(id); }
+    }
+    for (const [id, i] of next) { this.boxes.set(id, (!this.boxes.has(id) && this.lost.get(id)) || i); this.lost.delete(id); }
+    this.tellTyped(pages);
+  }
+
   nextOrder() { return this.order = Math.max(this.order + 1, Date.now()); }
 
   /** Changes what is on the page without saving, for erasing while the pen is still moving. */
   swap(removed: Ink[], added: Ink[]) {
+    if (this.anyTyped(removed, added)) { this.swapTyped(removed.filter(typed), added.filter(typed)); removed = removed.filter(plain); added = added.filter(plain); }
     const gone = new Set(removed);
     for (const page of new Set([...removed, ...added].map(i => i.rec.page))) {
       const mine = added.filter(i => i.rec.page === page), lost = removed.filter(i => i.rec.page === page);
@@ -102,17 +151,23 @@ export class Notebook {
     }
   }
   private store(removed: Ink[], added: Ink[]) {
-    void save(['strokes'], tx => {
+    if (this.anyTyped(removed, added)) { this.storeTyped([...new Set([...removed, ...added].filter(typed).map(i => i.rec.id))]); removed = removed.filter(plain); added = added.filter(plain); }
+    if (removed.length || added.length) void save(['strokes'], tx => {
       for (const i of removed) void tx.objectStore('strokes').delete(i.rec.id);
       for (const i of added) void tx.objectStore('strokes').put(i.rec);
     });
     this.touch();
   }
+  private anyTyped(...lists: Ink[][]) { return lists.some(l => l.some(typed)); }
   /** Saves a change that is already on the page, and makes it undoable. */
   commit(removed: Ink[], added: Ink[]) {
     if (!removed.length && !added.length) return;
     this.store(removed, added);
-    const all = [...added, ...removed], page = all[0].rec.page, longer = added.length ? this.roomFor(page, added) : null;
+    this.step(removed, added);
+  }
+  /** Makes a change that is saved already undoable. `tall` is how long the page was before, when it has become longer meanwhile. */
+  step(removed: Ink[], added: Ink[], tall?: number) {
+    const all = [...added, ...removed], page = all[0].rec.page, longer = added.length ? this.roomFor(page, added, tall) : null;
     longer?.(true);
     this.remember({
       at: { page, box: all.filter(i => i.rec.page === page).map(i => i.box).reduce(join) },
@@ -121,19 +176,24 @@ export class Notebook {
     });
   }
   /** Makes a page that grows longer when these are near its end, and back again. Null when there is room enough. */
-  private roomFor(id: string, inks: Ink[]) {
+  private roomFor(id: string, inks: Ink[], from = this.page(id)?.h ?? 0) {
     const p = this.page(id);
     if (!p?.grows) return null;
-    const from = p.h, to = sheets(p, Math.max(...inks.map(i => i.rec.page === id ? i.box.y1 : 0)) + sheetOf(p) * NEAR_END);
+    const to = Math.max(from < p.h ? p.h : 0, sheets(p, Math.max(...inks.map(i => i.rec.page === id ? i.box.y1 : 0)) + sheetOf(p) * NEAR_END));
     if (to <= from + 1) return null;
     const tall = (h: number) => this.setPages(this.pages.map(q => q.id === id ? { ...q, sheet: sheetOf(q), h } : q));
     return (on: boolean) => {
       const now = this.page(id);
       // Something may have been written further down on another device.
-      if (now && (on ? now.h < to : now.h === to && !this.inks.get(id)?.some(i => i.box.y1 > from))) tall(on ? to : from);
+      if (now && (on ? now.h < to : now.h === to && !this.things(id).some(i => i.box.y1 > from))) tall(on ? to : from);
     };
   }
-  change(removed: Ink[], added: Ink[]) { this.swap(removed, added); this.commit(removed, added); }
+  change(removed: Ink[], added: Ink[]) {
+    // Typed text that is moved stays the same text, so that another device that is typing in it goes on.
+    const from = removed.filter(typed), to = added.filter(typed);
+    if (from.length === to.length) to.forEach((i, k) => { i.rec.id = from[k].rec.id; });
+    this.swap(removed, added); this.commit(removed, added);
+  }
 
   private remember(step: Step) {
     this.past.push(step);
@@ -158,7 +218,7 @@ export class Notebook {
     if (puts.length || gone.size) {
       const all = new Map(this.pages.map(p => [p.id, p]));
       for (const p of puts) all.set(p.id, p);
-      for (const id of gone) { all.delete(id); this.inks.delete(id); }
+      for (const id of gone) { all.delete(id); this.inks.delete(id); for (const b of this.typed(id)) this.boxes.delete(b.rec.id); }
       if (all.size) { this.pages = [...all.values()].sort((x, y) => x.order - y.order); this.changed(); }
     }
     const mine = new Set(this.pages.map(p => p.id)), byPage = new Map<string, { put: StrokeRec[]; gone: Set<string> }>();
@@ -166,6 +226,14 @@ export class Notebook {
     for (const s of a.strokes) if (mine.has(s.page)) of(s.page).put.push(s);
     for (const s of a.strokesGone) if (mine.has(s.page)) of(s.page).gone.add(s.id);
     for (const [page, change] of byPage) this.remoteInk(page, change.put, change.gone);
+    const boxes = new Set<string>();
+    for (const b of a.boxesGone) if (this.boxes.has(b.id)) { boxes.add(this.boxes.get(b.id)!.rec.page); this.boxes.delete(b.id); }
+    for (const b of a.boxes) {
+      const now = this.boxes.get(b.id);
+      if (now) boxes.add(now.rec.page);
+      if (mine.has(b.page)) { this.boxes.set(b.id, typedInk(b)); boxes.add(b.page); this.order = Math.max(this.order, b.order); } else this.boxes.delete(b.id);
+    }
+    this.tellTyped(boxes);
   }
   private remoteInk(page: string, put: StrokeRec[], gone: Set<string>) {
     const list = this.inks.get(page);
@@ -180,11 +248,11 @@ export class Notebook {
   private setPages(next: PageRec[], removed: PageRec[] = [], strokes: { put?: Ink[]; drop?: Ink[] } = {}) {
     const before = new Map(this.pages.map(p => [p.id, p])), changed = next.filter(p => before.get(p.id) !== p);
     this.pages = [...next].sort((a, b) => a.order - b.order);
-    void save(['pages', 'strokes'], tx => {
+    void save(['pages', 'strokes', 'boxes'], tx => {
       for (const p of changed) void tx.objectStore('pages').put(p);
       for (const p of removed) void tx.objectStore('pages').delete(p.id);
-      for (const i of strokes.put ?? []) void tx.objectStore('strokes').put(i.rec);
-      for (const i of strokes.drop ?? []) void tx.objectStore('strokes').delete(i.rec.id);
+      for (const i of strokes.put ?? []) if (typed(i)) void tx.objectStore('boxes').put(boxOf(i)); else void tx.objectStore('strokes').put(i.rec);
+      for (const i of strokes.drop ?? []) void tx.objectStore(typed(i) ? 'boxes' : 'strokes').delete(i.rec.id);
     });
     this.touch();
     this.changed();
@@ -200,17 +268,24 @@ export class Notebook {
     this.insert(page, []);
     return page;
   }
+  /** Everything on a page, also when it is not near the screen. */
+  private async all(id: string) { await this.typedReady; return [...await this.load(id), ...this.typed(id)]; }
+  private fill(page: string, all: Ink[]) {
+    this.inks.set(page, all.filter(plain));
+    for (const i of this.typed(page)) this.boxes.delete(i.rec.id);
+    for (const i of all) if (typed(i)) this.boxes.set(i.rec.id, i);
+  }
   async duplicatePage(id: string) {
-    const inks = await this.load(id), at = this.pages.findIndex(p => p.id === id);
+    const inks = await this.all(id), at = this.pages.findIndex(p => p.id === id);
     if (at < 0) return;
     const page = { ...this.pages[at], id: newId(), order: this.orderAfter(at) };
     this.insert(page, inks.map(i => new Ink({ ...i.rec, id: newId(), page: page.id })));
     return page;
   }
   private insert(page: PageRec, inks: Ink[]) {
-    const add = () => { this.inks.set(page.id, inks); this.setPages([...this.pages, page], [], { put: inks }); };
+    const add = () => { this.fill(page.id, inks); this.setPages([...this.pages, page], [], { put: inks }); };
     // Anything written on the page later has already been undone by the time this runs.
-    const take = () => this.setPages(this.pages.filter(p => p.id !== page.id), [page], { drop: inks });
+    const take = () => { this.fill(page.id, []); this.setPages(this.pages.filter(p => p.id !== page.id), [page], { drop: inks }); };
     add();
     this.remember({ undo: take, redo: add, at: { page: page.id } });
   }
@@ -218,17 +293,18 @@ export class Notebook {
   async deletePage(id: string) {
     const page = this.page(id);
     if (!page) return;
-    const inks = await this.load(id);
+    const inks = await this.all(id);
     const spare: PageRec | null = this.pages.length === 1 ? { ...page, id: newId(), slide: undefined, h: sheetOf(page) } : null;
     const remove = () => {
       if (spare) this.inks.set(spare.id, []);
       const rest = this.pages.filter(p => p.id !== id);
+      this.fill(id, []);
       this.setPages(spare ? [...rest, spare] : rest, [page], { drop: inks });
     };
     remove();
     this.remember({
       undo: () => {
-        this.inks.set(id, inks);
+        this.fill(id, inks);
         this.setPages([...this.pages.filter(p => p.id !== spare?.id), page], spare ? [spare] : [], { put: inks });
       },
       redo: remove,
@@ -278,8 +354,9 @@ export class Notebook {
   /** How far down each of these pages is written on, for the ones where that decides how long they are. */
   private async ends(ids: string[], all = false) {
     const out = new Map<string, number>();
+    await this.typedReady;
     for (const p of this.pages) if (ids.includes(p.id) && (all || p.sheet)) {
-      const inks = this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r));
+      const inks = [...this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r)), ...this.typed(p.id)];
       out.set(p.id, Math.max(0, ...inks.map(i => i.box.y1)));
     }
     return out;
@@ -292,9 +369,11 @@ export class Notebook {
     apply(next);
     this.remember({ undo: () => apply(p => old.get(p.id)!), redo: () => apply(next), at: { page: ids[0] } });
   }
-  /** Whether any of these pages has ink that is outside the paper, and so is hidden. */
+  /** Whether any of these pages has ink or typed text that is outside the paper, and so is hidden. */
   async hidesInk(ids: string[]) {
+    await this.typedReady;
     for (const p of this.pages) if (ids.includes(p.id)) {
+      if (this.typed(p.id).some(i => i.box.x0 + 40 > p.w || i.box.y1 > p.h + 8)) return true;
       const inks = this.inks.get(p.id) ?? (await strokesOf(p.id)).map(r => new Ink(r));
       if (inks.some(i => (i.box.x0 + i.box.x1) / 2 > p.w || (i.box.y0 + i.box.y1) / 2 > p.h)) return true;
     }
@@ -302,6 +381,7 @@ export class Notebook {
   }
 }
 
+const typed = (i: Ink) => isTyped(i.rec), plain = (i: Ink) => !isTyped(i.rec);
 /** How tall a page of whole sheets has to be to hold something that ends at `end`. */
 const sheets = (p: { h: number; sheet?: number }, end: number) => sheetOf(p) * Math.max(1, Math.min(MOST_SHEETS, Math.ceil(end / sheetOf(p))));
 /** A page in a new size. A page that grows gets as many sheets as its writing needs. */

@@ -179,6 +179,11 @@ export const strokesOf = async (page: string) =>
 /** The typed text on a notebook page. */
 export const boxesOf = async (page: string) =>
   (await (await database()).getAllFromIndex('boxes', 'page', page)).sort((a, b) => a.order - b.order);
+/** The typed text on all these pages. */
+export async function boxesOn(pages: string[]) {
+  const index = (await database()).transaction('boxes').store.index('page');
+  return (await Promise.all(pages.map(p => index.getAll(p)))).flat();
+}
 
 /** The stored files that a record shows, so that they are kept, synced and backed up with it. */
 export const filesOfPage = (p: PageRec) => [p.slide?.file, p.paper.file].filter(f => !!f) as string[];
