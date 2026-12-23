@@ -170,4 +170,14 @@ await c.js(`window.layer = null; location.hash = ${JSON.stringify(typed)}`); awa
 
 /* ---------- on dark paper, and narrow ---------- */
 await c.js(`document.documentElement.dataset.theme = 'dark'`); await sleep(200); await c.shot('study-dark.png');
+await c.js(`delete document.documentElement.dataset.theme; window.layer = null; document.querySelector('.tree a').click()`); await sleep(600);
+if (!await c.js('!!window.doc && !!document.querySelector(".tools")')) await c.click('New notebook'); await c.until('document.querySelector(".tools") && window.doc && window.surface && doc.ink(doc.pages[0].id)', 'a notebook again');
+const outside = sel => c.js(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.offsetParent).filter(e => { const r = e.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.width < 30 || r.height < 30; }).map(e => e.getAttribute('aria-label') ?? e.textContent).join()`);
+for (const [width, height] of [[820, 1180], [390, 780]]) {
+  await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false }); await sleep(400);
+  await c.click('More tools'); await sleep(80); await c.shot(`study-${width}-more.png`); let out = await outside('.menu button, .topbar button'); t.ok(`the menu of tools fits at ${width} px`, !out, out);
+  await c.click('Tape'); await sleep(80); await c.click('Tape'); await c.until(`document.querySelector('.options .sizes')`); await sleep(80); await c.shot(`study-${width}-tape.png`); out = await outside('.options .line, .options .tape-buttons button, .desk > .tape-buttons button'); t.ok(`and the options of the tape at ${width} px`, !out, out); await c.key('Escape');
+  await c.js(`doc.change([...doc.ink(doc.pages[0].id)], [])`); await pen('Ballpoint'); await c.draw(c.line(150, 420, 210, 460), 120); await sleep(80); await c.click('Select with lasso'); await around(130, 400, 230, 480);
+  await c.click('More actions'); await sleep(80); await c.shot(`study-${width}-selection.png`); out = await outside('.selbar button, .menu button'); t.ok(`and the bar of what is chosen at ${width} px`, !out && await c.js(`!!document.querySelector('.selbar')`), out); await c.key('Escape'); await c.key('Escape');
+}
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

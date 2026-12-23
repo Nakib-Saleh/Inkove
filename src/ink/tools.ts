@@ -60,7 +60,7 @@ export const SIZES: Record<Pen | 'eraser', number[]> = {
 };
 
 /** The thinnest and thickest that the slider goes. */
-export const RANGE: Record<Pen, [number, number]> = { ball: [0.5, 9], fountain: [0.6, 12], brush: [1, 30], pencil: [0.6, 14], marker: [4, 60], tape: [8, 60] };
+export const RANGE: Record<Pen, [number, number]> = { ball: [0.5, 9], fountain: [0.6, 12], brush: [1, 30], pencil: [0.6, 14], marker: [4, 60], tape: [8, 80] };
 export const PEN_NAMES: Record<Pen, string> = { ball: 'Ballpoint', fountain: 'Fountain pen', brush: 'Brush pen', pencil: 'Pencil', marker: 'Highlighter', tape: 'Tape' };
 export const MOST_FAVOURITES = 10, MOST_COLORS = 23;
 export const kindOf = (pen: Pen): Kind => pen === 'marker' || pen === 'tape' ? pen : 'ink';

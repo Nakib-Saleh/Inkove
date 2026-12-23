@@ -61,7 +61,7 @@ function smallShape(strokes: StrokeRec[]) {
 const heavy = new WeakMap<StrokeRec, StrokeRec>();
 function bolder(s: StrokeRec) {
   let b = heavy.get(s);
-  // Tape keeps its size, or it would show less of what it covers than there is.
+  // Tape keeps its size, so that it covers the same as on the page.
   if (!b) heavy.set(s, b = s.pen === 'tape' ? s : { ...s, size: s.size * 1.7, pts: s.pts.map((v, i) => i % 3 === 2 && s.pen !== 'marker' ? v * 1.7 : v) });
   return b;
 }
