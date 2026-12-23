@@ -42,6 +42,14 @@ await c.key('ArrowRight'); await c.key('Delete'); await sleep(60); await is('Del
 await c.key('z', 2); await sleep(80); await is('and that can be undone', says('Lab report 3', 'Status'), 'Doing');
 await at(cell('Problem set', 'Date')); await sleep(80); await c.click('Tomorrow'); await sleep(80);
 await is('a day is picked', c.js(`baseTest.rowsIn('${id}').find(r => r.title === 'Problem set')['p:' + baseTest.fieldsOf(baseTest.getItem('${id}')).find(f => f.kind === 'date').id]`), day(1));
+// Safari's own calendar for the date box has no Enter: a day is set there, and then a tap goes elsewhere.
+const dueNow = `baseTest.rowsIn('${id}').find(r => r.title === 'Problem set')['p:' + baseTest.fieldsOf(baseTest.getItem('${id}')).find(f => f.kind === 'date').id]`;
+const setDay = d => c.js(`{ const i = document.querySelector('.day-pop input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${d}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }`);
+await at(cell('Problem set', 'Date')); await sleep(80); await setDay(day(3)); await c.mouse('mousePressed', 900, 780); await c.mouse('mouseReleased', 900, 780); await sleep(80);
+await is('a day set in the date box is kept when you tap elsewhere', c.js(dueNow), day(3));
+await at(cell('Problem set', 'Date')); await sleep(80); await setDay(day(5)); await c.key('Escape'); await sleep(80);
+await is('and Escape leaves the day as it was', c.js(dueNow), day(3));
+await at(cell('Problem set', 'Date')); await sleep(80); await c.click('Tomorrow'); await sleep(80);
 await c.shot('base-1-table.png');
 
 /* ---------- columns ---------- */

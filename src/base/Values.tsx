@@ -84,7 +84,10 @@ export function writeTyped(base: string, row: Item, field: Field, text: string) 
 /* ---------- picking ---------- */
 /** The window for a choice, several choices or a day. */
 export function Picker({ base, row, field, first, keys, anchor, onClose }: { base: string; row: Item; field: Field; first?: string; keys?: boolean; anchor: Anchor; onClose: () => void }) {
-  if (field.kind === 'date') return <Popover anchor={anchor} onClose={onClose} className="base-pop day-pop" label={field.name}><DayPicker keys={keys} value={valueOf(row, field) as string | null} onPick={v => { setValue(base, row, field, v); onClose(); }} /></Popover>;
+  const typed = useRef('');
+  // Safari's own calendar for the date box has no Enter, so a whole date in it is also kept by a tap elsewhere.
+  const leave = (tap?: PointerEvent) => { if (tap && WHOLE.test(typed.current)) setValue(base, row, field, typed.current); onClose(); };
+  if (field.kind === 'date') return <Popover anchor={anchor} onClose={leave} className="base-pop day-pop" label={field.name}><DayPicker keys={keys} value={valueOf(row, field) as string | null} onType={v => { typed.current = v; }} onPick={v => { setValue(base, row, field, v); onClose(); }} /></Popover>;
   return <Popover anchor={anchor} onClose={onClose} className="base-pop" label={field.name}>
     <ChoicePicker base={base} field={field} first={first} keys={keys} value={valueOf(row, field)} onPick={v => { setValue(base, row, field, v); if (field.kind === 'choice') onClose(); }} />
   </Popover>;
@@ -133,12 +136,14 @@ export function ChoiceEdit({ base, field, choice, all, onBack }: { base: string;
 const weekNames = (() => { let names: string[] | null = null; return () => names ??= Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + firstDay() + i).toLocaleDateString(undefined, { weekday: 'short' })); })();
 export { weekNames };
 export const monthName = (month: string) => dateOf(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-export function DayPicker({ value, keys, onPick }: { value: string | null; keys?: boolean; onPick: (v: string | null) => void }) {
+/** A date with all of its year typed. */
+const WHOLE = /^[12]\d{3}-/;
+export function DayPicker({ value, keys, onType, onPick }: { value: string | null; keys?: boolean; onType: (v: string) => void; onPick: (v: string | null) => void }) {
   const [month, setMonth] = useState(value ?? today()), now = today(), input = useRef<HTMLInputElement>(null), typed = useRef(value ?? '');
   useEffect(() => { if (fine() || keys) input.current?.focus({ preventScroll: true }); }, []);
   return <>
     {/* It can be typed too. The browser shows the parts in the order that is usual here. */}
-    <input ref={input} className="find" type="date" aria-label="Date" defaultValue={value ?? ''} onChange={e => { typed.current = e.target.value; if (/^[12]\d{3}-/.test(typed.current)) setMonth(typed.current); }}
+    <input ref={input} className="find" type="date" aria-label="Date" defaultValue={value ?? ''} onChange={e => { onType(typed.current = e.target.value); if (WHOLE.test(typed.current)) setMonth(typed.current); }}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onPick(typed.current || null); } }} />
     <div className="day-head"><b>{monthName(month)}</b><IconButton icon={ChevronLeft} size={18} label="Previous month" onClick={() => setMonth(addMonths(month, -1))} /><IconButton icon={ChevronRight} size={18} label="Next month" onClick={() => setMonth(addMonths(month, 1))} /></div>
     <div className="days">{weekNames().map(d => <i key={d}>{d.slice(0, 2)}</i>)}{monthDays(month).map(d => <button key={d} aria-label={dateOf(d).toDateString()} aria-pressed={d === value} className={`${d.slice(0, 7) === month.slice(0, 7) ? '' : 'out'} ${d === now ? 'now' : ''}`} onClick={() => onPick(d)}>{Number(d.slice(8))}</button>)}</div>
