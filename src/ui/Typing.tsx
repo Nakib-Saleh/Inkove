@@ -21,7 +21,7 @@ const LIST = choices(() => {}, () => {}).flatMap(c => c.label === 'Page' ? [{ la
 export interface TextUndo { undo: () => boolean; redo: () => boolean }
 
 export default function Typing({ surface, doc, item, first, text, onUndo, onState }: {
-  surface: Surface; doc: Notebook; item: Item; first: TapAt | null; text: RefObject<TextUndo | null>; onUndo: () => void; onState: (now: Pick<EditorNow, 'canUndo' | 'canRedo'> | null) => void;
+  surface: Surface; doc: Notebook; item: Item; first: { at: TapAt; typed: () => string } | null; text: RefObject<TextUndo | null>; onUndo: () => void; onState: (now: Pick<EditorNow, 'canUndo' | 'canRedo'> | null) => void;
 }) {
   const root = useRef<HTMLDivElement>(null), layer = useRef<Boxes | null>(null), [on, setOn] = useState<TypingNow | null>(null), [plus, setPlus] = useState<Anchor | null>(null);
   // While an address is typed the text loses the focus, so what was selected is kept here.
@@ -38,7 +38,7 @@ export default function Typing({ surface, doc, item, first, text, onUndo, onStat
     const boxes = layer.current = new Boxes(surface, root.current!.parentElement!, doc, { tell: told, note: t => notify(t), undo: onUndo, openLink: (to, newTab) => openTarget(to, newTab, item.id) });
     text.current = boxes;
     if (import.meta.env.MODE !== 'production') Object.assign(window, { boxes });
-    if (first) boxes.tap(first);
+    if (first) { const typed = first.typed(); boxes.tap(first.at); boxes.catchUp(typed); }
     return () => { boxes.destroy(); layer.current = null; text.current = null; };
   }, [surface, doc]);
   const typing = !!on, writing = !!on?.now.math;
@@ -59,7 +59,7 @@ export default function Typing({ surface, doc, item, first, text, onUndo, onStat
   const now = on?.now, editor = on?.editor, bare = on && !now?.chosen && address === null && !now?.math && !now?.slash && !now?.link;
   return (
     <div className="typing-ui" ref={root}>
-      {bare && <div className="selbar" role="toolbar" aria-label="Text box" style={nextTo(on.rect, root.current, 108)} onMouseDown={e => e.preventDefault()}>
+      {bare && <div className="selbar" role="toolbar" aria-label="Text box" style={nextTo({ ...on.rect, h: on.rect.h + (!now?.table ? 0 : root.current!.clientWidth < 404 ? 84 : 44) }, root.current, 108)} onMouseDown={e => e.preventDefault()}>
         <button className="icon grip" aria-label="Move" title="Drag to move" onPointerDown={e => layer.current?.move(e.nativeEvent)}><Grip size={18} strokeWidth={1.75} /></button>
         <IconButton icon={Plus} label="Add to the page" pressed={!!plus} onClick={e => setPlus(plus ? null : anchorOf(e.currentTarget))} />
         <IconButton icon={CopyPlus} label="Duplicate" onClick={() => layer.current?.duplicate()} />

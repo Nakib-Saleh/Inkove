@@ -1,6 +1,6 @@
 // Typed text on notebook pages: clicking and tapping to type, moving, undo, and what else shows it.
 import { checks, open, sleep } from './chrome.mjs';
-const c = await open(process.argv[2]), t = checks('typing');
+const c = await open(process.argv[2], { width: 820, height: 1180 }), t = checks('typing');
 process.on('uncaughtException', async e => { console.log(e.stack ?? e.message); await c.shot('typing-error.png').catch(() => {}); t.done(c.errors); process.exit(1); });
 const still = () => c.until('!surface.motion && !surface.job && !surface.loose && !surface.detailDue && surface.view.s === surface.S && surface.shown().every(v => v.strips.some(s => s.canvas))', 'everything to settle', 9000);
 /** A place on a page, in page units, as a place in the window. */
@@ -45,6 +45,7 @@ await undo(); t.ok('then the second box', (await texts()).length === 1);
 await undo(); t.ok('then the first, as one step', (await texts()).length === 0 && !await c.js('doc.canUndo'));
 await c.key('y', 2); await c.key('y', 2); await c.key('y', 2); await c.key('y', 2); await sleep(100);
 t.ok('and redo brings all of it back', (await texts())[1] === 'A second thought more' && await c.js('doc.ink(doc.pages[0].id).length') === 1, JSON.stringify(await texts()));
+await press(500, 706); await sleep(300); await c.key('Home'); await c.type('Now: '); t.ok('Home goes to the start of the line', await c.js(`document.querySelector('.text-box.now .typed').textContent`) === 'Now: A second thought more', await c.js(`document.querySelector('.text-box.now .typed').textContent`)); await undo();
 await press(440, 706); await c.key('End'); await c.type(' x'); await undo();
 t.ok('while typing, undo works on the text first', await typing() && await c.js(`!document.querySelector('.text-box.now').textContent.includes(' x')`) && await c.js('doc.ink(doc.pages[0].id).length') === 1);
 await c.key('Escape'); const steps = await c.js('doc.past.length'); await press(440, 706); await c.key('Escape'); t.ok('looking into a box is no step', await c.js('doc.past.length') === steps);
@@ -64,11 +65,18 @@ await c.touchAt('touchStart', [sx, sy], [sx + 80, sy]); await sleep(50); await c
 t.ok('two fingers undo, and do not type', !await typing() && (await texts()).length === n0 - 1, `${(await texts()).length} ${n0}`);
 await c.key('y', 2); await sleep(60);
 await c.draw(c.line(sx, sy, sx + 60, sy), 100); await sleep(420); await tap(500, 640); t.ok('soon after the pen it may be the hand', !await typing()); await undo();
+// A hand that stays on the page while the pen pauses, and a finger of it that moves
+const put = (type, ...list) => c.send('Input.dispatchTouchEvent', { type, touchPoints: list.map(([id, x, y, r]) => ({ id, x, y, radiusX: r, radiusY: r })) });
+await c.draw(c.line(sx, sy + 60, sx + 60, sy + 60), 100); const palm = [7, sx + 160, sy + 160, 30], finger = [1, sx + 60, sy + 140, 9];
+await put('touchStart', palm); await sleep(1300); await put('touchStart', palm, finger); await sleep(50); await put('touchEnd', finger); await sleep(120);
+t.ok('nor does anything while a hand rests on the page', !await typing()); await put('touchEnd'); await sleep(150); t.ok('or when it lifts', !await typing());
+await sleep(1000); await put('touchStart', [7, sx + 160, sy + 160, 34]); await sleep(60); await put('touchEnd'); await sleep(120); t.ok('or taps', !await typing()); await undo();
 await c.click('Paper'); await sleep(1000); await tap(500, 640); t.ok('a tap that closes a menu does not type', !await typing() && !await c.js(`!!document.querySelector('.popover')`));
-await c.click('Lasso'); const [lx, ly] = await at(180, 780);
-await c.draw(u => [lx + 260 * (0.5 - 0.5 * Math.cos(u * 6.4)), ly + 60 * (0.5 + 0.5 * Math.sin(u * 6.4 - 1.57))], 300); await sleep(100);
+await c.click('Select with lasso');
+const loop = async (x, y, w, h) => { const [x0, y0] = await at(x, y), [x1, y1] = await at(x + w, y + h); await c.draw(u => [x0 + (x1 - x0) * (0.5 - 0.5 * Math.cos(u * 6.3)), y0 + (y1 - y0) * (0.5 + 0.5 * Math.sin(u * 6.3))], 300); await sleep(120); };
+await loop(130, 730, 340, 160); await sleep(100);
 t.ok('ink is chosen', await c.js('!!surface.selected')); await sleep(950); await tap(500, 560);
 t.ok('a tap while ink is chosen only lets go of it', !await typing() && !await c.js('!!surface.selected'));
-await tap(136, 382);
+await c.js(`document.querySelector('[aria-label="Pen"]')?.click()`);
 
 process.exit(await (async () => { const bad = t.done(c.errors); await c.close(); return bad ? 1 : 0; })());

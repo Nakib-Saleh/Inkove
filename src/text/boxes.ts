@@ -30,7 +30,10 @@ export interface BoxesOutside { tell: (now: TypingNow | null) => void; note: (te
 
 interface Sheet { el: HTMLDivElement; page: PageRec; stale: boolean; shown: Map<string, { ink: Ink; el: HTMLElement }> }
 /** The box that is being typed in. `began` is how it was when the current step began: null for a new one. `ink` is how it is saved now. */
-interface Session { id: string; page: PageRec; order: number; x: number; y: number; w: number; el: HTMLElement; editor: BoxEditor; began: Ink | null; ink: Ink | null; dirty: boolean; tall: number; size: ResizeObserver }
+interface Session { id: string; page: PageRec; order: number; x: number; y: number; w: number; el: HTMLElement; editor: BoxEditor; began: Ink | null; ink: Ink | null; dirty: boolean; tall: number; size: ResizeObserver;
+  /** How the text was, from both devices: one of these is what a change from the other device was made to. */
+  past: DocJson[];
+}
 
 const NARROW = 240, SIDE = 12;
 
@@ -184,6 +187,8 @@ export class Boxes implements TextLayer {
     this.start({ id: newId(), page, order: this.doc.nextOrder(), x: at, y: line, w }, null);
     this.on?.editor.focus();
   }
+  /** What was typed while the code for typing was still being loaded. */
+  catchUp(text: string) { if (text) this.on?.editor.enter(text); }
   private open(ink: Ink, at?: { cx: number; cy: number }) {
     const b = boxOf(ink), page = this.doc.page(b.page), sheet = this.sheets.get(b.page);
     if (!page) return;
@@ -209,7 +214,7 @@ export class Boxes implements TextLayer {
     el.append(edge);
     const size = new ResizeObserver(() => { this.grow(); this.tell(); });
     size.observe(el);
-    this.on = { ...s, el, editor, began: ink, ink, dirty: false, tall: s.page.h, size };
+    this.on = { ...s, el, editor, began: ink, ink, dirty: false, tall: s.page.h, size, past: ink ? [ink.rec.typed!.doc] : [] };
     this.tell();
   }
   /** Text near the end of a page that grows makes it longer while you type. */
@@ -252,10 +257,12 @@ export class Boxes implements TextLayer {
     else {
       const json = doc.toJSON() as DocJson, at = had && boxOf(had);
       s.ink = typedInk({ ...at, id: s.id, page: s.page.id, order: s.order, x: s.x, y: s.y, w: s.w, h: s.el.offsetHeight || at?.h || 34, doc: json, text: wordsOf(json) });
+      this.note(json);
     }
     if (s.ink || had) this.doc.type(s.id, s.ink);
     this.surface.wake();
   }
+  private note(doc: DocJson) { const { past } = this.on!; past.push(doc); if (past.length > 30) past.shift(); }
   /** What was typed so far becomes a step to undo. */
   private step() {
     const s = this.on;
@@ -301,10 +308,15 @@ export class Boxes implements TextLayer {
       s.ink = s.began = null; this.later();
       return;
     }
-    const base = s.ink?.rec.typed?.doc, b = boxOf(theirs), was = s.page.id;
+    // Both can save at the same moment. Then theirs was not made to what was saved here last, but to something before that.
+    const b = boxOf(theirs), was = s.page.id, base = closest(s.past, b.doc);
     const mine = s.editor.view.state.doc.toJSON() as DocJson, merge = (a: DocJson) => base ? mergePage({ doc: base, jots: [] }, { doc: a, jots: [] }, { doc: b.doc, jots: [] }).doc : b.doc;
-    const next = s.dirty ? merge(mine) : b.doc;
-    if (s.began) s.began = typedInk({ ...b, doc: merge(s.began.rec.typed!.doc) });   // undo only takes back what was typed here
+    const next = merge(mine);
+    this.note(b.doc);
+    s.dirty = keyOf(next) !== keyOf(b.doc);
+    // Undo only takes back what was typed here. In a new box, that is from now on: before, it takes back the box.
+    if (s.began) s.began = typedInk({ ...b, doc: merge(s.began.rec.typed!.doc) });
+    else if (s.ink) { this.doc.step([], [s.ink], s.tall); s.began = theirs; s.tall = s.page.h; }
     s.ink = theirs; s.x = b.x; s.y = b.y; s.w = b.w;
     const page = this.doc.page(b.page);
     if (page && b.page !== was) this.carry(page);
@@ -348,6 +360,7 @@ export class Boxes implements TextLayer {
       s.ink = s.began = typedInk({ ...boxOf(old), page: s.page.id, order: s.order, x: s.x, y: s.y, w: s.w, h: s.el.offsetHeight });
       this.doc.change([old], [s.ink]);
       s.tall = this.doc.page(s.page.id)?.h ?? s.tall;
+      s.editor.settle();
     }
     if (!s.editor.view.hasFocus()) s.editor.focus();
     this.tell();
@@ -361,7 +374,10 @@ export class Boxes implements TextLayer {
       if (this.on !== s || (x === s.x && y === s.y)) return;
       const r = s.el.getBoundingClientRect(), to = this.surface.placeAt(r.left + 4, r.top + 4), page = to?.page ?? s.page;
       if (to && page.id !== s.page.id) { x = to.x - 4 / this.surface.scale; y = to.y - 4 / this.surface.scale; }
-      this.put({ page, x: Math.max(0, Math.min(page.w - 60, x)), y: Math.min(onLine(page, y), Math.max(0, page.h - 30)) });
+      x = Math.max(0, Math.min(page.w - 60, x));
+      // Words that would be beside the paper go to the next line instead.
+      const over = x + s.w > page.w + 1;
+      this.put({ page, x, ...(over && { w: Math.max(60, page.w - x - SIDE) }), y: Math.min(onLine(page, y), Math.max(0, page.h - 30)) });
     });
   }
   private widen(e: PointerEvent) {
@@ -397,6 +413,20 @@ export class Boxes implements TextLayer {
   }
 }
 
+/** Which of these a text was most likely made from: the one that differs least from it, and the latest of those. */
+function closest(past: DocJson[], to: DocJson): DocJson | undefined {
+  const want = wordsOf(to);
+  let best: DocJson | undefined, least = Infinity;
+  for (const doc of past) {
+    const text = wordsOf(doc), most = Math.min(text.length, want.length);
+    let a = 0, b = 0;
+    while (a < most && text[a] === want[a]) a++;
+    while (b < most - a && text[text.length - 1 - b] === want[want.length - 1 - b]) b++;
+    const by = text.length + want.length - 2 * (a + b);
+    if (by <= least) { least = by; best = doc; }
+  }
+  return best;
+}
 /** The change from `base` to `mine`, on top of what another device made of it. */
 function merged(base: Ink, mine: Ink, theirs: Ink) {
   const b = boxOf(base), m = boxOf(mine), t = boxOf(theirs), of = (v: BoxRec) => ({ doc: v.doc, jots: [] });

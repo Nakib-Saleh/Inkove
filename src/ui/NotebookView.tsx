@@ -21,12 +21,13 @@ import { link, takeWords, useRoute, type Route } from '../route';
 
 const PaperMenu = lazy(() => import('./PaperMenu'));
 const Typing = lazy(() => import('./Typing'));
-/** iPadOS only opens its keyboard within a tap. So when typing still has to be loaded, a hidden field keeps the keyboard open for it. */
+/** iPadOS only opens its keyboard within a tap. So while typing still has to be loaded, a hidden field keeps the keyboard open, and what is typed already. */
 function holdKeyboard() {
   const field = Object.assign(document.createElement('textarea'), { ariaHidden: 'true' });
   field.style.cssText = 'position:fixed;left:0;top:30%;width:1px;height:1px;opacity:0;font-size:16px';
   document.body.append(field); field.focus({ preventScroll: true });
   field.onblur = () => field.remove();
+  return () => field.value;
 }
 /** The page that the address leads to. It is only followed once: later the notebook opens where you left it. */
 let followed: Route | null = null;
@@ -66,7 +67,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
   const [find, setFind] = useState(false), [exporting, setExporting] = useState(false), slides = doc.pages.some(p => p.slide);
   const [add] = useState(() => Object.assign(document.createElement('button'), { className: 'add-page' }));
   // Typed text. `typing` is set once there is some, or a tap asks for it, and `inText` while you type.
-  const [typing, setTyping] = useState<{ first: TapAt | null } | null>(null), [inText, setInText] = useState<{ canUndo: boolean; canRedo: boolean } | null>(null), text = useRef<TextUndo | null>(null);
+  const [typing, setTyping] = useState<{ first: { at: TapAt; typed: () => string } | null } | null>(null), [inText, setInText] = useState<{ canUndo: boolean; canRedo: boolean } | null>(null), text = useRef<TextUndo | null>(null);
   const [words] = useState(takeWords), route = useRoute(), findable = slides || doc.hasTyped;
   const undo = () => { if (!text.current?.undo()) surface.current?.reveal(doc.undo()); }, redo = () => { if (!text.current?.redo()) surface.current?.reveal(doc.redo()); };
   const reading = useReading(doc.id), [across, setAcross] = useState(isAcross);
@@ -88,7 +89,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     add.onclick = () => { doc.addPage(); s.goTo(doc.pages.length - 1); };
     doc.onChange.add(refresh);
     const typed = () => { if (doc.hasTyped && surface.current === s) { setTyping(t => t ?? { first: null }); refresh(); } };
-    s.onType = first => { if (!first.mouse) holdKeyboard(); setTyping({ first }); };
+    s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
     doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
     const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };

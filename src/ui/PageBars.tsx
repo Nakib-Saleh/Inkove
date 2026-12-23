@@ -79,7 +79,7 @@ export function TableBar({ table, body, editor }: { table: NonNullable<EditorNow
   useLayoutEffect(() => {
     // Below the table when that is on the screen, or else above it.
     const a = table.dom.getBoundingClientRect(), b = body.current!.getBoundingClientRect(), seen = body.current!.parentElement!.getBoundingClientRect();
-    const y = a.bottom + 52 < seen.bottom ? a.bottom + 7 : a.top - 46 > seen.top ? a.top - 44 : seen.bottom - 52, left = Math.max(0, a.left - b.left), top = y - b.top;
+    const y = a.bottom + 52 < seen.bottom ? a.bottom + 7 : a.top - 46 > seen.top ? a.top - 44 : seen.bottom - 52, left = Math.max(0, Math.min(a.left - b.left, b.width - 404)), top = y - b.top;
     setAt(old => old?.left === left && old.top === top ? old : { left, top });
   });
   const run = (c: Command) => () => editor.run(c);

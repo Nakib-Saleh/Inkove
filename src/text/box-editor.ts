@@ -3,7 +3,7 @@
 // that sticks to words) is left out: on paper everything around the text is ink.
 import { toggleMark } from 'prosemirror-commands';
 import { gapCursor } from 'prosemirror-gapcursor';
-import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
+import { closeHistory, history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { Fragment, Slice, type Mark, type Node } from 'prosemirror-model';
 import { EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command } from 'prosemirror-state';
@@ -53,6 +53,8 @@ export class BoxEditor implements Editing {
   private mathAt: number | null = null;
   private held = false;
   private stops: (() => void)[] = [];
+  /** How much of the history is from before the box was moved or got another width. Undo takes that back first, outside the text. */
+  private older = 0;
   /** Set by the / menu while it is open. True means the key was used. */
   slashKey: ((key: string) => boolean) | null = null;
 
@@ -81,7 +83,7 @@ export class BoxEditor implements Editing {
         const { selection } = view.state, command = (e.ctrlKey || e.metaKey) && !e.altKey, k = e.key.toLowerCase();
         if (this.slashNow() && this.slashKey && !e.isComposing && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) return this.slashKey(e.key);
         if (e.key === 'Escape' && !e.isComposing) { outside.leave(); return true; }
-        if (command && k === 'z' && !e.shiftKey && !undoDepth(view.state)) { outside.undo(); return true; }
+        if (command && k === 'z' && !e.shiftKey && !this.canUndo) { outside.undo(); return true; }
         if (command && k === 'm' && e.shiftKey) { this.addMath(); return true; }
         if (e.key === 'Enter' && selection instanceof NodeSelection && [n.math, n.math_block].includes(selection.node.type)) { this.editMath(selection.from); return true; }
         return false;
@@ -140,7 +142,7 @@ export class BoxEditor implements Editing {
     const table = isInTable(state) && focused ? around(selection instanceof CellSelection ? selection.$anchorCell : selection.$from, n.table) : null, tableDom = table && view.nodeDOM(table.pos), cell = table && around(selection.$from, n.table_cell, n.table_header);
     const marked = (name: string) => { let all = true, any = false; state.doc.nodesBetween(selection.from, selection.to, c => { if (c.isText) { any = true; if (!m[name].isInSet(c.marks)) all = false; } }); return any && all; };
     return {
-      canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0,
+      canUndo: this.canUndo, canRedo: redoDepth(state) > 0,
       slash: slash?.sign === '/' && focused ? { text: slash.text, rect: this.rectOf(slash.from, slash.to) } : null,
       link: slash && slash.sign !== '/' && focused ? { text: slash.text.replace(/\]$/, ''), sign: slash.sign, rect: this.rectOf(slash.from, slash.to) } : null,
       chosen: text ? { rect: this.rectOf(selection.from, selection.to), marks: Object.keys(m).filter(marked), href: link?.attrs.href as string | undefined ?? '' } : null,
@@ -158,7 +160,10 @@ export class BoxEditor implements Editing {
     if (at) tr.addMark(from, to, m.link.create({ href: homeHref(at) !== at ? homeHref(at) : /^([a-z][\w+.-]*:|#|\/)/i.test(at) ? at : `https://${at}` }));
     this.view.dispatch(tr); this.focus();
   }
-  undo() { if (!undoDepth(this.view.state)) return false; this.run(undo); return true; }
+  private get canUndo() { return undoDepth(this.view.state) > this.older; }
+  /** The box itself changed: what was typed until now is an older step than that. */
+  settle() { this.view.dispatch(closeHistory(this.view.state.tr)); this.older = undoDepth(this.view.state); }
+  undo() { if (!this.canUndo) return false; this.run(undo); return true; }
   redo() { if (!redoDepth(this.view.state)) return false; this.run(redo); return true; }
   /** Takes away the typed "/word" before running what was picked. */
   pickSlash(run: () => void) {
@@ -213,6 +218,15 @@ export class BoxEditor implements Editing {
     return false;
   }
 
+  /** Puts letters in as if they were typed just now, so that marks such as # work. */
+  enter(text: string) {
+    const { view } = this;
+    for (const letter of text) {
+      if (letter === '\n') { view.someProp('handleKeyDown', f => f(view, new KeyboardEvent('keydown', { key: 'Enter' }))); continue; }
+      const { from, to } = view.state.selection, usual = () => view.state.tr.insertText(letter);
+      if (!view.someProp('handleTextInput', f => f(view, from, to, letter, usual))) view.dispatch(usual());
+    }
+  }
   /** Puts the cursor where the finger or the mouse touched, or at the end. */
   cursorAt(x: number, y: number) {
     const { state } = this.view, at = this.view.posAtCoords({ left: x, top: y });

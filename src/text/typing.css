@@ -33,6 +33,7 @@
 .box-edge:active { background: none; }
 .typing-ui { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
 .typing-ui > * { pointer-events: auto; }
+.typing-ui .tablebar { max-width: 100%; flex-wrap: wrap; }
 .typing-ui .grip { cursor: grab; touch-action: none; }
 
 /* where text is laid out to be drawn on a canvas */
