@@ -4,8 +4,10 @@ import { tableOf, withDetails } from '../base/markdown';
 import { database, saved } from '../data/db';
 import { endingFor, filesOf } from '../data/docs';
 import { baseOf, childrenOf, allItems, getItem, withContents } from '../data/library';
-import type { DocRec, Item } from '../data/types';
+import { changeLinks } from '../data/links';
+import type { DocJson, DocRec, Item } from '../data/types';
 import { inkPng, withInk } from './ink-export';
+import { nameNow } from './links';
 import { writeMarkdown } from './markdown';
 import { schema } from './schema';
 
@@ -48,10 +50,16 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
       out[at] = [await inkPng(strokes), { level: 0 }]; pictures.set(at, at);
       return `file:${at}`;
     });
-    const text = writeMarkdown(withTitle(doc, page.title), {
+    // Links show the names that things have now. To a page that is in this export they go to its file. Others keep
+    // their address in Inkove, with the name as their title, so that they are links again when they come back.
+    const named = schema.nodeFromJSON(changeLinks(doc.toJSON() as DocJson, r => {
+      const to = getItem(r.target.id), text = to && nameNow(to), file = link(r.target.id);
+      return file ? { text, href: file, title: '' } : text ? { text, href: r.href, title: r.times ? text : '' } : null;
+    }));
+    const text = writeMarkdown(withTitle(named, page.title), {
       page: id => { const to = getItem(id); return to ? { title: to.title || 'Untitled', href: link(id) ?? `#/${to.kind}/${id}` } : null; },
       image: id => pictures.has(id) ? encodeURI(up + pictures.get(id)!) : `file:${id}`,
-    }).replace(/\]\(#\/(?:page|base)\/([\w-]+)\)/g, (all, id: string) => { const to = link(id); return to ? `](${to.replace(/[()]/g, '\\$&')})` : all; });
+    });
     const base = baseOf(page);
     out[path] = strToU8(base ? withDetails(text, page, base) : text);
   }

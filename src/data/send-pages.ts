@@ -1,6 +1,7 @@
 // Copying and moving pages to another notebook, with everything on them.
 import { boxesOf, pagesOf, save, saved, strokesOf, type Tx } from './db';
 import { addNotebook, getItem, update } from './library';
+import { changeLinks, targetOf } from './links';
 import type { Notebook } from './notebook';
 import { newId, type Item, type PageRec } from './types';
 
@@ -13,10 +14,10 @@ export async function copyPages(doc: Notebook, ids: string[], to: { id: string }
   const last = 'id' in to ? (await pagesOf(to.id)).at(-1)?.order ?? 0 : 0;
   const fill = (tx: Tx, notebook: string) => {
     // Links between the copied pages lead to the copies.
-    const link = (l: string) => { const [, at, , page] = l.split('/'); return at === 'notebook' && fresh.has(page) ? `#/notebook/${notebook}/${fresh.get(page)}` : l; };
+    const link = (l: string) => { const page = fresh.get(targetOf(l)?.page ?? ''); return page ? `#/notebook/${notebook}/${page}` : l; };
     pages.forEach((p, i) => void tx.objectStore('pages').put({ ...p, id: fresh.get(p.id)!, notebook, order: last + 1 + i }));
     for (const s of strokes) void tx.objectStore('strokes').put({ ...s, id: newId(), page: fresh.get(s.page)!, ...(s.link && { link: link(s.link) }) });
-    for (const b of boxes) void tx.objectStore('boxes').put({ ...b, id: newId(), page: fresh.get(b.page)! });
+    for (const b of boxes) void tx.objectStore('boxes').put({ ...b, id: newId(), page: fresh.get(b.page)!, doc: changeLinks(b.doc, r => ({ href: link(r.href), title: r.title })) });
   };
   const page = fresh.get(pages[0].id)!;
   if ('title' in to) { const item = await addNotebook(to.title, getItem(doc.id)?.parent ?? null, paperOf(pages, doc), fill); return item && { item, page }; }

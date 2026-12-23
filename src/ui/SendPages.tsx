@@ -20,7 +20,7 @@ export default function SendPages({ doc, ids, move, place, onClose, onDone }: { 
     setBusy(false);
     if (!made) { notify(`The pages could not be ${move ? 'moved' : 'copied'}. Nothing was changed.`, undefined, 'problem'); return; }
     onDone();
-    notify(`${what} ${move ? 'moved' : 'copied'} to "${nameOf(made.item)}"`, { label: 'Open', run: () => follow(`#/notebook/${made.item.id}/${made.page}`, place()) });
+    notify(`${what} ${move ? 'moved' : 'copied'} to "${nameOf(made.item)}"`, { label: 'Open', run: () => follow({ at: 'notebook', id: made.item.id, page: made.page }, doc.id, place()) });
   };
   return (
     <Dialog title={`${move ? 'Move' : 'Copy'} ${what} to`} onClose={onClose} className="small">

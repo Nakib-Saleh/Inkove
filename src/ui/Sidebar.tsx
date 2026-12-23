@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, FileUp, FolderPlus, Home, NotebookPen, Search, Settings, SquarePen, Table2, Trash2, Zap } from 'lucide-react';
+import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, FileUp, FolderPlus, Home, LayoutTemplate, NotebookPen, Search, Settings, SquarePen, Table2, Trash2, Zap } from 'lucide-react';
 import { childrenOf, folderOf, trail, getItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
 import { link, useRoute } from '../route';
@@ -7,6 +7,7 @@ import { anchorOf, IconButton } from './bits';
 import { ItemIcon, nameOf, newItem, routeOf, useItemMenu } from './items';
 import { pickFiles } from './pdf';
 import { connectNow, useSyncLine } from './SyncSettings';
+import { openTemplates } from './ask-template';
 
 function readOpen(): string[] { try { return JSON.parse(localStorage.getItem('open') ?? '[]') as string[]; } catch { return []; } }
 
@@ -46,7 +47,8 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
       <header><strong>Inkove</strong><IconButton icon={ChevronsLeft} label="Hide sidebar" onClick={onClose} /></header>
       <button className="side" onClick={onSearch}><Search size={17} strokeWidth={1.75} />Search</button>
       <a className={`side ${route.at === 'folder' && !route.id ? 'on' : ''}`} href="#/" onClick={onPick}><Home size={17} strokeWidth={1.75} />All notes</a>
-      <button className="side" onClick={() => { void newItem('page', target); onPick(); }}><SquarePen size={17} strokeWidth={1.75} />New page</button>
+      <div className="side-pair"><button className="side" onClick={() => { void newItem('page', target); onPick(); }}><SquarePen size={17} strokeWidth={1.75} />New page</button>
+        <IconButton icon={LayoutTemplate} size={17} label="New from template" onClick={() => { openTemplates({ parent: target }); onPick(); }} /></div>
       <button className="side" onClick={() => { void newItem('notebook', target); onPick(); }}><NotebookPen size={17} strokeWidth={1.75} />New notebook</button>
       <button className="side" onClick={() => { void newItem('base', target); onPick(); }}><Table2 size={17} strokeWidth={1.75} />New database</button>
       <button className="side" onClick={() => { pickFiles(target); onPick(); }}><FileUp size={17} strokeWidth={1.75} />Import</button>

@@ -1,6 +1,6 @@
 // What a database is made of: its fields, its views, and the details of its rows. Small on purpose, because lists and
 // search use it. Everything else about databases is in src/base and is loaded when one is opened.
-import type { BaseView, Choice, Detail, DocJson, Field, Item } from './types';
+import type { BaseView, Choice, Detail, Field, Item } from './types';
 
 /** The name of a page is the first field of every database. It is kept as `f:name` only when it was renamed or made wider. */
 export const NAME = 'name';
@@ -36,13 +36,4 @@ export function detailText(row: Item, field: Field): string {
     case 'check': return v === true ? 'Yes' : '';
     default: return String(v);
   }
-}
-/** The same page with other ids for the pages it shows. */
-export function relink(doc: DocJson, ids: Map<string, string>): DocJson {
-  const walk = (n: DocJson): DocJson => {
-    const to = n.type === 'page' ? ids.get(n.attrs?.id as string) : undefined, content = n.content?.map(walk);
-    const marks = n.marks?.map(m => { const at = m.type === 'link' ? /^#\/(page|base)\/(.+)$/.exec(String(m.attrs?.href)) : null, id = at && ids.get(at[2]); return id ? { ...m, attrs: { ...m.attrs, href: `#/${at[1]}/${id}` } } : m; });
-    return { ...n, ...(to && { attrs: { ...n.attrs, id: to } }), ...(content && { content }), ...(marks && { marks }) };
-  };
-  return walk(doc);
 }

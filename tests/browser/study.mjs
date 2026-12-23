@@ -116,6 +116,11 @@ t.ok('nothing keeps running', await c.js(`new Promise(r => { const f = requestAn
 await c.js('delete window.doc; delete window.surface; location.reload()'); await sleep(500); await c.until('window.doc && window.surface && doc.ink(doc.pages[0].id)', 'the notebook after the laser'); await settled();
 t.ok('the laser is still chosen after opening the app again', await c.js(`${c.byLabel('Laser pointer')}?.getAttribute('aria-pressed') === 'true'`));
 await sleep(300); await c.draw(c.line(480, 560, 700, 560), 160); await sleep(80); t.ok('and works at once', await red() > 200 && await count() === before, await red()); await sleep(1300);
+// iPadOS can take the pen away without telling. What it was doing then ends as if it lifted.
+await c.pen('mousePressed', 480, 560); for (let i = 1; i <= 10; i++) await c.pen('mouseMoved', 480 + i * 12, 560); await sleep(40); const lost = await red(); await c.js('surface.lose()'); await sleep(1400);
+t.ok('a laser line whose pen got lost fades too', lost > 100 && await red() === -1 && await c.js('surface.live === null'), `${lost} ${await red()}`); await c.pen('mouseReleased', 600, 560);
+await c.click('More tools'); await c.click('Tape'); const strips0 = await count('tape'); await c.pen('mousePressed', 480, 560); for (let i = 1; i <= 10; i++) await c.pen('mouseMoved', 480 + i * 12, 560); await c.js('surface.lose()'); await c.pen('mouseReleased', 600, 560); await sleep(120);
+t.ok('and tape is kept, once', await count('tape') === strips0 + 1, `${strips0} ${await count('tape')}`); await c.click('Undo'); await sleep(80);
 
 /* ---------- stickers ---------- */
 await pen('Ballpoint'); await c.draw(c.line(480, 600, 580, 680), 120); await sleep(60); await c.draw(c.line(580, 600, 480, 680), 120); await sleep(100);

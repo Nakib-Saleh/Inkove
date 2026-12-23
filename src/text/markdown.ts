@@ -6,6 +6,7 @@ import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm';
 import { toMarkdown, type Handle, type Info, type State } from 'mdast-util-to-markdown';
 import { gfm } from 'micromark-extension-gfm';
 import { Fragment, type Mark, type Node } from 'prosemirror-model';
+import { homeHref } from '../data/links';
 import { HAS_COLUMNS, hold, parts, release, writeInline, type Held } from './math';
 import { schema } from './schema';
 
@@ -137,7 +138,7 @@ function inline(list: PhrasingContent[], r: Reading, marks: readonly Mark[] = []
   const out: Node[] = [], plus = (mark: Mark) => mark.addToSet(marks);
   const address = (url: string) => release(url, r.held).replace(/\\([()[\]])/g, '$1');
   const picture = (node: { alt?: string | null }, url: string, title?: string | null) => n.image.create({ src: address(url), alt: release(node.alt ?? '', r.held), title: release(title ?? '', r.held) }, null, marks);
-  const linked = (children: PhrasingContent[], url: string, title?: string | null) => inline(children, r, plus(m.link.create({ href: address(url), title: release(title ?? '', r.held) })));
+  const linked = (children: PhrasingContent[], url: string, title?: string | null) => inline(children, r, plus(m.link.create({ href: homeHref(address(url)), title: release(title ?? '', r.held) })));
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
     switch (c.type) {

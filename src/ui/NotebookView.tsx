@@ -18,7 +18,7 @@ import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
 import { ReadButton, isReading, useReading } from './reading';
 import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
-import { placeLeft, useRoute, type Route } from '../route';
+import { instead, placeLeft, useRoute, type Route } from '../route';
 import { openLink } from './follow';
 
 const Stickers = lazy(() => import('./Stickers'));
@@ -57,7 +57,7 @@ function placeIn(doc: Notebook, route: Route) {
   if (left || !page) return left ?? null;
   if (doc.page(page)) return { page };
   void database().then(db => db.get('pages', page)).then(p => {
-    if (p && getItem(p.notebook)) location.replace(`#/notebook/${p.notebook}/${page}`);   // it was moved to another notebook
+    if (p && getItem(p.notebook)) instead({ at: 'notebook', id: p.notebook, page });   // it was moved to another notebook
     else notify('That page was deleted, or is not on this device yet.');
   }, console.error);
   return null;
@@ -74,7 +74,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
 
   useEffect(() => {
     const s = surface.current = new Surface(host.current!, doc, setState, placeIn(doc, route) ?? readPlace(doc.id), add, isAcross());
-    s.openLink = to => openLink(to, s.position());
+    s.openLink = to => openLink(to, doc.id, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
     s.tapped = fingers => {
       const undo = fingers === 2, can = undo ? doc.canUndo : doc.canRedo, at = undo ? doc.undo() : doc.redo();

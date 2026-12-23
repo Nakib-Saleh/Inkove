@@ -10,26 +10,32 @@ const parse = (hash: string): Route => {
 };
 export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}${r.at === 'notebook' && r.page ? `/${r.page}` : ''}` : '#/';
 export const go = (r: Route) => { location.hash = link(r); };
+/** Opens something from a link on `from`, which is remembered for the way back. `at` is the place in a notebook that Back returns to. */
+export function follow(r: Route, from: string, at?: unknown) {
+  if (link(r) === location.hash && !at) return;   // with a place, it can have been scrolled away since
+  if (at) history.replaceState({ ...history.state as object, at }, '');
+  history.pushState({ from }, '', link(r)); moved();
+}
+/** What this screen was opened from, by a link. */
+export const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
 // Loading the app again stays where you were in the notebook, instead of going to the page in the address once more.
-else if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') history.replaceState(null, '', location.hash.split('/').slice(0, 3).join('/'));
+else if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') history.replaceState({ ...history.state as object, at: undefined }, '', location.hash.split('/').slice(0, 3).join('/'));
 let current = parse(location.hash), here = location.hash, before = '';
 const listeners = new Set<() => void>();
-const arrived = () => {
+function moved() {
   current = parse(location.hash); before = here; here = location.hash;
   localStorage.setItem('last', location.hash.split('/').slice(0, 3).join('/'));   // a notebook remembers its own place
   listeners.forEach(f => f());
-};
-addEventListener('hashchange', arrived);
-/** Goes where a link leads, inside the app. Back returns to `at`, which is kept with the place that is left. */
-export function follow(to: string, at?: unknown) {
-  if (at) history.replaceState({ at }, '');
-  if (location.hash !== to) { location.hash = to; return; }
-  history.pushState(null, '', to); arrived();   // followed before, and scrolled away since
 }
+addEventListener('hashchange', moved);
+// Going back between two visits to the same page of a notebook: the address stays the same then.
+addEventListener('popstate', () => { if (location.hash === here) moved(); });
 /** The place that was left through a link, when Back brought us here. */
 export const placeLeft = () => (history.state as { at?: { page: string; offset: number } } | null)?.at;
+/** Shows something else in place of what the address says. The way back stays the same. */
+export function instead(r: Route) { history.replaceState(history.state, '', link(r)); moved(); }
 export const useRoute = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => current);
 
 /** Where a row of a database was opened: in the database itself, or in a page that shows it. */
@@ -44,3 +50,7 @@ export function leaveRow(id: string, base: string) {
 let words: string | undefined;
 export const bringWords = (text: string) => { words = text; };
 export const takeWords = () => { const w = words; words = undefined; return w; };
+/** A page that was just made and has a name already: it opens with the cursor in its name. */
+let naming: string | undefined;
+export const bringTitle = (id: string) => { naming = id; };
+export const takeTitle = (id: string) => { const yes = naming === id; naming = undefined; return yes; };

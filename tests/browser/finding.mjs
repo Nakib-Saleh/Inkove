@@ -108,6 +108,13 @@ t.ok('a tap goes to the page', await c.js('location.hash') === await c.js('`#/no
 await c.js('history.back()'); await pageIs(1, 'the page of the link'); await sleep(100);
 const near = async was => { const a = JSON.parse(was), b = JSON.parse(await c.js('JSON.stringify(surface.position())')); return a.page === b.page && Math.abs(a.offset - b.offset) < 2; };
 t.ok('Back returns to the same spot', await near(left), `${left} ${await c.js('JSON.stringify(surface.position())')}`);
+// Followed, scrolled away by hand, and followed again: the address is the same both times
+await sleep(300); await tapFinger(540, 280); await pageIs(4); t.ok('the bar has a way back', await c.js(`!!document.querySelector('.topbar .lead [aria-label^="Back to"]')`));
+await c.js('surface.jumpTo({ page: doc.pages[0].id, offset: 78 })'); await pageIs(1); await settled(); await sleep(300); const again = await c.js('JSON.stringify(surface.position())');
+const [lx, ly] = await c.js(`(() => { const all = [...surface.views[0].el.querySelectorAll('.links i')].map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top)[1]; return [all.left + all.width / 2, all.top + all.height / 2]; })()`);
+await tapFinger(lx, ly); await pageIs(4, 'the page of the link once more'); await sleep(200); await c.js(`document.querySelector('.topbar .lead [aria-label^="Back to"]').click()`); await pageIs(1, 'the page of the link again'); await sleep(150);
+t.ok('a link that is followed twice goes back to where it was tapped last', await near(again), `${again} ${await c.js('JSON.stringify(surface.position())')}`);
+await c.js('history.back()'); await pageIs(1); await sleep(250); t.ok('and then to where it was tapped first', await near(left), `${left} ${await c.js('JSON.stringify(surface.position())')}`);
 await sleep(400); await mouseAt(540, 180); await c.until(`doc.id === '${book}' && window.surface?.position()`, 'the other notebook', 9000); await pageIs(40); t.ok('the mouse follows to another notebook', true);
 await c.js('history.back()'); await c.until(`doc.id === '${summary}' && window.surface?.position()`, 'the first notebook again', 9000); await sleep(200);
 t.ok('and Back returns to the same spot there too', await near(left), `${left} ${await c.js('JSON.stringify(surface.position())')}`);

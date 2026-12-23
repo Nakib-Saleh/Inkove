@@ -1,0 +1,13 @@
+/* The pages that link to this one */
+.linked { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); -webkit-user-select: none; user-select: none; }
+.linked h2 { margin-bottom: 4px; font-size: 13px; font-weight: 500; color: var(--faint); }
+.linked a { display: flex; gap: 9px; min-height: 40px; padding: 8px; margin: 0 -8px; border-radius: 8px; }
+.linked svg { flex: none; margin-top: 2px; color: var(--soft); }
+.linked a > span { min-width: 0; }
+.linked strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.linked em { display: block; font-style: normal; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
+.linked small { display: block; margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--soft); overflow-wrap: anywhere; }
+.linked b { font-weight: 600; color: var(--text); }
+.linked .link { min-height: 40px; }
+@media (hover: hover) { .linked a:hover { background: var(--hover); } }
+.dialog-body .linked { margin-top: 0; padding-top: 0; border-top: 0; max-height: 50vh; overflow: auto; padding: 0 8px; margin: 0 -8px; }
