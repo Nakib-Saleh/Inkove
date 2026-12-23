@@ -16,7 +16,8 @@ export function IconButton({ icon: Icon, label, onClick, pressed, disabled, size
 export type Anchor = { x: number; y: number; w: number; h: number };
 export const anchorOf = (el: Element): Anchor => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
 
-export function Popover({ anchor, onClose, children, className = '', label }: { anchor: Anchor; onClose: () => void; children: ReactNode; className?: string; label?: string }) {
+/** `onClose` gets the tap elsewhere that closes it. That comes before the box that was typed in is left, which then never hears that it was. */
+export function Popover({ anchor, onClose, children, className = '', label }: { anchor: Anchor; onClose: (tap?: PointerEvent) => void; children: ReactNode; className?: string; label?: string }) {
   const ref = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
@@ -39,7 +40,7 @@ export function Popover({ anchor, onClose, children, className = '', label }: { 
     // The button that opened it is left alone, because its own click closes the menu.
     const outside = (e: PointerEvent) => {
       const own = e.clientX >= anchor.x && e.clientX <= anchor.x + anchor.w && e.clientY >= anchor.y && e.clientY <= anchor.y + anchor.h;
-      if (!own && !ref.current?.contains(e.target as Node)) close.current();
+      if (!own && !ref.current?.contains(e.target as Node)) close.current(e);
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current(); } };
     const t = setTimeout(() => document.addEventListener('pointerdown', outside, true));

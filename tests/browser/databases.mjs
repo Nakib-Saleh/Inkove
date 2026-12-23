@@ -161,6 +161,8 @@ await drag(await c.center(chip), await c.center(`(${box(two)})`)); await is('it 
 await carry(await c.center(chip), await c.center(`(${box(one)})`)); await is('also with a finger', on('Exam'), one);
 await c.click('Undo'); await sleep(100); await is('and back with undo', on('Exam'), two);
 await c.click('Today'); await sleep(100); await is('Today goes back to this month', c.js(`!!document.querySelector('.base-day.now')`), true);
+await at(`.base-day[data-day="${day(0)}"] b`); await at('.day-list input'); await c.type('Typed and left'); await c.mouse('mousePressed', 1170, 60); await c.mouse('mouseReleased', 1170, 60); await sleep(150);
+t.ok('a name typed on a day is kept when the window is left by clicking elsewhere', (await c.js(`baseTest.rowsIn('${id}').map(r => r.title)`)).includes('Typed and left')); await c.js(`(() => { const r = baseTest.rowsIn('${id}').find(r => r.title === 'Typed and left'); if (r) baseTest.change('${id}', [[r.id, { trashed: Date.now() }]]); })()`); await sleep(80);
 await c.shot('base-5-calendar.png');
 await at(chip.replace('Exam', 'Assignment 14').replace('=== ', '=== ')); await sleep(500);
 await is('a tap on a page opens it', c.js(`document.querySelector('.text-title')?.value`), 'Assignment 14');
@@ -171,5 +173,5 @@ await c.click('Add a view'); await c.until(`document.querySelector('.popover')`,
 await at('.base-tabs [aria-selected=true]'); await sleep(80); await at('.popover input'); await c.js(`document.querySelector('.popover input').select()`); await c.type('This week'); await c.key('Enter'); await c.key('Escape'); await sleep(100);
 await is('a view can be added and renamed', c.js(`[...document.querySelectorAll('.base-tabs [role=tab]')].map(b => b.textContent)`), ['Table', 'Board', 'Calendar', 'This week']);
 await at('.base-tabs [aria-selected=true]'); await c.click('Delete view'); await sleep(100);
-await is('and deleted, with its pages kept', c.js(`[document.querySelectorAll('.base-tabs [role=tab]').length, baseTest.rowsIn('${id}').length]`), [3, 503]);
+await is('and deleted, with its pages kept', c.js(`[document.querySelectorAll('.base-tabs [role=tab]').length, baseTest.rowsIn('${id}').length]`), [3, 504]);
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);
