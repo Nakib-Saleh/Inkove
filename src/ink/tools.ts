@@ -11,6 +11,8 @@ export interface Tools {
   pens: Record<Pen, PenLook>;
   eraser: { whole: boolean; size: number };
   favourites: Favourite[];
+  /** The one that was last chosen under "More tools". */
+  more: Tool;
 }
 
 export const INK_COLORS = ['#1f1f1f', '#1f3a8a', '#2563eb', '#d92d20', '#15803d', '#ea580c', '#7c3aed', '#6b7280'];
@@ -32,6 +34,7 @@ const START: Tools = {
   pens: { ball: { color: '#1f1f1f', size: 1.3 }, fountain: { color: '#1f3a8a', size: 1.6 }, brush: { color: '#1f1f1f', size: 5 }, pencil: { color: '#6b7280', size: 1.6 }, marker: { color: '#ffe66b', size: 17 }, tape: { color: '#f2b8a0', size: 22 } },
   eraser: { whole: true, size: 9 },
   favourites: [{ pen: 'ball', color: '#1f3a8a', size: 1.3 }, { pen: 'ball', color: '#d92d20', size: 1.3 }, { pen: 'marker', color: '#ffe66b', size: 17 }],
+  more: 'tape',
 };
 function load(): Tools {
   try {

@@ -1,4 +1,7 @@
 // Study tools: tape that hides answers, the laser pointer and stickers. In notebooks and on typed pages.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checks, open, sleep } from './chrome.mjs';
 const url = process.argv[2], c = await open(url), t = checks('study');
 process.on('uncaughtException', e => { console.log(e.stack); t.done(c.errors); process.exit(1); });
@@ -63,7 +66,6 @@ await c.click('Eraser'); await c.draw(c.line(600, 270, 600, 330), 140); await sl
 t.ok('erasing tape leaves what was under it', await count('tape') === 1 && await count('ball') === 2 && await dark(500, 285, 700, 315) > 200, `${await count('tape')} ${await count('ball')}`);
 await c.click('Undo'); await sleep(100); t.ok('and undo puts it back', await count('tape') === 2 && await dark(490, 280, 720, 316) === 0);
 // The PDF, with and without
-await c.js(`window.pdfs = []; const make = URL.createObjectURL; URL.createObjectURL = b => { if (b.type === 'application/pdf') window.pdfs.push(b); return make.call(URL, b); }; HTMLAnchorElement.prototype.click = function () { window.saved = this.href; }; 0`);
 const exported = async () => { await c.until(`[...document.querySelectorAll('dialog button')].some(b => b.textContent.startsWith('Save (') && !b.disabled)`, 'the PDF', 15000); return c.js(`document.querySelector('dialog button.solid').textContent`); };
 await c.click('Pages'); await c.click('Export as PDF'); const withTape = await exported();
 await c.shot('study-export.png');
@@ -85,13 +87,14 @@ await c.click('Tape'); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1
 const [tx, ty] = await screenOf(1500); await c.draw(c.line(tx - 130, ty, tx + 130, ty), 160); await sleep(200);
 t.ok('tape hides on the second sheet of a long page', await shade(1500) === 'tape', await shade(1500));
 await tapFinger(tx, ty); t.ok('and peels there', await shade(1500) === 'ink', await shade(1500)); await tapFinger(tx, ty);
+await c.js('HTMLAnchorElement.prototype.click = function () { window.longPdf = fetch(this.href).then(r => r.arrayBuffer()); }; navigator.canShare = () => false; 0'); await c.click('Pages'); await c.click('Export as PDF'); await exported(); await c.js(`document.querySelector('dialog button.solid').click()`); await c.until('window.longPdf', 'the saved PDF'); await c.js('longPdf.then(() => 0)'); await c.js(`document.querySelector('dialog[open]')?.close()`); await sleep(100); await c.click('Close pages');
 await c.js('surface.across = true'); await sleep(300); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1200 })`); await sleep(400); await c.until('!surface.job && surface.views[1].strips[1]?.canvas', 'the second sheet, side by side');
 await tapFinger(...await screenOf(1500)); t.ok('side by side it peels too', await shade(1500) === 'ink', await shade(1500)); await tapFinger(...await screenOf(1500));
 await c.js('surface.across = false; surface.goTo(0)'); await sleep(600); await settled(); await c.js(`doc.deletePage(${long}.id)`); await sleep(200);
 
 /* ---------- laser pointer ---------- */
 const before = await count();
-await c.click('Laser pointer'); await sleep(150);
+await c.click('More tools'); await c.shot('study-more.png'); await c.click('Laser pointer'); await sleep(150);
 t.ok('the laser has no canvas until it is used', !(await c.js(`!!document.querySelector('.laser')`)));
 await c.pen('mousePressed', 480, 560); for (let i = 1; i <= 40; i++) { await c.pen('mouseMoved', 480 + i * 6, 560 + 40 * Math.sin(i / 5)); }
 await sleep(50); await c.shot('study-laser.png');
@@ -107,7 +110,7 @@ await c.click('Ballpoint'); await c.draw(c.line(480, 600, 580, 680), 120); await
 await c.click('Select with lasso'); await around(465, 585, 595, 695);
 await c.shot('study-selection.png');
 await c.click('Save as sticker'); await c.until(`document.querySelector('.toast')?.textContent.includes('Saved to your stickers')`, 'the message');
-await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`, 'the shelf'); await sleep(200); await c.shot('study-shelf.png');
+await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`, 'the shelf'); await sleep(200); await c.shot('study-shelf.png');
 const had = await count();
 await c.click('Add sticker 1 to the page'); await sleep(250);
 t.ok('a tap drops the sticker on the page, selected', await count() === had + 2 && await c.js('surface.selected?.inks.length') === 2, `${await count()} ${had}`);
@@ -116,7 +119,7 @@ t.ok('in the middle of what is on the screen', Math.abs(r0.x + r0.w / 2 - await 
 const top = await c.js('surface.topEdge'), left = await c.js('surface.left'); await c.draw(c.line(left + r0.x + 30, top + r0.y + 30, left + r0.x + 90, top + r0.y + 60), 160); await sleep(150);
 t.ok('and can be moved at once', Math.abs((await box()).x - r0.x - 60) < 4, JSON.stringify(await box()));
 await c.click('Undo'); await c.click('Undo'); await sleep(80); t.ok('undo takes it off again', await count() === had);
-await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`); await c.click('Delete sticker 1'); await sleep(100);
+await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`); await c.click('Delete sticker 1'); await sleep(100);
 t.ok('a sticker can be deleted', await c.js(`document.querySelectorAll('.shelf li').length`) === 0); await c.click('Undo').catch(() => {});
 await c.js(`document.querySelector('.toast button')?.click()`); await sleep(200);
 t.ok('and brought back', await c.js(`document.querySelectorAll('.shelf li').length`) === 1, await c.js(`document.querySelector('.shelf')?.textContent`));
@@ -127,7 +130,7 @@ await c.click('New page'); await c.until('window.layer?.view && window.page', 't
 await c.js(`document.querySelector('.text-title').focus()`); await c.type('Capitals'); await sleep(60);
 await c.js(`(() => { page.focus(); const d = new DataTransfer(); d.setData('text/plain', 'The capital of France is Paris, they say.\\n\\nAnother line of text here.'); page.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); document.activeElement.blur(); })()`); await sleep(200);
 const w = await c.js(`(() => { const a = page.view.coordsAtPos(26, 1), b = page.view.coordsAtPos(31, -1); return { x0: a.left, x1: b.right, y: (a.top + a.bottom) / 2 }; })()`);
-await c.click('Write by hand'); await c.click('Tape'); await sleep(150); await c.draw(c.line(w.x0 - 3, w.y, w.x1 + 3, w.y), 160); await sleep(250);
+await c.click('Write by hand'); await sleep(200); await c.click('More tools'); await c.click('Tape'); await sleep(150); await c.draw(c.line(w.x0 - 3, w.y, w.x1 + 3, w.y), 160); await sleep(250);
 const strips = () => c.js(`layer.areas.flatMap(a => a.strokes).filter(s => s.pen === 'tape').length`);
 const cover = () => c.js(`(() => { const cv = [...document.querySelectorAll('.piece.tape canvas')].find(k => { const r = k.getBoundingClientRect(); return r.left < ${w.x0 + 10} && r.right > ${w.x0 + 10} && r.top < ${w.y} && r.bottom > ${w.y}; }); if (!cv) return -1; const r = cv.getBoundingClientRect(), k = cv.width / r.width; return cv.getContext('2d').getImageData((${w.x0 + 10} - r.left) * k, (${w.y + 6} - r.top) * k, 1, 1).data[3]; })()`);
 t.ok('tape covers typed words', await strips() === 1 && await cover() === 255, `${await strips()} ${await cover()}`);
@@ -139,10 +142,19 @@ t.ok('a finger too, without putting the cursor there', await cover() < 60 && !(a
 await c.click('Read mode: the pen only scrolls'); await sleep(150); await c.click('Cover all'); await sleep(100); t.ok('cover all works on the page', await cover() === 255);
 await sleep(500); await click((w.x0 + w.x1) / 2, w.y); t.ok('and the mouse peels it in read mode', await cover() < 60, await cover()); await c.shot('study-typed-reading.png');
 await c.click('Stop reading, and write again'); await c.click('Write by hand').catch(() => {}); await sleep(100);
-if (!await c.js(`!!${c.byLabel('Stickers')}`)) await c.click('Write by hand');
-await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`, 'the shelf on a page'); await sleep(150); await c.shot('study-typed-shelf.png');
+if (!await c.js(`!!${c.byLabel('More tools')}`)) await c.click('Write by hand');
+await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`, 'the shelf on a page'); await sleep(150); await c.shot('study-typed-shelf.png');
 await c.click('Add sticker 1 to the page'); await sleep(250);
 t.ok('stickers work on typed pages', await c.js('layer.hasSelection && layer.groups().reduce((n, g) => n + g.strokes.length, 0)') === 2);
+
+/* ---------- the PDF of the long page, read back ---------- */
+const pdf = join(mkdtempSync(join(tmpdir(), 'inkove-tape-')), 'Long.pdf');
+writeFileSync(pdf, Buffer.from(await c.js(`longPdf.then(b => { const u = new Uint8Array(b); let s = ''; for (let i = 0; i < u.length; i += 9000) s += String.fromCharCode(...u.subarray(i, i + 9000)); return btoa(s); })`), 'base64'));
+const typed = await c.js('location.hash'); await c.js('window.doc = null'); await c.pick('Import', [pdf]); await c.until('window.doc?.pages.length === 3', 'the PDF as a notebook', 15000);
+const tapeOn = async i => { await c.js(`surface.goTo(${i})`); await sleep(400); await c.until(`!surface.motion && !surface.job && surface.views[${i}].canvas && surface.views[${i}].drawn === surface.views[${i}].version`, 'the page', 9000); return c.js(`(() => { const v = surface.views[${i}].canvas, d = v.getContext('2d').getImageData(0, 0, v.width, v.height).data; let tape = 0, ink = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 225 && d[i + 2] < 200 && d[i + 2] > 130) tape++; if (d[i] < 90 && d[i + 2] < 90) ink++; } return [tape > 2000, ink > 200].join(); })()`); };
+const first = await tapeOn(0), second = await tapeOn(1), third = await tapeOn(2);
+t.ok('in the PDF tape covers the right sheet of a long page', first === 'true,false' && second === 'false,true' && third === 'true,false', `${first} ${second} ${third}`);
+await c.js(`window.layer = null; location.hash = ${JSON.stringify(typed)}`); await c.until('window.layer?.view && window.page', 'the typed page again'); await sleep(200);
 
 /* ---------- on dark paper, and narrow ---------- */
 await c.js(`document.documentElement.dataset.theme = 'dark'`); await sleep(200); await c.shot('study-dark.png');

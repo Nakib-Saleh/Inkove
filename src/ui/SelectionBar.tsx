@@ -11,7 +11,7 @@ export interface Chosen { duplicate(): void; copy(): void; remove(): void; recol
 const LinkDialog = lazy(() => import('./LinkDialog'));
 async function keep(strokes: StrokeRec[]) {
   const { keepSticker } = await import('../data/stickers');
-  if (await keepSticker(strokes)) notify('Saved to your stickers. They are with the pens.');
+  if (await keepSticker(strokes)) notify('Saved to your stickers. You find them under "More tools".');
 }
 
 /** Keeps a small bar next to something on the page, and inside its parent, below `top`. */

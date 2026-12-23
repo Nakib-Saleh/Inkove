@@ -11,7 +11,7 @@ await a.click('Ballpoint'); await a.draw(a.line(480, 300, 620, 360), 150); await
 await b.click('3 of 3').catch(() => b.click('1 of 3')).catch(() => {});
 await a.js(`doc.setMark(doc.pages[1].id, 'Week 2')`); await b.until(`doc.pages[1].mark === 'Week 2'`, 'the bookmark there', 5000); await b.until(`[...document.querySelectorAll('.contents li span')].some(s => s.textContent === 'Week 2')`, 'it in the open list', 3000);
 t.ok('a bookmark appears in the list that is open on the other device', true); await b.click('Close pages');
-await b.click('Stickers'); await b.until(`document.querySelector('.shelf')`, 'the shelf');
+await b.click('More tools'); await b.click('Stickers'); await b.until(`document.querySelector('.shelf')`, 'the shelf');
 await a.click('Select with lasso'); await a.draw(u => [550 + 110 * Math.cos(u * 6.3), 330 + 70 * Math.sin(u * 6.3)], 200); await sleep(150); await a.click('Save as sticker');
 await b.until(`document.querySelectorAll('.shelf li').length === 1`, 'the sticker on the open shelf', 5000); t.ok('a new sticker appears on the open shelf', true); await b.click('Close stickers');
 await a.click('Pages'); await a.js(`[...document.querySelectorAll('.overview .choice button')][0].click()`); await a.click('Select'); await a.click('Choose page 1'); await a.click('Move to…'); await a.click('New notebook…'); await sleep(150); await a.type('Other'); await a.click('Create');
