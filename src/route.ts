@@ -16,7 +16,9 @@ export function follow(r: Route, from: string, at?: unknown) {
   if (at) history.replaceState({ ...history.state as object, at }, '');
   history.pushState({ from }, '', link(r)); moved();
 }
-/** What this screen was opened from, by a link. */
+/** The screens that something can be opened from and that are not an item themselves. */
+export const SCREENS: Record<string, string> = { all: 'All notes', trash: 'Trash' };
+/** What this screen was opened from, by a link: an item, or one of SCREENS. */
 export const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
@@ -36,6 +38,7 @@ addEventListener('popstate', () => { if (location.hash === here) moved(); });
 export const placeLeft = () => (history.state as { at?: { page: string; offset: number } } | null)?.at;
 /** Shows something else in place of what the address says. The way back stays the same. */
 export function instead(r: Route) { history.replaceState(history.state, '', link(r)); moved(); }
+export const routeNow = () => current;
 export const useRoute = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => current);
 
 /** Where a row of a database was opened: in the database itself, or in a page that shows it. */

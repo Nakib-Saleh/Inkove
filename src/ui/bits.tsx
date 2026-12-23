@@ -50,12 +50,12 @@ export function Popover({ anchor, onClose, children, className = '', label }: { 
     <div ref={ref} className={`popover ${className}`} role="dialog" aria-label={label} style={at ?? { opacity: 0, left: 0, top: 0 }}>{children}</div>, document.body);
 }
 
-export interface MenuItem { label: string; icon: LucideIcon; run: () => void; danger?: boolean; disabled?: boolean }
+export interface MenuItem { label: string; icon: LucideIcon; run: () => void; danger?: boolean; disabled?: boolean; /** Why it is disabled. */ why?: string }
 export function Menu({ anchor, items, onClose }: { anchor: Anchor; items: (MenuItem | null)[]; onClose: () => void }) {
   return (
     <Popover anchor={anchor} onClose={onClose} className="menu" label="Actions">
       {items.map((m, i) => m
-        ? <button key={m.label} disabled={m.disabled} className={m.danger ? 'danger' : ''} onClick={() => { onClose(); m.run(); }}><m.icon size={17} strokeWidth={1.75} />{m.label}</button>
+        ? <button key={m.label} disabled={m.disabled} className={m.danger ? 'danger' : ''} onClick={() => { onClose(); m.run(); }}><m.icon size={17} strokeWidth={1.75} />{m.why ? <span>{m.label}<small>{m.why}</small></span> : m.label}</button>
         : <hr key={i} />)}
     </Popover>
   );

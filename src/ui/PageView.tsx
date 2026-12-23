@@ -17,15 +17,18 @@ import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf
 import { Notebook } from '../data/notebook';
 import type { Item, StrokeRec } from '../data/types';
 import { windowOf, type Win } from '../data/window-id';
-import { cameFrom, follow, go, leaveRow, link, takeTitle, takeWords } from '../route';
+import { cameFrom, follow, go, leaveRow, link, SCREENS, takeTitle, takeWords } from '../route';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
 import { InkLayer, type PadAt } from '../text/ink-layer';
 import { jotsOf } from '../text/jots';
+import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
+import { DeskButton } from './Desk';
+import { opened } from './here';
 import { InkStyles } from './InkStyles';
 import { LinkedFrom } from './LinkedFrom';
 import { LinkPicker } from './LinkPicker';
@@ -94,7 +97,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   }, [reading, ready]);
 
   useEffect(() => {
-    let gone = false;
+    let gone = false, closed = () => {};
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
     let top = 0;   // kept while scrolling: when this page closes it is already off the screen, and has no place any more
     const scrolled = () => { top = scroll.scrollTop; };
@@ -140,13 +143,14 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       if (import.meta.env.MODE !== 'production') Object.assign(window, { page: e, layer });
       setReady(e);
       if (words) e.find(words); else scroll.scrollTop = top = Number(localStorage.getItem(place)) || 0;
+      closed = opened({ id, where: () => placeIn(e.view, scroll), show: at => goToPlace(e.view, scroll, at) });
       const { doc } = e.view.state;
       if (takeTitle(id)) { const t = title.current!; t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
       else if (!layer.reading && !item.title && doc.childCount === 1 && !doc.firstChild!.content.size) title.current?.focus({ preventScroll: true });
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
+    return () => { gone = true; closed(); remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
   const showSheet = (win: Win) => void making().then(m => { if (ink.current) m.showPage(ink.current, win); }).catch(failing('The page could not be shown.'));
@@ -201,8 +205,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     <div className={`notebook with-ink${beside ? ' in-beside' : ''}${reading ? ' reading' : ''}`} ref={root} style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
       <header className="topbar">
         {lead}
-        {base && !getItem(cameFrom() ?? null) && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
+        {base && !getItem(cameFrom() ?? null) && !SCREENS[cameFrom() ?? ''] && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
         <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
+        <DeskButton item={item} />
         {!reading && <>
           {style === 'popup' && <IconButton icon={Signature} label="New sketch" pressed={!!pad} disabled={!ready} onClick={() => ink.current?.openEmpty()} />}
           <IconButton icon={PenLine} label="Write by hand" pressed={penOn} disabled={!ready} onClick={penBar} />

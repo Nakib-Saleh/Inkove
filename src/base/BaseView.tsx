@@ -1,11 +1,14 @@
 // A database on its own screen.
 import './base.css';
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useState, type ReactNode } from 'react';
 import { Ellipsis, Redo2, Undo2 } from 'lucide-react';
-import { inTrash, rename, useItem, useShelf } from '../data/library';
+import { viewsOf } from '../data/bases';
+import { getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
 import { anchorOf, IconButton } from '../ui/bits';
+import { DeskButton } from '../ui/Desk';
 import { Missing, Trail } from '../ui/Folder';
+import { opened } from '../ui/here';
 import { nameOf, useItemMenu } from '../ui/items';
 import { Base } from './Base';
 import { redo, undo, useUndo } from './data';
@@ -18,7 +21,7 @@ export default function BaseView({ id, lead }: { id: string; lead: ReactNode }) 
 }
 
 function Open({ base, lead }: { base: Item; lead: ReactNode }) {
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null), menu = useItemMenu(base.id), { canUndo, canRedo } = useUndo(base.id), covered = useCovered(scroller), place = `place:${base.id}`;
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null), menu = useItemMenu(base.id), { canUndo, canRedo } = useUndo(base.id), covered = useCovered(scroller), place = `place:${base.id}`, [round, again] = useReducer((n: number) => n + 1, 0);
   // The room there is without a scroll bar, for what stays in sight while the rest moves sideways.
   useLayoutEffect(() => {
     if (!scroller) return;
@@ -39,11 +42,20 @@ function Open({ base, lead }: { base: Item; lead: ReactNode }) {
     addEventListener('pagehide', keep); addEventListener('keydown', key);
     return () => { keep(); removeEventListener('pagehide', keep); removeEventListener('keydown', key); };
   }, [scroller]);
+  useEffect(() => {
+    if (!scroller) return;
+    const chosen = `view:${base.id}`;
+    return opened({
+      id: base.id, where: () => ({ view: localStorage.getItem(chosen) ?? viewsOf(getItem(base.id) ?? base)[0]?.id, top: Math.round(scroller.scrollTop) }),
+      show: at => { if (at.view) { localStorage.setItem(chosen, at.view); again(); } setTimeout(() => scroller.scrollTo(0, at.top ?? 0)); },
+    });
+  }, [scroller]);
   return (
     <div className="notebook base-page" style={covered ? { height: `calc(100% - ${covered}px)` } : undefined}>
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={base} /><b>{nameOf(base)}</b></p>
+        <DeskButton item={base} />
         <IconButton icon={Undo2} label="Undo" disabled={!canUndo} onClick={() => undo(base.id)} />
         <IconButton icon={Redo2} label="Redo" disabled={!canRedo} onClick={() => redo(base.id)} />
         <IconButton icon={Ellipsis} label="Database actions" onClick={e => menu.open(base, anchorOf(e.currentTarget))} />
@@ -51,7 +63,7 @@ function Open({ base, lead }: { base: Item; lead: ReactNode }) {
       <div className="base-scroll" ref={setScroller}>
         <div className="base base-full">
           <div className="base-top"><BaseName base={base} /></div>
-          {scroller && <Base base={base} reading={false} scroller={scroller} />}
+          {scroller && <Base key={round} base={base} reading={false} scroller={scroller} />}
         </div>
       </div>
       {menu.element}
