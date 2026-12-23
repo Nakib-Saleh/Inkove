@@ -417,6 +417,13 @@ export class InkLayer {
   };
   private inside(t: EventTarget | null) { return t instanceof globalThis.Node && (this.scroller.contains(t) || !!this.padEl?.contains(t)); }
   allowTyping() { this.titleFor(false); if (!this.typable) { this.typable = true; this.view.updateState(this.view.state); } }
+  /** What was written last, for typing to go on below it from a keyboard. Null once something was typed: then typing goes on at the cursor. */
+  writtenLast(): { pos: number; line: boolean } | null {
+    const a = !this.typed && this.last ? this.areas.find(x => x.key === this.last!.key) : undefined;
+    if (!a) return null;
+    if (a.kind === 'pad') { const pos = this.blockOf(this.padId); return pos >= 0 ? { pos, line: false } : null; }
+    return a.jot ? { pos: a.jot.pos, line: a.jot.to !== 'block' } : { pos: a.pos, line: false };
+  }
   private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen || this.reads; }
   /** The pen is on the page: put the keyboard away and show the pens. */
   penIn() {

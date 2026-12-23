@@ -1,5 +1,5 @@
-// Typing and handwriting on one page, the parts made better after a review (Plan-Writing.md):
-// handwriting fits any width, and the sidebar folds while a notebook is beside the page.
+// Typing and handwriting on one page, the parts made better after a review (Plan-Writing.md): handwriting fits any width, the sidebar folds while
+// a notebook is beside the page, room between paragraphs, deleted text keeps the drawings beside it, no holes, and typing on after drawing.
 import { checks, open, sleep } from './chrome.mjs';
 const url = process.argv[2], c = await open(url), t = checks('page-ink');
 const fail = async e => { console.log(e.stack); await c.shot('page-ink-failed.png'); t.done(c.errors); await c.close(); process.exit(1); };
@@ -185,6 +185,73 @@ const at = await c.js('location.hash');
 await c.js('window.page = window.layer = null; history.back()'); await sleep(800);
 await c.js(`location.hash = ${JSON.stringify(at)}`); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(300);
 t.ok('closing the page closes room with nothing in it', await holes() === room, String(await holes()));
+
+/* ---------- typing goes on after drawing ---------- */
+{
+/** A key on the keyboard, pressed the way a person does. */
+const press = async (key, modifiers = 0) => {
+  const letter = key.length === 1, p = { key, code: letter ? `Key${key.toUpperCase()}` : key, modifiers, windowsVirtualKeyCode: letter ? key.toUpperCase().charCodeAt(0) : { Enter: 13, Backspace: 8 }[key] };
+  await c.send('Input.dispatchKeyEvent', { type: letter && !modifiers ? 'keyDown' : key === 'Enter' ? 'keyDown' : 'rawKeyDown', ...p, ...(letter && !modifiers ? { text: key } : key === 'Enter' ? { text: '\r' } : {}) });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); await sleep(100);
+};
+const textNow = () => c.js('page.view.state.doc.textContent');
+const pens = () => c.js(`!!document.querySelector('.pen-bar') && layer.writing`);
+const strokes = async () => (await areas()).reduce((s, a) => s + a.n, 0);
+/** The text of the line after the one that begins so, and whether the cursor is in it. */
+const lineAfter = start => c.js(`(() => { let out = null, found = false; const { doc, selection } = page.view.state; doc.descendants((n, p) => { if (out || !n.isTextblock) return !out; if (found) { out = { text: n.textContent, cursor: selection.from > p && selection.from <= p + n.nodeSize }; return false; } found = n.textContent.startsWith(${JSON.stringify(start)}); return false; }); return out; })()`);
+// The page was just opened again, so nothing was typed on it yet: a letter goes on after what was written last.
+await scrollTo(P3);
+const p3b = await rectOf(P3);
+const scribble = () => c.draw(u => [p3b.x0 + 120 + 60 * u, p3b.y0 + 6 + 8 * Math.sin(u * 9)], 120).then(() => sleep(120));
+await scribble();
+t.ok('the pens are out after writing', await pens());
+await press('w');
+t.ok('after writing, a letter on the keyboard types on at the end of the line written beside', (await textNow()).includes('Example:w'), (await textNow()).slice(0, 320));
+t.ok('and the pens go away', !await pens() && await c.js('document.activeElement === page.view.dom'));
+await press('e');
+t.ok('then typing goes on as usual', (await textNow()).includes('Example:we'));
+// Once there is a cursor, keys go on where it is.
+await scribble();
+t.ok('writing again brings the pens back', await pens());
+await press('Enter');
+const split = await lineAfter('Example:we');
+t.ok('Enter after writing makes a new line at the cursor', (await textNow()).includes('Example:weA test') && split?.text === '' && split.cursor, JSON.stringify(split));
+await scribble();
+await press('Backspace');
+t.ok('Backspace after writing takes the new line away again', (await lineAfter('Example:we'))?.text.startsWith('A test is right'), JSON.stringify(await lineAfter('Example:we')));
+await scribble();
+await press('Backspace');
+t.ok('and then takes away a letter, the way the browser does', (await textNow()).includes('Example:wA test') && !await pens(), (await textNow()).slice(0, 320));
+// Undo and redo from the keyboard after writing; the pens stay out.
+await sleep(600);
+const count = await strokes();
+await scribble();
+const drawn = await strokes();
+await press('z', 2);
+const undone = await strokes();
+t.ok('Ctrl+Z after writing takes the stroke away, and the pens stay', drawn === count + 1 && undone === count && await pens(), JSON.stringify([count, drawn, undone, await pens()]));
+await press('y', 2);
+t.ok('and Ctrl+Y brings it back', await strokes() === drawn);
+// With the mouse, after Write by hand, from typing.
+await c.js('page.focus()'); await sleep(80);
+await c.click('Write by hand');
+await c.draw(u => [p3b.x0 + 130 + 40 * u, p3b.y0 + 4 + 10 * u], 120, { pointer: (type, x, y) => c.mouse(type, Math.round(x), Math.round(y)) }); await sleep(120);
+const focused = await c.js(`document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName`);
+t.ok('the mouse writes after Write by hand', await strokes() === drawn + 1 && await pens(), JSON.stringify([await strokes(), drawn, focused]));
+await press('k');
+t.ok('and a letter on the keyboard then types on at the cursor, and puts the pens away', (await textNow()).includes('Example:wkA test') && !await pens(), JSON.stringify([focused, (await textNow()).slice(0, 200)]));
+// Opened again, with nothing typed yet: after writing in a block, a letter goes on a new line below it.
+await c.js('window.page = window.layer = null; history.back()'); await sleep(800);
+await c.js(`location.hash = ${JSON.stringify(at)}`); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(300);
+const blockBox = () => c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'), b = page.view.nodeDOM(a.pos).getBoundingClientRect(); return { x0: b.left, y0: b.top, n: a.strokes.length }; })()`);
+await c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'); ${scroller}.scrollTop += page.view.nodeDOM(a.pos).getBoundingClientRect().top - 200; })()`); await sleep(150);
+const fb = await blockBox();
+await c.draw(c.line(fb.x0 + 60, fb.y0 + 20, fb.x0 + 200, fb.y0 + 26), 120); await sleep(120);
+const fbNow = await blockBox();
+await press('b');
+const below = await c.js(`(() => { const { doc, selection } = page.view.state; let pos; doc.descendants((n, p) => { if (n.type.name === 'ink' && n.attrs.id === 'from-before') pos = p; return pos === undefined; }); const after = pos + doc.nodeAt(pos).nodeSize, next = doc.nodeAt(after); return { text: next?.textContent, cursor: selection.from === after + 2 }; })()`);
+t.ok('with nothing typed yet, a letter after writing in a block goes on a new line below it', fbNow.n === fb.n + 1 && below.text === 'b' && below.cursor && !await pens(), JSON.stringify([fb.n, fbNow.n, below]));
+}
 
 t.done(c.errors);
 await c.close();

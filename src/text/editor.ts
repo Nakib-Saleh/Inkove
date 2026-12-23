@@ -242,6 +242,34 @@ export class PageEditor {
   }
   /** For typing. Handwriting turns that off, so it is turned on again first. */
   focus() { this.outside.ink.allowTyping(); this.view.focus(); }
+  /**
+   * After writing, a key on a keyboard types on where the cursor was, and the pens go away. When nothing was typed yet, `after` is what was
+   * written last: typing goes on at the end of its line, or on an empty line below its block, made when there is none. Then only a letter is
+   * typed, and other keys just bring the cursor there, so that Backspace can't take away what was just written. False when the browser does the
+   * rest, now in the text: for keys the page leaves to it, like the arrows, and for ones that begin a letter in some languages.
+   */
+  typeOn(e: KeyboardEvent, after: { pos: number; line: boolean } | null) {
+    const { view } = this;
+    if (after) {
+      const { doc, tr } = view.state;
+      if (after.line) tr.setSelection(Selection.near(doc.resolve(doc.resolve(after.pos).end())));
+      else {
+        const at = after.pos + (doc.nodeAt(after.pos)?.nodeSize ?? 0), next = doc.nodeAt(at);
+        if (next?.type === n.paragraph && !next.content.size) tr.setSelection(TextSelection.create(doc, at + 1));
+        else tr.insert(at, n.paragraph.create()).setSelection(TextSelection.create(tr.doc, at + 1));
+      }
+      view.dispatch(tr.scrollIntoView());
+    }
+    this.focus();
+    if (e.isComposing || e.key === 'Process' || e.key === 'Dead') return false;
+    const letter = e.key.length === 1;
+    if (after) { if (!letter) return true; }
+    else if (view.someProp('handleKeyDown', f => f(view, e))) return true;
+    else if (!letter) return false;
+    const { from, to } = view.state.selection, typed = () => view.state.tr.insertText(e.key, from, to);
+    if (!view.someProp('handleTextInput', f => f(view, from, to, e.key, typed))) view.dispatch(typed().scrollIntoView());
+    return true;
+  }
   run(command: Command) { command(this.view.state, this.view.dispatch, this.view); this.focus(); }
   mark(name: string) { this.run(toggleMark(m[name], undefined, { removeWhenPresent: false })); }
   setLink(href: string) {

@@ -56,6 +56,15 @@ const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: 
 /** What a row of a database shows on top of its page. */
 const Details = lazy(() => import('../base/Details').catch((e: unknown) => { console.error(e); return { default: (() => null) as never }; }));
 
+/** After writing, whether a key goes on to the text. Not while a menu is open, and a button that has the focus keeps the keys it uses itself. */
+function typesOn(e: KeyboardEvent, on: Element | null) {
+  if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState('AltGraph') || document.querySelector('.popover')) return false;
+  const control = !!on?.closest('button, a[href], select, summary, [role="slider"]');
+  if (e.isComposing || e.key === 'Process' || e.key === 'Dead' || e.key === 'Backspace' || e.key === 'Delete') return true;
+  if (e.key.length === 1) return !control || e.key !== ' ';
+  return !control && (e.key === 'Enter' || e.key === 'Home' || e.key === 'End' || e.key.startsWith('Arrow'));
+}
+
 export default function PageView({ id, lead }: { id: string; lead: ReactNode }) {
   useShelf();   // the pages around it and inside it
   const item = useItem(id), [version, again] = useReducer((v: number) => v + 1, 0);
@@ -121,7 +130,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => { setPad(at); if (!at) setLarge(false); }), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
       tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
     });
-    // Keys for handwriting chosen with the lasso, while nothing is being typed.
+    // Keys while nothing is being typed: for handwriting chosen with the lasso, undo, and after writing, typing on.
     const key = (e: KeyboardEvent) => {
       const on = document.activeElement;
       if (!usedHere(root.current)) return;
@@ -131,6 +140,8 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       else if (chosen && k === 'escape') layer.clearSelection();
       else if (chosen && command && k === 'c') layer.copy();
       else if (chosen && command && k === 'd') layer.duplicate();
+      else if (command && !e.altKey && (k === 'z' || k === 'y')) { if (k === 'y' || e.shiftKey) editor.current?.redo(); else editor.current?.undo(); }
+      else if (layer.writing && !chosen && typesOn(e, on)) { if (!editor.current?.typeOn(e, layer.writtenLast())) return; }
       else return;
       e.preventDefault();
     };

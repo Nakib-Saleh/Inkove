@@ -66,9 +66,11 @@ How: new handwriting remembers whether it was drawn on words or beside them. Old
 
 **Done when:** erasing a drawing and typing on leaves no gap.
 
-### 5. Typing goes on after drawing
+### 5. Typing goes on after drawing (built)
 
 - After drawing, a key on a keyboard types where the cursor was, and the pens go away. On the iPad's own keyboard, a tap on the text is still needed, as now.
+- On a page where nothing was typed yet, the first letter goes on after what was written last: at the end of its line, or on a new line below a drawing. Other keys first just bring the cursor there, so Backspace can't take away what was just written.
+- Ctrl+Z and Ctrl+Y undo and redo after drawing too, and the pens stay out.
 
 ### 6. Fewer ways to write: your choice after trying them on the iPad
 
