@@ -243,8 +243,8 @@ export class PageEditor {
   /** For typing. Handwriting turns that off, so it is turned on again first. */
   focus() { this.outside.ink.allowTyping(); this.view.focus(); }
   /**
-   * After writing, a key on a keyboard types on where the cursor was, and the pens go away. When nothing was typed yet, `after` is what was
-   * written last: typing goes on at the end of its line, or on an empty line below its block, made when there is none. Then only a letter is
+   * After writing, a key on a keyboard types on where the cursor was, and the pens go away. When nothing was typed yet, or the cursor is out of
+   * sight, `after` is what was written last: typing goes on at the end of its line, or on an empty line below its block, made when there is none. Then only a letter is
    * typed, and other keys just bring the cursor there, so that Backspace can't take away what was just written. False when the browser does the
    * rest, now in the text: for keys the page leaves to it, like the arrows, and for ones that begin a letter in some languages.
    */

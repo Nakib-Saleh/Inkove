@@ -240,16 +240,28 @@ const focused = await c.js(`document.activeElement?.getAttribute('aria-label') ?
 t.ok('the mouse writes after Write by hand', await strokes() === drawn + 1 && await pens(), JSON.stringify([await strokes(), drawn, focused]));
 await press('k');
 t.ok('and a letter on the keyboard then types on at the cursor, and puts the pens away', (await textNow()).includes('Example:wkA test') && !await pens(), JSON.stringify([focused, (await textNow()).slice(0, 200)]));
+// With the cursor out of sight, a letter after writing goes on below what was written, and the page does not jump away to the cursor.
+const blockBox = () => c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'), b = page.view.nodeDOM(a.pos).getBoundingClientRect(); return { x0: b.left, y0: b.top, n: a.strokes.length }; })()`);
+const toBlock = async () => { await c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'); ${scroller}.scrollTop += page.view.nodeDOM(a.pos).getBoundingClientRect().top - 200; })()`); await sleep(150); };
+/** The text of the line right below the block 'from-before', and whether the cursor is at its end. */
+const belowBlock = () => c.js(`(() => { const { doc, selection } = page.view.state; let pos; doc.descendants((n, p) => { if (n.type.name === 'ink' && n.attrs.id === 'from-before') pos = p; return pos === undefined; }); const after = pos + doc.nodeAt(pos).nodeSize, next = doc.nodeAt(after); return { text: next?.textContent, cursor: selection.from === after + 1 + (next?.content.size ?? 0) }; })()`);
+await toBlock();
+const away = await c.js(`(() => { const s = ${scroller}.getBoundingClientRect(), r = page.view.coordsAtPos(page.view.state.selection.head); return r.bottom < s.top || r.top > s.bottom; })()`);
+const fbA = await blockBox();
+await c.draw(c.line(fbA.x0 + 60, fbA.y0 + 30, fbA.x0 + 200, fbA.y0 + 34), 120); await sleep(120);
+const scrolledWas = await c.js(`${scroller}.scrollTop`);
+await press('m');
+const belowA = await belowBlock(), scrolledNow = await c.js(`${scroller}.scrollTop`);
+t.ok('with the cursor out of sight, a letter after writing goes on below what was written, and the page stays', away && belowA.text === 'm' && belowA.cursor && (await textNow()).includes('Example:wkA test') && Math.abs(scrolledNow - scrolledWas) < 120, JSON.stringify([away, belowA, scrolledWas, scrolledNow]));
 // Opened again, with nothing typed yet: after writing in a block, a letter goes on a new line below it.
 await c.js('window.page = window.layer = null; history.back()'); await sleep(800);
 await c.js(`location.hash = ${JSON.stringify(at)}`); await c.until('window.layer?.view && window.page', 'the page again'); await sleep(300);
-const blockBox = () => c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'), b = page.view.nodeDOM(a.pos).getBoundingClientRect(); return { x0: b.left, y0: b.top, n: a.strokes.length }; })()`);
-await c.js(`(() => { const a = layer.areas.find(a => a.key === 'from-before'); ${scroller}.scrollTop += page.view.nodeDOM(a.pos).getBoundingClientRect().top - 200; })()`); await sleep(150);
+await toBlock();
 const fb = await blockBox();
 await c.draw(c.line(fb.x0 + 60, fb.y0 + 20, fb.x0 + 200, fb.y0 + 26), 120); await sleep(120);
 const fbNow = await blockBox();
 await press('b');
-const below = await c.js(`(() => { const { doc, selection } = page.view.state; let pos; doc.descendants((n, p) => { if (n.type.name === 'ink' && n.attrs.id === 'from-before') pos = p; return pos === undefined; }); const after = pos + doc.nodeAt(pos).nodeSize, next = doc.nodeAt(after); return { text: next?.textContent, cursor: selection.from === after + 2 }; })()`);
+const below = await belowBlock();
 t.ok('with nothing typed yet, a letter after writing in a block goes on a new line below it', fbNow.n === fb.n + 1 && below.text === 'b' && below.cursor && !await pens(), JSON.stringify([fb.n, fbNow.n, below]));
 }
 

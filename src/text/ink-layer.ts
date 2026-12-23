@@ -115,6 +115,7 @@ export class InkLayer {
   /** On a tablet the page can only be typed in after a finger touched it, so that the first pen stroke is never read as typing. */
   private typable = !matchMedia('(pointer: coarse)').matches;
   private typed = false;
+  private typedAt = -1e9;
   /** Counts how often the text was typed in, and when each piece was last written on. After typing, a new drawing only joins an older one that it touches. */
   private session = 0;
   private written = new Map<string, number>();
@@ -234,7 +235,7 @@ export class InkLayer {
           view.dispatch(tr.setSelection(TextSelection.create(tr.doc, sel.to + 1 + text.length)).scrollIntoView());
           return true;
         },
-        handleDOMEvents: { focus: () => { this.typed = true; this.session++; this.select(null); this.outside.pen(false); return false; } },
+        handleDOMEvents: { focus: () => { this.typed = true; this.typedAt = performance.now(); this.session++; this.select(null); this.outside.pen(false); return false; } },
       },
       appendTransaction: (trs, old, state) => {
         if (!trs.some(t => t.docChanged)) return null;
@@ -478,13 +479,20 @@ export class InkLayer {
   };
   private inside(t: EventTarget | null) { return t instanceof globalThis.Node && (this.scroller.contains(t) || !!this.padEl?.contains(t)); }
   allowTyping() { this.titleFor(false); if (!this.typable) { this.typable = true; this.view.updateState(this.view.state); } }
-  /** What was written last, for typing to go on below it from a keyboard. Null once something was typed: then typing goes on at the cursor. */
+  /**
+   * What was written last, for typing to go on below it from a keyboard. Null when typing goes on at the cursor: once something was typed, while
+   * the cursor is in sight or nothing was written since.
+   */
   writtenLast(): { pos: number; line: boolean } | null {
-    if (this.typed || !this.last) return null;
+    if (!this.last || this.typed && (this.last.t < this.typedAt || this.cursorInSight())) return null;
     const { key } = this.last, a = this.areas.find(x => x.key === key);
     if (a?.kind === 'pad') { const pos = this.blockOf(this.padId); return pos >= 0 ? { pos, line: false } : null; }
     const jot = a ? a.jot : jotsOf(this.view.state).find(j => j.id === key);   // far from the screen, it is not measured
     return jot ? { pos: jot.pos, line: jot.to !== 'block' } : a ? { pos: a.pos, line: false } : null;
+  }
+  private cursorInSight() {
+    const { view } = this, s = this.scroller.getBoundingClientRect(), c = view.coordsAtPos(view.state.selection.head);
+    return c.bottom > s.top && c.top < s.bottom;
   }
   private titleFor(pen: boolean) { const t = this.body.querySelector<HTMLTextAreaElement>('.text-title'); if (t) t.readOnly = pen || this.reads; }
   /** The pen is on the page: put the keyboard away and show the pens. */
