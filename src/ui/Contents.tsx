@@ -37,7 +37,7 @@ export default function Contents({ doc, current, onGo, reading }: { doc: Noteboo
   return (
     <div className="contents">
       <form onSubmit={e => { e.preventDefault(); go(); }}>
-        <label>Go to page <input type="text" inputMode="numeric" pattern="[0-9]*" enterKeyHint="go" autoComplete="off" aria-label="Page number" placeholder={String(current + 1)} value={to} onChange={e => setTo(e.target.value.replace(/\D/g, ''))} /></label>
+        <label>Go to page <input inputMode="numeric" pattern="[0-9]*" enterKeyHint="go" autoComplete="off" aria-label="Page number" placeholder={String(current + 1)} value={to} onChange={e => setTo(e.target.value.replace(/\D/g, ''))} /></label>
         <span>of {doc.pages.length}</span><button className="plain" disabled={!to}>Go</button>
       </form>
       {!reading && page && page.mark === undefined && <button className="line" onClick={() => void askMark(doc, page.id)}><BookmarkPlus size={17} strokeWidth={1.75} />Bookmark page {current + 1}</button>}

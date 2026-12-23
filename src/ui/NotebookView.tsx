@@ -80,7 +80,6 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     doc.onChange.add(refresh);
     const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
-    const leave = () => { remember(); history.replaceState(null, '', `#/notebook/${doc.id}`); };   // loading the app again comes back here, and not to the page in the address
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey;
@@ -117,11 +116,11 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       e.preventDefault();
     };
     addEventListener('keydown', key); addEventListener('paste', paste);
-    addEventListener('pagehide', leave); document.addEventListener('visibilitychange', remember);
+    addEventListener('pagehide', remember); document.addEventListener('visibilitychange', remember);
     return () => {
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
-      removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', remember);
+      removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
       doc.onChange.delete(refresh); stopRemote();
       s.destroy(); surface.current = null;
     };

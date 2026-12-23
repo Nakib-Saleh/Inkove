@@ -12,6 +12,8 @@ export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.a
 export const go = (r: Route) => { location.hash = link(r); };
 
 if (!location.hash) history.replaceState(null, '', localStorage.getItem('last') ?? '#/');
+// Loading the app again stays where you were in the notebook, instead of going to the page in the address once more.
+else if ((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') history.replaceState(null, '', location.hash.split('/').slice(0, 3).join('/'));
 let current = parse(location.hash);
 const listeners = new Set<() => void>();
 const arrived = () => {
