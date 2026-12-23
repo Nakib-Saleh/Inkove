@@ -91,6 +91,8 @@ export interface TextLayer {
   tap(at: TapAt): void;
   /** The pages moved on the screen. */
   moved(): void;
+  /** Looks how wide the words on a page really are, for the lasso. */
+  widths(page: string): void;
   /** Hides text while a picture of it is dragged. */
   lift(inks: Ink[]): void;
 }
@@ -1253,7 +1255,9 @@ export class Surface {
       },
       end: cancelled => {
         this.clearWet();
-        if (!cancelled) this.select(pickedBy(this.doc.things(v.page.id), loop.points.map(this.toPage(v)), loop.tap, 9 / this.S));
+        if (cancelled) return;
+        this.typed?.widths(v.page.id);
+        this.select(pickedBy(this.doc.things(v.page.id), loop.points.map(this.toPage(v)), loop.tap, 9 / this.S));
       },
     };
   }

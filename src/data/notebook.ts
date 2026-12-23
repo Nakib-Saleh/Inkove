@@ -44,7 +44,7 @@ export class Notebook {
   /** Typed text on all pages, by id. There is little of it, so it stays in memory once it has been read. */
   private boxes = new Map<string, Ink>();
   /** Resolves once the typed text has been read. */
-  readonly typedReady: Promise<void>;
+  typedReady: Promise<void>;
   /** Called with the pages where typed text changed. */
   readonly onTyped = new Set<(pages: Set<string>) => void>();
   /** Puts the change from `base` to `mine` on top of what another device made of it. Set while typed text is shown. */
@@ -222,7 +222,7 @@ export class Notebook {
       for (const p of puts) all.set(p.id, p);
       for (const id of gone) { all.delete(id); this.inks.delete(id); for (const b of this.typed(id)) this.boxes.delete(b.rec.id); }
       if (all.size) { this.pages = [...all.values()].sort((x, y) => x.order - y.order); this.changed(); }
-      if (puts.some(p => !had.has(p.id))) void this.readTyped();   // a page from another notebook brings its text
+      if (puts.some(p => !had.has(p.id))) this.typedReady = this.readTyped();   // a page from another notebook brings its text
     }
     const mine = new Set(this.pages.map(p => p.id)), byPage = new Map<string, { put: StrokeRec[]; gone: Set<string> }>();
     const of = (page: string) => { let e = byPage.get(page); if (!e) byPage.set(page, e = { put: [], gone: new Set() }); return e; };
@@ -355,7 +355,7 @@ export class Notebook {
       this.pages = [...this.pages.filter(p => p.id !== spare?.id), ...given].sort((a, b) => a.order - b.order);
       void write(given, spare ? [spare] : []);
       this.touch(); this.changed();
-      void this.readTyped();
+      this.typedReady = this.readTyped();
     };
     if (!await give()) return false;
     this.remember({ undo: back, redo: () => void give(), at: { page: given[0].id } });

@@ -202,9 +202,9 @@ export function paint(t: Target, page: PageRec, inks: Ink[], box: Box | null = n
 
 /** How much of a page its small picture shows: the first sheet, and not all of a very tall one. */
 export const thumbHeight = (page: PageRec) => Math.min(sheetOf(page), page.w * 2);
-/** A small picture of a page, `width` CSS pixels wide. */
 /** Tape once more, over typed text, which is drawn after the ink. The canvas is set to page units. */
 export function drawTapes(ctx: CanvasRenderingContext2D, inks: Ink[], paper: PaperColor) { for (const i of tapesOf(inks)) if (!isPeeled(i.rec.id)) drawTape(ctx, i.rec, shownColor(i.rec.color, paper)); }
+/** A small picture of a page, `width` CSS pixels wide. */
 export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[], width: number, picture?: ImageBitmap | null, typed?: ((ctx: CanvasRenderingContext2D) => void) | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), res = width * dpr / page.w;
   let base: HTMLCanvasElement | null = null;

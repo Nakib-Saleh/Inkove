@@ -153,6 +153,16 @@ export class Boxes implements TextLayer {
       if (old?.outerHTML !== next.outerHTML) { if (old) old.replaceWith(next); else el.append(next); }
     }
   };
+  /** A box is mostly wider than the words in it, and a loop is drawn around the words. */
+  widths(page: string) {
+    const s = this.sheets.get(page), r = document.createRange();
+    if (s?.el.isConnected) for (const { ink, el } of s.shown.values()) {
+      const b = el.getBoundingClientRect(), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let right = 0;
+      while (walk.nextNode()) if (!walk.currentNode.parentElement?.closest('.katex-mathml')) { r.selectNodeContents(walk.currentNode); right = Math.max(right, r.getBoundingClientRect().right); }
+      if (right > b.left && b.width) ink.wide = (right - b.left) * el.offsetWidth / b.width;
+    }
+  }
   lift(inks: Ink[]) {
     this.lifted = new Set(inks.map(i => i.rec.id));
     for (const s of this.sheets.values()) if (s.el.isConnected) this.cover(s);
