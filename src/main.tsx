@@ -5,11 +5,13 @@ import { loadLibrary } from './data/library';
 import { watchErrors } from './report';
 import { applyTheme, readTheme } from './ui/Settings';
 import { notify } from './ui/bits';
+import { quickButtons } from './ui/press';
 import { finishSignIn } from './sync/google';
 import './styles.css';
 
 watchErrors();
 applyTheme(readTheme());
+quickButtons();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(readTheme()));
 
 // Safari ignores the "no zoom" setting in the page, and can leave the page shifted after typing.

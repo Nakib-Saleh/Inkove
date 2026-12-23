@@ -13,6 +13,7 @@ import type { InkChange, Notebook, Place } from '../data/notebook';
 import { newId, sheetOf, type PageRec, type Pen, type StrokeRec } from '../data/types';
 import { Slides, type Crop, type Want } from '../pdf/pdf';
 import { boxesOf, placeAt, textOf, wordAt, type PageText } from '../pdf/text';
+import { onGlass } from './pen';
 import { clipTo, drawInk, drawSheet, goesOnTop, layered, paint, PAPER, shownColor, targetOf, type Target } from './draw';
 import { cut, Ink, moved, pack, swipeBox, touches, turned, unpack, variant, type Swipe } from './ink';
 import { canErase, dragOf, handled, lookOf, Loop, makeFrame, partAt, pickedBy, recoloured, refilled, roomFor, showCorners, type Change, type Part } from './selecting';
@@ -31,6 +32,7 @@ const MAX_PIXELS = 8.5e6;                            // largest page canvas; big
 const MAX_SCALE = 7;
 const HOLD_MS = 450, HOLD_MOVE = 3.5;                // keep the pen this still to straighten a line
 const PALM_MS = 350;                                 // touches this soon after the pen are a palm
+const FLICK_MS = 400, FINGER = 60;                   // unless a touch no wider than this goes somewhere within this time
 const SLIDE_PIXELS = 16e6;                           // slide pictures to keep ready for pages off the screen
 
 interface View { s: number; tx: number; ty: number }
@@ -93,12 +95,14 @@ export class Surface {
   private frame = document.createElement('div');   // outline around selected ink
   private detail: { canvas: HTMLCanvasElement; base: HTMLCanvasElement | null; x: number; y: number; res: number } | null = null;
   private detailDue = true;
-  private live: { id: number; action: Action } | null = null;
+  private live: { id: number; action: Action; pen: boolean } | null = null;
   private lastPen = -1e9;
   /** In read mode the pen and the mouse move the pages like a finger, and nothing is written. */
   private reads = false;
   /** The pen that is moving the pages in read mode: fingers that touch meanwhile are a resting hand. */
   private panPen: number | null = null;
+  /** A finger that landed so soon after the pen that it may be the hand. If it goes on like a finger, it still counts. Without a number there is more than one. */
+  private early: { id: number | null; x: number; y: number; t: number } | null = null;
   get reading() { return this.reads; }
   set reading(on: boolean) {
     if (on === this.reads) return;
@@ -154,6 +158,9 @@ export class Surface {
     // Without this iPadOS treats fast pen strokes as handwriting-to-text and drops some of them.
     for (const type of ['touchstart', 'touchmove'] as const)
       on(type, e => { if (!onButton(e.target)) e.preventDefault(); }, { passive: false });
+    for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) on(type, this.compare, { passive: true });
+    const hidden = () => { if (document.hidden) { this.lose(); this.loseFingers(0); } };
+    document.addEventListener('visibilitychange', hidden); this.stops.push(() => document.removeEventListener('visibilitychange', hidden));
     on('contextmenu', e => e.preventDefault());
 
     doc.onInk.add(this.inkChanged); doc.onChange.add(this.pagesChanged);
@@ -204,7 +211,7 @@ export class Surface {
     this.locate();
     if (Math.round(r.width) === this.W && Math.round(r.height) === this.H && devicePixelRatio === this.dpr) return;
     if (!r.width || !r.height) return;
-    this.live?.action.end(true); this.live = null;
+    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.measure();
@@ -662,7 +669,7 @@ export class Surface {
   get across() { return this.sideways; }
   set across(on: boolean) {
     if (on === this.sideways) return;
-    this.live?.action.end(true); this.live = null;
+    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.sideways = on; this.loose = false;
@@ -778,7 +785,18 @@ export class Surface {
   private fingerDown(e: PointerEvent) {
     if (this.panPen !== null && e.pointerId !== this.panPen) return;   // a hand resting while the pen reads
     keep(timings.touches, `${Math.round(e.width)}x${Math.round(e.height)}${this.live ? ' while writing' : ''}`, 60);
-    if (this.live || e.timeStamp - this.lastPen < PALM_MS) return;   // a resting hand
+    if (this.live) return;   // a resting hand
+    if (e.timeStamp - this.lastPen < PALM_MS) { this.early = { id: this.early && e.timeStamp - this.early.t < FLICK_MS ? null : e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; return; }
+    this.takeFinger(e);
+  }
+  /** Moves that begin right after writing: a small touch that goes somewhere at once is a finger, not a hand. */
+  private late(e: PointerEvent) {
+    const w = this.early;
+    if (!w || w.id !== e.pointerId) return;
+    if (this.live || e.timeStamp - w.t > FLICK_MS || Math.max(e.width, e.height) > FINGER) { this.early = null; return; }
+    if (Math.hypot(e.clientX - w.x, e.clientY - w.y) > 22) { this.early = null; this.takeFinger(e); }
+  }
+  private takeFinger(e: PointerEvent) {
     if (this.gesture?.turns && !this.stopTurn()) return;
     this.host.setPointerCapture(e.pointerId);
     this.locate();
@@ -827,12 +845,33 @@ export class Surface {
     }
     this.rest();
   }
+  // iPadOS can take a touch away without telling, for example when one of its own gestures begins. The app would go on thinking
+  // that the pen is down, and listen to nothing else. So what is down here is compared with what the browser says is there.
+  private compare = (e: TouchEvent) => {
+    const { fingers, pen } = onGlass(e), { live, panPen } = this, lost = pen === false && (live?.pen || panPen !== null);
+    if (e.type === 'touchstart') { if (lost) this.lose(); this.loseFingers(fingers + (this.panPen === null ? 0 : 1)); return; }
+    // The end of this touch itself may still be on its way.
+    const left = fingers ? [] : [...this.fingers.keys()].filter(id => id !== panPen);
+    if (lost || left.length) setTimeout(() => { if (lost && live === this.live && panPen === this.panPen) this.lose(); for (const id of left) if (this.fingers.has(id)) this.loseFinger(id); }, 60);
+  };
+  /** Ends what the pen was doing as if it lifted, so the stroke is kept. */
+  private lose() {
+    if (this.panPen !== null) { const id = this.panPen; this.panPen = null; this.loseFinger(id); }
+    if (!this.live) return;
+    const { action } = this.live;
+    this.live = null; this.slides.pen(false);
+    action.end(false);
+    this.schedule();
+  }
+  /** Forgets the oldest fingers when there are more here than on the screen. */
+  private loseFingers(there: number) { for (const id of [...this.fingers.keys()].slice(0, Math.max(0, this.fingers.size - there))) this.loseFinger(id); }
+  private loseFinger(id: number) { const e = new PointerEvent('pointercancel', { pointerId: id, pointerType: 'touch' }); this.fingerUp(e, true); this.taps.up(e, true); }
   /** The pen has landed, so any fingers on the screen are a resting hand: undo what they just did. */
   private rejectPalm(now: number) {
     this.stopMotion();
     clearTimeout(this.wheelTimer);
     const g = this.gesture;
-    this.fingers.clear(); this.gesture = null;
+    this.fingers.clear(); this.gesture = null; this.early = null;
     if (g?.moved && (g.turns || now - g.began < 700)) this.view = { ...g.from };
     this.loose = false;
     this.settle();
@@ -845,12 +884,14 @@ export class Surface {
     if (e.pointerType === 'touch') { if (this.live || this.motion) this.taps.no(); this.taps.down(e); this.fingerDown(e); return; }
     this.taps.pen(e.timeStamp);
     if (this.reads) {
-      if (this.panPen !== null || e.button > 0) return;
+      if (e.button > 0) return;
+      if (this.panPen !== null) { if (e.pointerType !== 'pen') return; this.lose(); }
       this.rejectPalm(e.timeStamp);
       this.panPen = e.pointerId; this.fingerDown(e);
       return;
     }
     const eraserEnd = e.button === 5;
+    if (this.live?.pen && e.pointerType === 'pen') this.lose();   // there is only one pen, so its last stroke is over
     if (this.live || (e.button > 0 && !eraserEnd)) return;
     e.preventDefault();
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -859,10 +900,10 @@ export class Surface {
     this.rejectPalm(e.timeStamp);
     this.lastPen = e.timeStamp;
     const action = this.actionFor(eraserEnd ? 'eraser' : tools().tool, e);
-    if (action) { this.live = { id: e.pointerId, action }; this.slides.pen(true); }
+    if (action) { this.live = { id: e.pointerId, action, pen: e.pointerType === 'pen' }; this.slides.pen(true); }
   };
   private move = (e: PointerEvent) => {
-    if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.taps.move(e); this.fingerMove(e); return; }
+    if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.taps.move(e); this.late(e); this.fingerMove(e); return; }
     if (!this.live || e.pointerId !== this.live.id) return;
     const began = performance.now(), all = e.getCoalescedEvents?.() ?? [], events = all.length ? all : [e];
     this.lastPen = e.timeStamp;

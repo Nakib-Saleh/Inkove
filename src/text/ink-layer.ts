@@ -8,7 +8,7 @@
 //   on the paper      with "beside", next to the text: it is held to the line it is next to
 //
 // The lasso selects handwriting anywhere on the page. Dropped somewhere else, it goes to what is there.
-import { setPenDown } from '../ink/pen';
+import { onGlass, setPenDown } from '../ink/pen';
 import { closeHistory } from 'prosemirror-history';
 import type { Node } from 'prosemirror-model';
 import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
@@ -78,7 +78,7 @@ export class InkLayer {
   private left = 0; private top = 0; private dpr = 1;
   private areas: Area[] = [];
   private pieces = new Map<string, Piece>();
-  private live: { id: number; action: Action } | null = null;
+  private live: { id: number; action: Action; pen: boolean } | null = null;
   private lastPen = -1e9;
   private last: { key: string; box: Box; t: number } | null = null;
   private fingers = new Map<number, number>();
@@ -140,6 +140,9 @@ export class InkLayer {
     // A hand that landed before the pen must not count as a tap when it lifts.
     on('touchend', e => { for (const t of e.changedTouches) { if (this.taps.up(contact(t, e))) { e.preventDefault(); this.titleFor(true); this.typable = false; this.view.updateState(this.view.state); } const at = this.fingers.get(t.identifier); this.fingers.delete(t.identifier); if (at !== undefined && this.lastPen > at) e.preventDefault(); } });
     on('touchcancel', e => { for (const t of e.changedTouches) { this.fingers.delete(t.identifier); this.taps.up(contact(t, e), true); } });
+    on('touchend', this.ended); on('touchcancel', this.ended);
+    const hidden = () => { if (document.hidden) this.lose(); };
+    document.addEventListener('visibilitychange', hidden); this.stops.push(() => document.removeEventListener('visibilitychange', hidden));
     on('focusin', e => { if (e.target instanceof Element && e.target.matches('.text-title')) outside.pen(false); });
     root.addEventListener('click', this.tap); this.stops.push(() => root.removeEventListener('click', this.tap));
     const scrolled = () => this.soon();
@@ -291,6 +294,7 @@ export class InkLayer {
   /** Two or three fingers only undo and redo while the page is for the pen. While typing, iPadOS has its own gestures for text. */
   private taps = new Taps(fingers => { if (!this.reads && tools().writing.taps) this.outside.tapped?.(fingers); });
   private touch = (e: TouchEvent) => {
+    if (onGlass(e).pen === false && this.live?.pen) this.lose();
     if (!stylus(e)) {
       if (e.touches.length === e.changedTouches.length) this.penBefore = this.writing;
       if (this.live || !this.penBefore || this.reads || onControl(e.target) || !this.inside(e.target)) this.taps.no();
@@ -304,6 +308,8 @@ export class InkLayer {
     for (const t of e.changedTouches) this.fingers.set(t.identifier, e.timeStamp);
     this.allowTyping();
   };
+  /** A little later, as the end of the pen itself may still be on its way. */
+  private ended = (e: TouchEvent) => { const { live } = this; if (live?.pen && onGlass(e).pen === false) setTimeout(() => { if (live === this.live) this.lose(); }, 60); };
   /** Right after writing, Safari can miss that the text can be typed in again. Then this puts the cursor where the tap was. */
   private tap = (e: MouseEvent) => {
     const { view } = this, t = e.target, on = document.activeElement;
@@ -327,7 +333,10 @@ export class InkLayer {
 
   /* ---------- the pen ---------- */
   private down = (e: PointerEvent) => {
-    if (!this.view || this.reads || e.pointerType === 'touch' || onControl(e.target) || !this.inside(e.target)) return;
+    if (this.live?.pen && e.pointerType === 'pen') this.lose();   // there is only one pen, so its last stroke is over
+    // The layer that is written on was still over the page then.
+    const target = e.target === this.wet ? document.elementFromPoint(e.clientX, e.clientY) : e.target as Element | null;
+    if (!this.view || this.reads || e.pointerType === 'touch' || onControl(target) || !this.inside(target)) return;
     if (takingColor()) { e.preventDefault(); e.stopPropagation(); this.lastPen = e.timeStamp; this.takeColor(at(e)); return; }
     const usable = !this.live && (e.button <= 0 || e.button === 5);
     // What the lasso chose, or a picture just added, can be dragged with the pen or the mouse, also while typing.
@@ -337,7 +346,7 @@ export class InkLayer {
     e.preventDefault(); e.stopPropagation();
     this.lastPen = e.timeStamp; this.taps.pen(e.timeStamp);
     if (e.pointerType === 'pen' || this.mouse) this.penIn();
-    const target = e.target as Element, sketch = target.closest<HTMLElement>('.ink-block.small');
+    const sketch = target!.closest<HTMLElement>('.ink-block.small');
     if (sketch && !part) { this.open(sketch.dataset.id!); return; }
     this.root.setPointerCapture(e.pointerId);
     this.measure();
@@ -351,7 +360,7 @@ export class InkLayer {
       else if (tool === 'lasso') action = this.lasso(p, inPad);
       else action = this.write(e, isPen(tool) ? tool : 'ball', inPad);
     }
-    this.live = { id: e.pointerId, action };
+    this.live = { id: e.pointerId, action, pen: e.pointerType === 'pen' };
     setPenDown(true);
     this.wet.style.pointerEvents = 'auto';   // so the browser doesn't look through the whole page for what is under the pen
   };
@@ -372,6 +381,13 @@ export class InkLayer {
     const now = performance.now();
     keep(timings.delay, now - events[events.length - 1].timeStamp); keep(timings.draw, now - began);
   };
+  /** The browser never told that the pen lifted, which happens when a gesture of iPadOS begins. Without this, nothing else would be listened to. The stroke is kept. */
+  private lose() {
+    const { live } = this;
+    if (!live) return;
+    this.live = null; setPenDown(false); this.wet.style.pointerEvents = '';
+    live.action.end(false); this.soon();
+  }
   private up(e: PointerEvent, cancelled: boolean) {
     if (!this.live || e.pointerId !== this.live.id) return;
     e.preventDefault(); e.stopPropagation();
