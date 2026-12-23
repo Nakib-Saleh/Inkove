@@ -53,6 +53,10 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
   useEffect(() => {
     const s = surface.current = new Surface(host.current!, doc, setState, readPlace(doc.id), add, isAcross());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
+    s.tapped = fingers => {
+      const undo = fingers === 2, can = undo ? doc.canUndo : doc.canRedo, at = undo ? doc.undo() : doc.redo();
+      if (at) s.reveal(at); else notify(can ? undo ? 'Undone' : 'Redone' : undo ? 'Nothing to undo' : 'Nothing to redo');
+    };
     s.reading = isReading(doc.id);
     if (tools().tool === 'text' && !doc.pages.some(p => p.slide)) setTools({ tool: 'ball' });
     if (import.meta.env.MODE !== 'production') Object.assign(window, { surface: s, doc });
