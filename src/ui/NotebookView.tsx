@@ -10,8 +10,10 @@ import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState, type TapAt } from '../ink/surface';
 import { anchorOf, IconButton, notify, type Anchor } from './bits';
+import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
+import { opened } from './here';
 import { lastTab, Pages, type PagesTab } from './Pages';
 import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
@@ -104,7 +106,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     const typed = () => { if (doc.hasTyped && surface.current === s) { setTyping(t => t ?? { first: null }); refresh(); } };
     s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
     doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
-    const stopRemote = onRemote(a => doc.remote(a));
+    const stopRemote = onRemote(a => doc.remote(a)), closed = opened({ id: doc.id, where: () => s.position(), show: at => { if (doc.page(at.page!)) s.jumpTo({ page: at.page!, offset: at.offset }); } });
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
@@ -147,7 +149,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
-      doc.onChange.delete(refresh); doc.onTyped.delete(typed); stopRemote();
+      doc.onChange.delete(refresh); doc.onTyped.delete(typed); stopRemote(); closed();
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);
@@ -159,6 +161,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
+        <DeskButton item={item} />
         {!reading && <>
           <Toolbar slides={slides} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
           <span className="bar" />
@@ -173,7 +176,8 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       </header>
       <div className="desk">
         <div className="surface" ref={host} role="application" aria-label="Notebook page" />
-        {state && <div className="where">
+        {/* On a narrow screen there is no room for it between the pens. */}
+        {state && <div className="where"><DeskButton item={item} not={() => s().writing} />
           <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>
           {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
         </div>}

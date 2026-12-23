@@ -7,7 +7,9 @@ import { onLocalChange } from '../data/db';
 import { penPause } from '../ink/pen';
 import { picturesArrived } from '../ink/pictures';
 import { device, deviceName } from './clock';
+import { watchUse } from '../ui/in-use';
 import { CloudSync } from './cloud';
+import { DESK, fromPeer, leadDesk, startDesk } from './desk';
 import { tellRemote } from './events';
 import { DriveFinder, TrialFinder, type Finder, type Seen, type Signal } from './finder';
 import { cloudKind, googleConfig, setGoogleConfig, signedIn, SignInAgain } from './google';
@@ -21,7 +23,7 @@ const VERSION = 1;
 const me = (): Seen => ({ device, name: deviceName() });
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-interface Peer { device: string; name: string; link: Link; live: boolean; offer?: string; since: number }
+interface Peer { device: string; name: string; link: Link; live: boolean; desk: number; offer?: string; since: number }
 const peers = new Map<string, Peer>();
 let finders: Finder[] = [];
 let cloud: CloudSync | null = null;
@@ -36,7 +38,7 @@ function showPeers() {
   // There: in the latest list, and said so in the last minute and a half (a device in the background stops saying it).
   const listed = new Set([...lists.values()].flatMap(l => [...l]));
   const live = [...peers.values()].filter(p => p.live), near = [...seen].filter(([d, s]) => listed.has(d) && Date.now() - s.at < 90_000 && !isLive(d));
-  const next = { peers: live.map(p => ({ device: p.device, name: p.name, live: true })), looking: finders.length > 0, near: near.map(([, s]) => s.name || 'your other device'), stuck: near.some(([, s]) => s.failed >= 3) };
+  const next = { peers: live.map(p => ({ device: p.device, name: p.name, live: true, desk: p.desk })), looking: finders.length > 0, near: near.map(([, s]) => s.name || 'your other device'), stuck: near.some(([, s]) => s.failed >= 3) };
   const now = syncStatus();
   if (JSON.stringify([now.peers, now.looking, now.near, now.stuck]) !== JSON.stringify([next.peers, next.looking, next.near, next.stuck])) setSyncStatus(next);
 }
@@ -89,7 +91,7 @@ async function push(keys: string[]) {
 /* ---------- direct connections ---------- */
 function connect(link: Link, who: Seen, offer?: string): Peer {
   peers.get(who.device)?.link.close();
-  const peer: Peer = { device: who.device, name: who.name, link, live: false, offer, since: Date.now() };
+  const peer: Peer = { device: who.device, name: who.name, link, live: false, desk: 0, offer, since: Date.now() };
   peers.set(who.device, peer);
   link.onOpen = () => void hello(peer);
   link.onClose = () => {
@@ -104,7 +106,7 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
   return peer;
 }
 async function hello(peer: Peer) {
-  await peer.link.send({ t: 'hello', v: VERSION, device, name: deviceName(), digest: digest(await allMeta()), google: !!googleConfig() });
+  await peer.link.send({ t: 'hello', v: VERSION, device, name: deviceName(), digest: digest(await allMeta()), google: !!googleConfig(), desk: DESK });
 }
 async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffer) {
   switch (msg.t) {
@@ -113,7 +115,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
         setSyncStatus({ problem: `${String(msg.name)} has a different version of Inkove. Open Inkove on both devices again so they update.` });
         peer.link.close(); return;
       }
-      peer.name = String(msg.name || peer.name); peer.live = true; const s = seen.get(peer.device); if (s) s.failed = 0; showPeers();
+      peer.name = String(msg.name || peer.name); peer.desk = Number(msg.desk) || 0; peer.live = true; const s = seen.get(peer.device); if (s) s.failed = 0; showPeers();
       // Share the Google project with a device that does not have it yet, so it can sign in too.
       const config = googleConfig();
       if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
@@ -153,6 +155,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
     case 'co-join': case 'co-start': case 'co-steps':
       if (peer.live) live.page(String(msg.page))?.hear(peer.device, msg);
       return;
+    case 'desk': if (peer.live) await fromPeer({ device: peer.device, name: peer.name }, msg); return;
     case 'google':
       if (!googleConfig() && msg.id) { setGoogleConfig({ id: String(msg.id), secret: String(msg.secret ?? '') }); setSyncStatus({}); }
       return;
@@ -283,12 +286,14 @@ function useCloud() {
 export function startSync() {
   if (started) return;
   started = true;
+  watchUse(); startDesk((from, wish, say) => void import('../ui/arrive').then(m => m.arrive(from, wish, say)).catch((e: unknown) => { console.error(e); say('cannot'); }));
   const begin = () => {
     // For tests: drops the direct connections, as a Wi-Fi hiccup would.
-    if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()) } });
+    if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()), Link } });
     useCloud();
     useFinders();
     useLive();
+    leadDesk((to, msg) => { const p = peers.get(to); if (p?.live) void p.link.send(msg).catch(() => {}); });
     onLocalChange(changedHere);
     tabs?.addEventListener('message', (e: MessageEvent<string[]>) => changedHere(e.data));
     setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) void cloudNow(); }, 60_000);
@@ -332,4 +337,5 @@ export function connectNow() {
 }
 /** For tests: waits until nothing is waiting to be sent. */
 export async function settled() { for (let i = 0; i < 50 && (waiting.size || rounding); i++) await sleep(100); }
+export { ask } from './desk';
 export { syncStatus };
