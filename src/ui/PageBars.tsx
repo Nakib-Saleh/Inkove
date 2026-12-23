@@ -1,6 +1,6 @@
 // The small bars on a typed page: for selected text, formulas and tables, and the handle that moves blocks.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BetweenHorizontalStart, BetweenVerticalStart, Bold, Code, Copy, CornerDownLeft, GripVertical, Highlighter, Italic, Link, Repeat2, Sigma, Strikethrough, Trash2, Underline, type LucideIcon } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BetweenHorizontalStart, BetweenVerticalStart, Bold, Code, Copy, CornerDownLeft, GripVertical, NotebookPen, Highlighter, Italic, Link, Repeat2, Sigma, Strikethrough, Trash2, Underline, type LucideIcon } from 'lucide-react';
 import type { Command, Transaction } from 'prosemirror-state';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable } from 'prosemirror-tables';
 import { blockAt, blockNear, copyBlock, deleteBlock, dropAt, lineBelow, lineOf, moveBlock, select, shiftBlock, type Block, type Drop } from '../text/blocks';
@@ -97,7 +97,7 @@ export function TableBar({ table, body, editor }: { table: NonNullable<EditorNow
 }
 
 /* ---------- moving blocks ---------- */
-export function Handle({ editor, body, scroller, now, list }: { editor: PageEditor; body: Body; scroller: Body; now: EditorNow; list: Choice[] }) {
+export function Handle({ editor, body, scroller, now, list, onKeep }: { /** Moves a sketch to a notebook. */ onKeep: (sketch: string) => void; editor: PageEditor; body: Body; scroller: Body; now: EditorNow; list: Choice[] }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null), [drop, setDrop] = useState<Drop | null>(null), [menu, setMenu] = useState<Anchor | null>(null), [turn, setTurn] = useState<Anchor | null>(null);
   const block = useRef<Block | null>(null), drag = useRef<{ x: number; y: number; on: boolean; frame: number } | null>(null), hovering = useRef(false), target = useRef<Drop | null>(null);
   const busy = !!(menu || turn);
@@ -154,6 +154,7 @@ export function Handle({ editor, body, scroller, now, list }: { editor: PageEdit
     {drop && outer && <i className="drop-line" style={{ left: drop.left - outer.left, top: drop.y - outer.top, width: drop.width }} />}
     {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={[
       ...(node?.isTextblock || node?.type === schema.nodes.list_item || node?.type === schema.nodes.toggle ? [{ label: 'Turn into…', icon: Repeat2, run: () => setTurn(menu) }] : []),
+      ...(node?.type === schema.nodes.ink ? [{ label: 'Move to a notebook', icon: NotebookPen, run: () => onKeep(node.attrs.id as string) }] : []),
       { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(b => lineBelow(editor.view.state, b))(); editor.focus(); } },
       { label: 'Duplicate', icon: Copy, run: act(b => copyBlock(editor.view.state, b)) },
       { label: 'Move up', icon: ArrowUp, run: act(b => shiftBlock(editor.view.state, b, true)) },

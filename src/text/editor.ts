@@ -9,12 +9,14 @@ import { CellSelection, isInTable, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view';
 import { waiting } from '../data/db';
 import { addPicture, onOtherTab, pageStamp, readPage, saveDoc } from '../data/docs';
-import { clip, pasted } from '../ink/clipboard';
+import { clip, pasted, pastedSheet } from '../ink/clipboard';
+import { windowId } from '../data/window-id';
 import { device } from '../sync/clock';
 import { onRemote } from '../sync/events';
 import { homeHref, targetOf, type Target } from '../data/links';
 import { common, keyOf, mergePage, readable, type PageVersion } from '../sync/merge';
 import type { DocJson, Item, Jot } from '../data/types';
+import { booksIn, DONE, onlyBooks, perform } from './bookstep';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
@@ -23,6 +25,7 @@ import { awayLinks, linkPlugin, linkTyped, putLink, signNow, type Sign } from '.
 import { parseMarkdown, writeMarkdown } from './markdown';
 import { schema } from './schema';
 import { nodeViews } from './views';
+import { readyWindows, windowsIn } from './window-node';
 
 const n = schema.nodes, m = schema.marks;
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -54,6 +57,9 @@ const titleHint = (title: Node) => title.attrs.level ? `Toggle heading ${title.a
 /** What the bars and menus around the text use of its editor. Typed text on notebook pages has the same ones. */
 export type Editing = Pick<PageEditor, 'view' | 'run' | 'mark' | 'setLink' | 'focus' | 'editMath' | 'addMath' | 'addMathBlock' | 'writeMath' | 'closeMath' | 'askLink' | 'pickLink' | 'closeSlash' | 'slashKey'>;
 
+/** The last pages that were open, so that undo goes on where it was after looking at a notebook and coming back. */
+const before = new Map<string, EditorState>(), KEPT = 3;
+
 export class PageEditor {
   readonly view: EditorView;
   private slash: Sign | null = null;
@@ -81,22 +87,37 @@ export class PageEditor {
     const [rec, w] = await Promise.all([readPage(id), pageStamp(id)]);
     let doc: Node;
     try { doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
-    return new PageEditor(host, id, doc, rec?.jots ?? [], w, outside);
+    const jots = rec?.jots ?? [], was = before.get(id), loose = await readyWindows(rec?.doc);
+    before.delete(id);
+    const same = was && was.doc.eq(doc) && keyOf(jotsOf(was)) === keyOf(jots);   // not when it was changed meanwhile
+    const editor = new PageEditor(host, id, doc, jots, w, outside, same ? was : null);
+    loose();
+    return editor;
   }
-  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], w: string, private outside: Outside) {
+  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], w: string, private outside: Outside, was: EditorState | null) {
     this.known = { doc: doc.toJSON() as DocJson, jots };
     this.knownW = w;
     const flush = () => this.flush();
+    let state = EditorState.create({ doc, plugins: this.plugins(jots) });
+    if (was) { state = was.reconfigure({ plugins: state.plugins }); state = state.apply(state.tr.setSelection(Selection.atStart(state.doc))); }
     this.view = new EditorView(host, {
-      state: EditorState.create({ doc, plugins: this.plugins(jots) }),
-      nodeViews: nodeViews({ page: id, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
+      state,
+      nodeViews: nodeViews({ page: id, windows: outside.ink.windows, editMath: pos => this.editMath(pos), openPage: outside.openPage, goToNote: (label, from) => this.goToNote(label, from) }),
       attributes: { class: 'typed', 'aria-label': 'Page', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' },
       scrollMargin: { top: 90, bottom: 110, left: 0, right: 0 }, scrollThreshold: { top: 60, bottom: 90, left: 0, right: 0 },
       dispatchTransaction: tr => {
         this.view.updateState(this.view.state.apply(tr));
         if (this.mathAt !== null && tr.docChanged) { const r = tr.mapping.mapResult(this.mathAt); this.mathAt = r.deleted ? null : r.pos; }
-        if (tr.docChanged && !tr.getMeta('remote')) this.later();
-        if (tr.docChanged) this.shared?.changed();
+        // What was written in a window is kept by its notebook. Nothing on this page changed.
+        const books = tr.docChanged && !tr.getMeta('live') && !tr.getMeta(DONE) ? booksIn(tr) : [], here = tr.docChanged && !onlyBooks(tr);
+        if (here && !tr.getMeta('remote')) this.later();
+        if (here) this.shared?.changed();
+        if (books.length) {
+          const did = books.filter(s => perform(s.change)), way = tr.getMeta('history$') as { redo: boolean } | undefined;
+          // It was undone in the notebook already: undo goes on with what was done before it.
+          if (way && !here && !did.length) { (way.redo ? redoNoScroll : undoNoScroll)(this.view.state, this.view.dispatch); return; }
+          this.wrote = books[0].change.page;
+        }
         this.tell();
       },
       handleTextInput: (view, from, _, text) => {
@@ -230,12 +251,16 @@ export class PageEditor {
   }
   // After writing, undo must not bring the keyboard up, or scroll to where the text cursor was.
   undo() { if (this.outside.ink.writing) undoNoScroll(this.view.state, this.view.dispatch); else this.run(undo); }
+  /** The page of a notebook that the last change was on. */
+  private wrote = '';
   /** Undo or redo from a tap with fingers. Gives words for it when nothing on the screen shows what changed. */
   step(back: boolean): string | null {
     const { view } = this, was = view.state, jots = new Map(jotsOf(was).map(j => [j.id, j]));
     if (!(back ? undoDepth(was) : redoDepth(was))) return back ? 'Nothing to undo' : 'Nothing to redo';
+    this.wrote = '';
     if (back) this.undo(); else this.redo();
     const now = view.state, next = jotsOf(now), at = was.doc.content.findDiffStart(now.doc.content) ?? next.find(j => jots.get(j.id) !== j)?.pos ?? [...jots.values()].find(j => !next.some(k => k.id === j.id))?.pos;
+    if (this.wrote && windowsIn(now.doc).some(w => { const r = w.page === this.wrote && (view.nodeDOM(w.pos) as HTMLElement | null)?.getBoundingClientRect(); return r && r.bottom > 60 && r.top < innerHeight - 40; })) return null;
     const y = at == null ? null : view.coordsAtPos(Math.min(at, now.doc.content.size)).top;
     return y !== null && y > 40 && y < innerHeight - 40 ? null : back ? 'Undone' : 'Redone';
   }
@@ -355,6 +380,8 @@ export class PageEditor {
     if (!data) return false;
     const html = data.getData('text/html'), text = data.getData('text/plain'), files = [...data.files].filter(f => f.type.startsWith('image/'));
     if (view.state.selection.$from.parent.type.spec.code) return false;
+    const sheet = pastedSheet(data);
+    if (sheet) { insertBlock(n.page.create({ id: windowId(sheet) }))(view.state, view.dispatch); return true; }
     if (pasted(data).ink) { if (pasteTyped(view)) return true; this.outside.ink.paste(); return true; }
     if (files.length && !text) { void this.addPictures(files); return true; }
     // Code editors also give coloured HTML, which only hides that the text itself is Markdown.
@@ -489,6 +516,8 @@ export class PageEditor {
     this.shared.close();
     this.flush();
     this.stops.forEach(f => f());
+    const { state } = this.view;
+    if (undoDepth(state) || redoDepth(state)) { before.delete(this.id); before.set(this.id, state); if (before.size > KEPT) before.delete(before.keys().next().value!); }
     this.view.destroy();
   }
 }

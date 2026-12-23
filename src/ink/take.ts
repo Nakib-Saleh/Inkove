@@ -5,7 +5,7 @@ import { isPeeled, isTape } from './tape';
 
 /** The colour of the stroke at this place, the top one first. Highlighter only counts when there is nothing on it. Tape hides what is under it, until it is peeled. */
 export function colorAt(inks: Ink[], x: number, y: number, r: number) {
-  const hit = inks.filter(i => touches(i, { ax: x, ay: y, bx: x, by: y, r }) && !(isTape(i.rec) && isPeeled(i.rec.id))).reverse();
+  const hit = inks.filter(i => touches(i, { ax: x, ay: y, bx: x, by: y, r }) && !(isTape(i.rec) && isPeeled(i.rec))).reverse();
   return (hit.find(i => isTape(i.rec)) ?? hit.find(i => i.rec.pen !== 'marker') ?? hit[0])?.rec.color ?? null;
 }
 /** The colour of one point of a picture or canvas. It is copied first, because reading from a canvas makes drawing on it slow. */

@@ -8,6 +8,9 @@ import { hits, join, type Box } from '../ink/stroke';
 
 const known = new WeakMap<StrokeRec, Ink>();
 export const inkOf = (s: StrokeRec) => { let i = known.get(s); if (!i) known.set(s, i = new Ink(s)); return i; };
+/** The strokes of ink that was made already, for as long as the list stays the same. */
+const lists = new WeakMap<Ink[], StrokeRec[]>();
+export function recsOf(inks: Ink[]) { let l = lists.get(inks); if (!l) { lists.set(inks, l = inks.map(i => i.rec)); for (const i of inks) known.set(i.rec, i); } return l; }
 export const boxOf = (strokes: StrokeRec[]): Box | null => strokes.length ? strokes.map(s => inkOf(s).box).reduce(join) : null;
 
 const STEP = 64, TALL = 640;

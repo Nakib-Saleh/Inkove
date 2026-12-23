@@ -1,11 +1,20 @@
 // The page overview: small pictures of every page, to jump, reorder, copy and delete.
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Bookmark, BookmarkPlus, BookmarkX, Check, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
+import { AppWindow, Bookmark, BookmarkPlus, BookmarkX, Check, ClipboardCopy, Copy, Ellipsis, FileDown, FilePlus2, SquareCheck, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
-import { anchorOf, count, IconButton, Menu, notify, type Anchor } from './bits';
+import { awayHref } from '../data/links';
+import { copySheet } from '../ink/clipboard';
+import { link } from '../route';
+import { anchorOf, confirm, count, IconButton, Menu, notify, type Anchor } from './bits';
 import { PageThumb } from './Thumb';
 
-const loadContents = () => import('./Contents'), Contents = lazy(loadContents), SendPages = lazy(() => import('./SendPages'));
+const loadContents = () => import('./Contents'), Contents = lazy(loadContents), SendPages = lazy(() => import('./SendPages')), ShownDialog = lazy(() => import('./LinkedFrom').then(m => ({ default: m.ShownDialog })));
+/** A page that is shown on typed pages is not deleted before that was said. */
+async function askDelete(doc: Notebook, id: string) {
+  const { namesOf, shownIn } = await import('../data/shown'), where = await shownIn([id]);
+  if (where.length && !await confirm('Delete this page?', `It is shown in ${namesOf(where)}. There it will say that the page was deleted.`, 'Delete')) return;
+  await doc.deletePage(id); notify('Page deleted', { label: 'Undo', run: () => doc.undo() });
+}
 export type PagesTab = 'pages' | 'contents';
 /** The part that was open last. */
 export const lastTab = (): PagesTab => localStorage.getItem('pages-tab') === 'contents' ? 'contents' : 'pages';
@@ -15,7 +24,7 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false, 
   const list = useRef<HTMLOListElement>(null), [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   // Pages that are chosen to be copied or moved, or null when nothing is being chosen.
-  const [chosen, setChosen] = useState<Set<string> | null>(null), [send, setSend] = useState<{ move: boolean } | null>(null);
+  const [chosen, setChosen] = useState<Set<string> | null>(null), [send, setSend] = useState<{ move: boolean } | null>(null), [shown, setShown] = useState<{ id: string; number: number } | null>(null);
   const picked = chosen ? doc.pages.filter(p => chosen.has(p.id)).map(p => p.id) : [];
   const pick = (id: string) => setChosen(c => { const next = new Set(c); if (!next.delete(id)) next.add(id); return next; });
   const choose = (to: PagesTab) => { localStorage.setItem('pages-tab', to); setChosen(null); setMenu(null); onTab(to); };
@@ -85,14 +94,17 @@ export function Pages({ doc, current, onGo, onExport, onClose, reading = false, 
         <div><button className="plain" disabled={!picked.length} onClick={() => setSend({ move: false })}>Copy to…</button><button className="plain" disabled={!picked.length} onClick={() => setSend({ move: true })}>Move to…</button></div>
       </div> : !reading && <p className="hint"><span>{doc.pages.length > 1 && 'Hold and drag a page to move it.'}</span><button className="link" onClick={() => setChosen(new Set())}>Select</button></p>}</>}
       {send && <Suspense fallback={null}><SendPages doc={doc} ids={picked} move={send.move} place={place} onClose={() => setSend(null)} onDone={() => { setSend(null); setChosen(null); }} /></Suspense>}
+      {shown && <Suspense fallback={null}><ShownDialog page={shown.id} number={shown.number} book={doc.id} onClose={() => setShown(null)} /></Suspense>}
       {menu && !reading && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} items={[
         { label: 'Add blank page after', icon: FilePlus2, run: () => { doc.addPage(index); onGo(index + 1); } },
         { label: 'Duplicate', icon: Copy, run: () => void doc.duplicatePage(menu.id) },
+        { label: 'Copy, to show in a page', icon: ClipboardCopy, run: () => void copySheet(doc.id, menu.id, awayHref(link({ at: 'notebook', id: doc.id, page: menu.id }))).then(() => notify('Copied. Paste it in a typed page to show it there.'), () => notify('The page could not be copied.')) },
+        { label: 'Shown in…', icon: AppWindow, run: () => setShown({ id: menu.id, number: index + 1 }) },
         { label: 'Copy or move to a notebook…', icon: SquareCheck, run: () => setChosen(new Set([menu.id])) },
         { label: doc.page(menu.id)?.mark === undefined ? 'Bookmark…' : 'Rename bookmark…', icon: BookmarkPlus, run: () => void loadContents().then(m => m.askMark(doc, menu.id)) },
         ...(doc.page(menu.id)?.mark !== undefined ? [{ label: 'Remove bookmark', icon: BookmarkX, run: () => doc.setMark(menu.id, undefined) }] : []),
         null,
-        { label: 'Delete page', icon: Trash2, danger: true, run: () => void doc.deletePage(menu.id).then(() => notify('Page deleted', { label: 'Undo', run: () => doc.undo() })) },
+        { label: 'Delete page', icon: Trash2, danger: true, run: () => void askDelete(doc, menu.id) },
       ]} />}
     </aside>
   );

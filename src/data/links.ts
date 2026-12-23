@@ -5,6 +5,7 @@
 // link was made: then the page shows the item's present name instead (see text/links.ts). A link
 // with words of its own, such as [the second](week2.md), keeps them.
 import type { DocJson, StrokeRec } from './types';
+import { movedWindow, shownMark, windowOf } from './window-id';
 
 export interface Target { at: 'page' | 'notebook' | 'base'; id: string; /** A page of the notebook. */ page?: string }
 export function targetOf(href: unknown): Target | null {
@@ -40,7 +41,7 @@ const walk = (n: DocJson, f: (n: DocJson) => void) => { f(n); n.content?.forEach
 export function linksOf(doc: DocJson): string[] {
   const out = new Set<string>();
   walk(doc, n => {
-    if (n.type === 'page' && typeof n.attrs?.id === 'string') out.add(n.attrs.id);
+    if (n.type === 'page' && typeof n.attrs?.id === 'string') { const w = windowOf(n.attrs.id); if (w) { out.add(w.book); out.add(shownMark(w.page)); } else out.add(n.attrs.id); }
     const t = targetOf(linkOf(n)?.attrs?.href);
     if (t) { out.add(t.id); if (t.page) out.add(t.page); }
   });
@@ -70,7 +71,7 @@ export function movedHref(href: string, ids: Map<string, string>) {
 export const movedStrokes = <T extends Pick<StrokeRec, 'link'>>(list: T[], ids: Map<string, string>) => list.map(s => s.link ? { ...s, link: movedHref(s.link, ids) } : s);
 /** Makes the links in a copied page point to the other copies. */
 export function relink(doc: DocJson, ids: Map<string, string>): DocJson {
-  const pages = (n: DocJson): DocJson => n.type === 'page' && ids.has(n.attrs!.id as string) ? { ...n, attrs: { ...n.attrs, id: ids.get(n.attrs!.id as string) } }
+  const pages = (n: DocJson): DocJson => n.type === 'page' ? { ...n, attrs: { ...n.attrs, id: ids.get(n.attrs!.id as string) ?? movedWindow(n.attrs!.id as string, ids) } }
     : n.type === 'ink' ? { ...n, attrs: { ...n.attrs, strokes: movedStrokes(n.attrs!.strokes as StrokeRec[], ids) } } : n.content ? { ...n, content: n.content.map(pages) } : n;
   return changeLinks(pages(doc), r => ({ href: movedHref(r.href, ids), title: r.title }));
 }

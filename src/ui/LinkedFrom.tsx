@@ -3,6 +3,7 @@ import './linked.css';
 import { useEffect, useState } from 'react';
 import { baseOf, getItem, inTemplate, inTrash, useItems } from '../data/library';
 import { linkedFrom, linesTo, onLinks, type Line } from '../data/backlinks';
+import { shownMark } from '../data/window-id';
 import { penIsDown } from '../ink/pen';
 import { follow, link, type Route } from '../route';
 import { Dialog } from './bits';
@@ -30,16 +31,16 @@ function useLinked(id: string) {
   return found?.flatMap(f => { const item = getItem(f.from); return item && !inTrash(item) && !inTemplate(item) ? [{ item, lines: f.lines }] : []; }).sort((a, b) => b.item.updated - a.item.updated) ?? null;
 }
 
-function List({ id, onPick }: { id: string; onPick?: () => void }) {
+function List({ id, onPick, from = id, none = 'No page links here yet. In a page, type [[ or @ to make a link.' }: { id: string; onPick?: () => void; /** The item that is open. */ from?: string; none?: string }) {
   const found = useLinked(id), [all, setAll] = useState(false);
   if (!found) return null;
-  if (!found.length) return onPick ? <p className="quiet">No page links here yet. In a page, type [[ or @ to make a link.</p> : null;
+  if (!found.length) return onPick ? <p className="quiet">{none}</p> : null;
   return (
     <section className="linked" aria-label="Linked from">
       {!onPick && <h2>Linked from</h2>}
       <ul>{found.slice(0, all ? undefined : FEW).map(({ item, lines }) => { const to: Route = item.kind === 'notebook' ? { at: 'notebook', id: item.id, page: lines[0].page } : routeOf(item); return (
         <li key={item.id}>
-          <a href={link(to)} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); onPick?.(); follow(to, id); }}>
+          <a href={link(to)} onClick={e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); onPick?.(); follow(to, from); }}>
             <ItemIcon item={item} size={18} />
             <span><strong>{nameOf(item)}</strong>{baseOf(item) && <em>{nameOf(baseOf(item)!)}</em>}
               {lines.filter(l => l.before.trim() || l.after.trim()).slice(0, LINES).map((l, i) => <small key={i}>{l.before}<b>{l.name}</b>{l.after}</small>)}
@@ -53,6 +54,14 @@ function List({ id, onPick }: { id: string; onPick?: () => void }) {
 }
 
 export const LinkedFrom = ({ id }: { id: string }) => <List id={id} />;
+
+/** The typed pages with a window onto this page of a notebook. */
+export function ShownDialog({ page, book, number, onClose }: { page: string; book: string; number: number; onClose: () => void }) {
+  return <Dialog title={`Page ${number} is shown in`} onClose={onClose} className="small">
+    <List id={shownMark(page)} from={book} onPick={onClose} none="No typed page shows this one yet. Copy it, and paste it in a typed page. Or type / there, and choose &quot;From a notebook&quot;." />
+    <div className="row end"><button className="solid" onClick={onClose}>Done</button></div>
+  </Dialog>;
+}
 
 /** The same for a notebook or a database, opened from its menu. */
 export default function LinkedDialog({ id, onClose }: { id: string; onClose: () => void }) {

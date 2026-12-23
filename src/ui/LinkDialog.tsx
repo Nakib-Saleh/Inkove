@@ -45,9 +45,10 @@ export default function LinkDialog({ now, onPick, onClose }: { now?: string; onP
   );
 }
 
-function PagePick({ book, onPick }: { book: Item; onPick: (page: string) => void }) {
+/** The pages of a notebook as small pictures, to choose one. */
+export function PagePick({ book, onPick }: { book: Item; onPick: (page: string) => void }) {
   const [doc, setDoc] = useState<Notebook | null>(null);
-  useEffect(() => { let gone = false; void Notebook.open(book.id).then(d => { if (!gone) setDoc(d); }, console.error); return () => { gone = true; }; }, [book.id]);
+  useEffect(() => { let gone = false; const opened = Notebook.open(book.id); opened.then(d => { if (!gone) setDoc(d); }, console.error); return () => { gone = true; void opened.then(d => d.close(), () => {}); }; }, [book.id]);
   return <ol className="page-pick">{doc?.pages.map((p, i) => (
     <li key={p.id}><button className="sheet-button" aria-label={`Page ${i + 1}${p.mark ? `, ${p.mark}` : ''}`} onClick={() => onPick(p.id)}><PageThumb doc={doc} page={p} /></button><span>{i + 1}{p.mark && ` · ${p.mark}`}</span></li>
   ))}</ol>;

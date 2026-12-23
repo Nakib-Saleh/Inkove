@@ -1,12 +1,12 @@
 // Covering and showing everything under tape at once, for testing yourself.
-import { showAll, useTape } from '../ink/tape';
+import { showAll, useTape, type Taped } from '../ink/tape';
 
-export function TapeButtons() {
-  const { open, except } = useTape(), some = except.size > 0;
+export function TapeButtons({ on }: { on: Taped }) {
+  const { covered, shown } = useTape(on);
   return (
     <div className="tape-buttons" role="group" aria-label="Tape">
-      <button disabled={!open && !some} onClick={() => showAll(false)}>Cover all</button>
-      <button disabled={open && !some} onClick={() => showAll(true)}>Show all</button>
+      <button disabled={covered} onClick={() => showAll(false, on)}>Cover all</button>
+      <button disabled={shown} onClick={() => showAll(true, on)}>Show all</button>
     </div>
   );
 }

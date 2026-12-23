@@ -8,6 +8,7 @@ import { onOtherTab } from './docs';
 import { getItem } from './library';
 import { changeLinks, linksOf, runsIn } from './links';
 import type { BoxRec, DocJson, TextRec } from './types';
+import { shownMark, windowOf } from './window-id';
 
 /** What each page links to. */
 const links = new Map<string, string[]>();
@@ -82,6 +83,8 @@ export async function linkedFrom(id: string): Promise<string[]> {
   await (ready ??= start().catch((error: unknown) => { ready = undefined; throw error; }));
   if (waiting.size || waitingBoxes.size) await look();
   const db = await database(), pages = new Set([...boxes.values()].filter(b => b.to.includes(id)).map(b => b.page)), from = new Set([...links].filter(([, to]) => to.includes(id)).map(([p]) => p));
+  // A window shows its page also after that moved to another notebook.
+  if (getItem(id)?.kind === 'notebook') for (const { id: p } of await pagesOf(id)) for (const [x, to] of links) if (to.includes(shownMark(p))) from.add(x);
   for (const p of pages) { const page = await db.get('pages', p); if (page) from.add(page.notebook); }
   from.delete(id);
   return [...from];
@@ -93,9 +96,11 @@ const words = (list: DocJson[]) => list.map(n => n.text ?? (n.type === 'math' ? 
 const short = (s: string, most: number, end: boolean) => s.length <= most ? s : end ? `…${s.slice(-most).replace(/^\S*\s/, '')}` : `${s.slice(0, most).replace(/\s\S*$/, '')}…`;
 /** The lines of a page that link to an item, with the names that things have now. A page that only holds the item inside it gives none. */
 export async function linesTo(from: string, id: string): Promise<Line[]> {
-  const db = await database(), out: Line[] = [];
+  const db = await database(), out: Line[] = [], order = getItem(id)?.kind === 'notebook' ? (await pagesOf(id)).map(p => p.id) : [];
   let page: string | undefined;
   const read = (n: DocJson) => {
+    const win = n.type === 'page' && windowOf(n.attrs?.id), at = win ? order.indexOf(win.page) : -1;
+    if (win) { if (at >= 0 || shownMark(win.page) === id) out.push({ before: at < 0 ? '' : `Shows page ${at + 1}`, name: '', after: '' }); return; }
     if (n.type === 'page') { if (n.attrs?.id === id && getItem(id)?.parent !== from) out.push({ before: '', name: '', after: '' }); return; }
     const line = n.content ?? [];
     if (!line.some(c => c.marks)) { line.forEach(read); return; }
@@ -104,8 +109,8 @@ export async function linesTo(from: string, id: string): Promise<Line[]> {
   };
   const all = (doc: DocJson) => read(changeLinks(doc, r => { const text = getItem(r.target.id)?.title; return text ? { text, title: text, href: r.href } : null; }));
   if (getItem(from)?.kind === 'notebook') {
-    const order = (await pagesOf(from)).map(p => p.id).filter(p => [...boxes.values()].some(b => b.page === p && b.to.includes(id)));
-    for (const b of (await boxesOn(order)).sort((a, b) => order.indexOf(a.page) - order.indexOf(b.page) || a.y - b.y)) if (boxes.get(b.id)?.to.includes(id)) { page = b.page; all(b.doc); }
+    const written = (await pagesOf(from)).map(p => p.id).filter(p => [...boxes.values()].some(b => b.page === p && b.to.includes(id)));
+    for (const b of (await boxesOn(written)).sort((a, b) => written.indexOf(a.page) - written.indexOf(b.page) || a.y - b.y)) if (boxes.get(b.id)?.to.includes(id)) { page = b.page; all(b.doc); }
     return out;
   }
   const doc = (await db.get('docs', from))?.doc;

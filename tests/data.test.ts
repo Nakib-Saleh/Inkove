@@ -76,7 +76,7 @@ describe('notebook', () => {
     expect(n.canUndo).toBe(false);
     n.redo(); n.redo(); n.redo(); await saved();
     expect((await stored(n))[0]).toEqual([half.rec.id, b.rec.id]);
-    const again = await Notebook.open(n.id), read = (await again.load(page))[0].rec;
+    const again = await Notebook.read(n.id), read = (await again.load(page))[0].rec;
     expect(read.pts).toEqual(half.rec.pts);
   });
   it('applies an undo to a page that is no longer in memory, or still loading', async () => {

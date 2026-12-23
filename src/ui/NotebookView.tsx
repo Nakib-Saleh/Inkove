@@ -45,8 +45,9 @@ export function NotebookView({ id, lead }: { id: string; lead: React.ReactNode }
   useEffect(() => {
     let gone = false;
     setDoc(null); setFailed(false);
-    Notebook.open(id).then(d => { if (!gone) setDoc(d); }, error => { console.error(error); if (!gone) setFailed(true); });
-    return () => { gone = true; };
+    const opened = Notebook.open(id);
+    opened.then(d => { if (!gone) setDoc(d); }, error => { console.error(error); if (!gone) setFailed(true); });
+    return () => { gone = true; void opened.then(d => d.close(), () => {}); };
   }, [id]);
   if (!item || inTrash(item)) return <Missing />;
   if (failed) return <div className="page"><div className="empty"><p>This notebook could not be opened. Your notes are still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
@@ -104,7 +105,6 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
     const typed = () => { if (doc.hasTyped && surface.current === s) { setTyping(t => t ?? { first: null }); refresh(); } };
     s.onType = at => setTyping({ first: { at, typed: holdKeyboard() } });
     doc.onTyped.add(typed); void doc.typedReady.then(() => { typed(); if (words && doc.hasTyped && surface.current === s) setFind(true); });
-    const stopRemote = onRemote(a => doc.remote(a));
     const remember = () => { const at = s.position(); if (at) localStorage.setItem(`place:${doc.id}`, JSON.stringify(at)); };
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, textarea')) || document.querySelector('dialog[open]')) return;
@@ -147,20 +147,20 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
       remember();
       removeEventListener('keydown', key); removeEventListener('paste', paste);
       removeEventListener('pagehide', remember); document.removeEventListener('visibilitychange', remember);
-      doc.onChange.delete(refresh); doc.onTyped.delete(typed); stopRemote();
+      doc.onChange.delete(refresh); doc.onTyped.delete(typed);
       s.destroy(); surface.current = null;
     };
   }, [doc, add]);
   useEffect(() => { const at = placeIn(doc, route); if (at) surface.current?.jumpTo(at); }, [route, doc]);
 
-  const s = () => surface.current!, page = doc.pages[state?.page ?? 0] ?? doc.pages[0];
+  const s = () => surface.current!, page = doc.pages[state?.page ?? 0] ?? doc.pages[0], tape = { pages: doc.pages.map(p => p.id) };
   return (
     <div className={`notebook${reading ? ' reading' : ''}`}>
       <header className="topbar">
         {lead}
         <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
         {!reading && <>
-          <Toolbar slides={slides} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
+          <Toolbar slides={slides} tape={tape} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
           <span className="bar" />
           <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo && !inText?.canUndo} onClick={undo} />
           <IconButton icon={Redo2} label="Redo" disabled={!(inText ? inText.canRedo : doc.canRedo)} onClick={redo} />
@@ -177,7 +177,7 @@ function Open({ doc, item, lead }: { doc: Notebook; item: Item; lead: React.Reac
           <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>
           {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
         </div>}
-        {state?.tape && (reading || tool === 'tape') && <TapeButtons />}
+        {state?.tape && (reading || tool === 'tape') && <TapeButtons on={tape} />}
         {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
         {state && !reading && <SelectionBar state={state} s={s} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}

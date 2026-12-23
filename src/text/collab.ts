@@ -13,6 +13,7 @@ import { docWithInk, jotsWithInk } from '../data/docs';
 import type { Jot } from '../data/types';
 import { live, type LivePage } from '../sync/live';
 import { keyOf, mergePage, type PageVersion } from '../sync/merge';
+import { BookStep } from './bookstep';
 import './inkstep';
 import { jotsOf } from './jots';
 import { schema } from './schema';
@@ -56,17 +57,20 @@ function rebase(steps: Rebaseable[], over: Step[], tr: Transform): Rebaseable[] 
 /** Steps in order, from `version` on. Those made here come first and are only marked as taken. Null if they don't fit this page. */
 export function receive(state: EditorState, steps: Step[], origins: string[], me: string): Transaction | null {
   const co = coOf(state);
-  let ours = 0;
+  let ours = 0, done = 0;
   while (ours < origins.length && origins[ours] === me) ours++;
+  // What was written in windows is among the steps made here, because undo counts them, but it was never sent.
+  for (let k = ours; done < co.unconfirmed.length && (k || !sent(co.unconfirmed[done])); done++) if (sent(co.unconfirmed[done])) k--;
   const version = co.version + steps.length, theirs = steps.slice(ours), tr = state.tr;
-  let unconfirmed = co.unconfirmed.slice(ours);
+  let unconfirmed = co.unconfirmed.slice(done);
   if (!theirs.length) return tr.setMeta(coKey, { ...co, version, unconfirmed });
   const n = unconfirmed.length;
   if (n) { const r = rebase(unconfirmed, theirs, tr); if (!r) return null; unconfirmed = r; }
   else for (const s of theirs) if (tr.maybeStep(s).failed) return null;
   return tr.setMeta('rebased', n).setMeta('addToHistory', false).setMeta(coKey, { ...co, version, unconfirmed }).setMeta('live', true);
 }
-export const sendable = (state: EditorState) => { const co = coOf(state); return co.on && co.unconfirmed.length ? { version: co.version, steps: co.unconfirmed.map(r => r.step) } : null; };
+const sent = (r: Rebaseable) => !(r.step instanceof BookStep);
+export const sendable = (state: EditorState) => { const co = coOf(state), out = co.on ? co.unconfirmed.filter(sent) : []; return out.length ? { version: co.version, steps: out.map(r => r.step) } : null; };
 export const versionOf = (state: EditorState) => coOf(state).version;
 /** The page without the steps made here that aren't in order yet: what the device putting them in order had too. */
 export function confirmedDoc(state: EditorState) {

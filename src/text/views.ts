@@ -5,7 +5,9 @@ import { NodeSelection, TextSelection } from 'prosemirror-state';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import { pictureUrl } from '../data/docs';
 import { getItem, inTrash, onLibrary } from '../data/library';
+import { windowOf } from '../data/window-id';
 import { schema } from './schema';
+import { WindowNode, type Windows } from './window-node';
 
 const drawn = new Map<string, string>();
 /** A formula as HTML. Mistakes are shown in red, with the formula as it was typed. */
@@ -25,7 +27,7 @@ const icon = (paths: string, size = 16) => `<svg xmlns="http://www.w3.org/2000/s
 const fixed = (button: HTMLButtonElement, label: string) => { button.type = 'button'; button.contentEditable = 'false'; button.setAttribute('aria-label', label); button.title = label; button.tabIndex = -1; };
 type Where = () => number | undefined;
 
-export interface Actions { page: string; editMath: (pos: number) => void; openPage: (id: string) => void; goToNote: (label: string, from: number) => void }
+export interface Actions { page: string; windows?: Windows; editMath: (pos: number) => void; openPage: (id: string) => void; goToNote: (label: string, from: number) => void }
 
 export function nodeViews(act: Actions): Record<string, NodeViewConstructor> {
   const math = (block: boolean): NodeViewConstructor => (node, view, getPos) => {
@@ -46,7 +48,7 @@ export function nodeViews(act: Actions): Record<string, NodeViewConstructor> {
     toggle: (node, view, getPos) => new Toggle(node, view, getPos as Where),
     code_block: (node, view, getPos) => new Code(node, view, getPos as Where),
     image: node => new Picture(node),
-    page: node => new PageLink(node, act),
+    page: node => act.windows && windowOf(node.attrs.id) ? new WindowNode(node, act.windows) : new PageLink(node, act),
     footnote: (node, _, getPos) => {
       const dom = el('sup', 'note', node.attrs.label as string);
       dom.addEventListener('click', () => { const at = getPos(); if (at !== undefined) act.goToNote(node.attrs.label as string, at); });

@@ -16,5 +16,9 @@ export function pasted(data: DataTransfer | null): { pictures: File[]; ink: bool
   const text = data?.getData('text/plain') ?? '', pictures = [...data?.files ?? []].filter(f => f.type.startsWith('image/'));
   return { pictures: text === INK_MARK ? [] : pictures, ink: held.length > 0 && (text === INK_MARK || (!pictures.length && !text)) };
 }
+/** A page of a notebook that was copied, to be shown on a typed page. Other programs get its address. */
+let sheet: { book: string; page: string; text: string } | null = null;
+export function copySheet(book: string, page: string, text: string) { sheet = { book, page, text }; return navigator.clipboard.writeText(text); }
+export const pastedSheet = (data: DataTransfer | null) => sheet && data?.getData('text/plain').trim() === sheet.text ? sheet : null;
 export const onClip = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useClip = () => useSyncExternalStore(onClip, clip);

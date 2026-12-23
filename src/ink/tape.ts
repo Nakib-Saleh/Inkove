@@ -5,30 +5,36 @@ import type { StrokeRec } from '../data/types';
 import type { Ink } from './ink';
 import type { Path } from './stroke';
 
-/** When `open` is set all tape is peeled, apart from `except`. Otherwise only `except` is. */
-interface Look { open: boolean; except: Set<string> }
-const COVERED: Look = { open: false, except: new Set() }, looks = new Map<string, Look>();
-let place = '', now = COVERED;
+/** On pages of notebooks in `open` all tape is peeled, apart from the strips in `flipped`. Everywhere else only those are. Each strip has the page it is on, '' for typed pages. So however many things are open, each has its own look, and a strip looks the same everywhere it is shown. */
+const open = new Set<string>(), flipped = new Map<string, string>();
+let covered = false, version = 0;
 const listeners = new Set<(ids: string[] | null) => void>();
-const set = (next: Look, ids: string[] | null) => { looks.set(place, now = next); listeners.forEach(f => f(ids)); };
+const tell = (ids: string[] | null) => { version++; listeners.forEach(f => f(ids)); };
 
-/** Says which notebook or typed page is open. Each has its own peeled tape. */
-export function tapeIn(id: string) { place = id; now = looks.get(id) ?? COVERED; listeners.forEach(f => f([])); }
-export const isPeeled = (id: string) => now.open !== now.except.has(id);
+export const isPeeled = ({ id, page }: Pick<StrokeRec, 'id' | 'page'>) => !covered && flipped.has(id) !== (!!page && open.has(page));
 /** Peels one strip back, or covers it again. */
-export function flipTape(id: string) {
-  const except = new Set(now.except);
-  if (!except.delete(id)) except.add(id);
-  set({ ...now, except }, [id]);
+export function flipTape({ id, page }: Pick<StrokeRec, 'id' | 'page'>) { if (!flipped.delete(id)) flipped.set(id, page); tell([id]); }
+/** What "Show all" and "Cover all" are about: pages of notebooks, and the strips on a typed page. */
+export interface Taped { pages?: string[]; strips?: StrokeRec[] }
+export function showAll(show: boolean, { pages = [], strips = [] }: Taped) {
+  const mine = new Set(pages);
+  for (const [id, page] of flipped) if (mine.has(page)) flipped.delete(id);
+  for (const p of pages) if (show) open.add(p); else open.delete(p);
+  for (const s of strips) if (isPeeled(s) !== show) { if (!flipped.delete(s.id)) flipped.set(s.id, s.page); }
+  tell(null);
 }
-export const showAll = (open: boolean) => set({ open, except: new Set() }, null);
 /** New tape always covers, also after "Show all". */
-export const freshTape = (id: string) => { if (isPeeled(id)) flipTape(id); };
+export const freshTape = (s: Pick<StrokeRec, 'id' | 'page'>) => { if (isPeeled(s)) flipTape(s); };
 /** `f` gets the strips that changed, or null for all of them. */
 export const onTape = (f: (ids: string[] | null) => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-export const useTape = () => useSyncExternalStore(onTape, () => now);
+/** Whether all of it is covered, and whether all of it is peeled. */
+export function useTape({ pages = [], strips = [] }: Taped) {
+  useSyncExternalStore(onTape, () => version);
+  const mine = new Set(pages), some = [...flipped.values()].some(p => mine.has(p));
+  return { covered: !some && !pages.some(p => open.has(p)) && !strips.some(isPeeled), shown: !some && pages.every(p => open.has(p)) && strips.every(isPeeled) };
+}
 /** Draws with all tape in place, for small pictures: they must not give the answers away. */
-export function allCovered(draw: () => void) { const was = now; now = COVERED; try { draw(); } finally { now = was; } }
+export function allCovered(draw: () => void) { const was = covered; covered = true; try { draw(); } finally { covered = was; } }
 
 export const isTape = (s: StrokeRec) => s.pen === 'tape' && !s.src;
 const known = new WeakMap<Ink[], Ink[]>(), NONE: Ink[] = [];
@@ -67,7 +73,7 @@ export function traceTape(rec: StrokeRec, path: Pick<Path, 'moveTo' | 'lineTo' |
   path.closePath();
 }
 /** Covers what is under it. When it is peeled back, only a faint outline shows where it is. */
-export function drawTape(ctx: CanvasRenderingContext2D, rec: StrokeRec, color: string, peeled = isPeeled(rec.id)) {
+export function drawTape(ctx: CanvasRenderingContext2D, rec: StrokeRec, color: string, peeled = isPeeled(rec)) {
   const path = new Path2D();
   traceTape(rec, path);
   ctx.save();

@@ -1,11 +1,11 @@
 // The pad for a quick sketch on a typed page.
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { ChevronsDownUp, Maximize2, Minimize2, StretchHorizontal, Trash2 } from 'lucide-react';
+import { ChevronsDownUp, Maximize2, Minimize2, NotebookPen, StretchHorizontal, Trash2 } from 'lucide-react';
 import type { InkLayer, PadAt } from '../text/ink-layer';
 import { IconButton } from './bits';
 
 /** The small pad that pops up over the page. */
-export function Pad({ at, layer, root, onClose }: { at: PadAt; layer: InkLayer; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
+export function Pad({ at, layer, root, onKeep, onClose }: { /** Makes it a page of the notebook of this page. */ onKeep: (sketch: string) => void; at: PadAt; layer: InkLayer; root: RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null), paper = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; y: number } | null>(null), [place, setPlace] = useState(at), [big, setBig] = useState(false);
   useLayoutEffect(() => { setPlace(at); setBig(false); }, [at]);
   useLayoutEffect(() => { layer.paper(paper.current); return () => layer.paper(null); }, [layer]);
@@ -29,6 +29,7 @@ export function Pad({ at, layer, root, onClose }: { at: PadAt; layer: InkLayer; 
         <IconButton icon={Trash2} size={18} label="Delete this sketch" onClick={() => { layer.discard(); onClose(); }} />
         <IconButton icon={big ? Minimize2 : Maximize2} size={18} label={big ? 'Smaller' : 'Bigger'} onClick={size} />
         <i />
+        <IconButton icon={NotebookPen} size={18} label="Move to a notebook" onClick={() => { const id = layer.sketch; onClose(); if (id) onKeep(id); }} />
         <button className="plain" onClick={() => { layer.spread(); onClose(); }}><StretchHorizontal size={17} strokeWidth={1.75} />Full size in text</button>
         <button className="solid" onClick={() => void close()}><ChevronsDownUp size={17} strokeWidth={1.75} />Put away</button>
       </div>

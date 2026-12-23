@@ -4,7 +4,7 @@ import { ArrowRightLeft, Copy, FileDown, FileText, FileType, FileUp, Folder, Fol
 import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trash, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { go, type Route } from '../route';
-import { Dialog, Menu, notify, prompt, type Anchor } from './bits';
+import { confirm, Dialog, Menu, notify, prompt, type Anchor } from './bits';
 import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
@@ -32,6 +32,15 @@ export async function askRename(item: Item) {
 }
 /** Moves to the trash. `openId` is what is on screen, so we can leave it if it goes too. */
 export function toTrash(item: Item, openId?: string | null) {
+  const inside = withContents(item.id), books = inside.filter(i => i.kind === 'notebook').map(i => i.id);
+  if (!books.length) { away(item, openId); return; }
+  // Typed pages elsewhere can show pages of these notebooks.
+  void import('../data/shown').then(async m => {
+    const where = (await m.shownFrom(books)).filter(i => !inside.some(x => x.id === i.id));
+    if (!where.length || await confirm('Move to trash?', `Pages of "${nameOf(item)}" are shown in ${m.namesOf(where)}. They show again when you restore it.`, 'Move to trash')) away(item, openId);
+  }).catch((e: unknown) => { console.error(e); away(item, openId); });
+}
+function away(item: Item, openId?: string | null) {
   const leaves = !!openId && withContents(item.id).some(i => i.id === openId);
   trash(item.id);
   const around = getItem(item.parent);

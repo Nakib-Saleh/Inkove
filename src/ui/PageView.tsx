@@ -6,15 +6,17 @@ import '../text/text.css';
 import '../text/ink.css';
 import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowLeft, Ellipsis, Link2, LayoutTemplate, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
+import { AppWindow, ArrowLeft, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2, UnfoldVertical } from 'lucide-react';
 import { waiting } from '../data/db';
-import { pasted, useClip } from '../ink/clipboard';
+import { pasted, pastedSheet, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
-import { isTape, tapeIn } from '../ink/tape';
+import { isTape } from '../ink/tape';
 import { setTools, useTools } from '../ink/tools';
 import { fieldsOf } from '../data/bases';
 import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf } from '../data/library';
+import { Notebook } from '../data/notebook';
 import type { Item, StrokeRec } from '../data/types';
+import { windowOf, type Win } from '../data/window-id';
 import { cameFrom, follow, go, leaveRow, link, takeTitle, takeWords } from '../route';
 import { insertBlock } from '../text/commands';
 import { PageEditor, type EditorNow } from '../text/editor';
@@ -36,8 +38,10 @@ import { isReading, ReadButton, useReading } from './reading';
 import { TapeButtons } from './TapeBar';
 import { Toolbar } from './Toolbar';
 import { openLink, openTarget } from './follow';
+import type { WindowAt } from './WindowMenu';
 
-const Stickers = lazy(() => import('./Stickers'));
+const Stickers = lazy(() => import('./Stickers')), WindowMenu = lazy(() => import('./WindowMenu')), WindowPick = lazy(() => import('./WindowPick'));
+const making = () => import('../text/window-make'), failing = (what: string) => (e: unknown) => { console.error(e); notify(what); };
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: null, chosen: null, math: null, table: null };
 
@@ -81,7 +85,8 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   // `pen` is on after the pen touched the page, until you type again. `mouse` is for writing without a pen.
   const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [room, setRoom] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
   const [sel, setSel] = useState<Selection | null>(null), [shelf, setShelf] = useState(false), { tool } = useTools(), held = useClip().length > 0;
-  const reading = useReading(item.id);
+  const reading = useReading(item.id), [frame, setFrame] = useState<WindowAt | null>(null), [picking, setPicking] = useState(false);
+  const openBook = (book: string, page: string) => follow({ at: 'notebook', id: book, page }, id);
   useEffect(() => {
     if (!ready || !ink.current) return;
     ink.current.reading = reading;
@@ -91,12 +96,11 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   useEffect(() => {
     let gone = false;
     const words = takeWords(), place = `place:${id}`, scroll = scroller.current!;
-    tapeIn(id);
     let top = 0;   // kept while scrolling: when this page closes it is already off the screen, and has no place any more
     const scrolled = () => { top = scroll.scrollTop; };
     scroll.addEventListener('scroll', scrolled, { passive: true });
     const layer = ink.current = new InkLayer(style, root.current!, scroll, body.current!, lane.current!, {
-      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to, id),
+      pen: on => { setPen(on); if (!on) { layer.mouse = false; setMouse(false); } }, pad: at => flushSync(() => setPad(at)), roomMade: () => setRoom(false), selected: setSel, follow: to => openLink(to, id), openWindow: openBook, windowMenu: (view, button) => setFrame(f => f?.view === view ? null : { view, anchor: anchorOf(button) }),
       tapped: fingers => { const e = editor.current, said = e?.step(fingers === 2); if (said) notify(said); },
     });
     // Keys for handwriting chosen with the lasso, while nothing is being typed.
@@ -115,8 +119,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     const paste = (e: ClipboardEvent) => {
       const on = document.activeElement;
       if ((on instanceof HTMLElement && (on.isContentEditable || on.matches('input, textarea'))) || document.querySelector('dialog[open]') || layer.reading) return;
-      const { pictures, ink } = pasted(e.clipboardData);
-      if (pictures.length) void editor.current?.addPictures(pictures);
+      const { pictures, ink } = pasted(e.clipboardData), sheet = pastedSheet(e.clipboardData);
+      if (sheet) showSheet(sheet);
+      else if (pictures.length) void editor.current?.addPictures(pictures);
       else if (ink) { setTools({ tool: 'lasso' }); layer.paste(); }
       else return;
       e.preventDefault();
@@ -141,9 +146,12 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     }, (error: unknown) => { console.error(error); if (!gone) setFailed(true); });
     const remember = () => { if (editor.current) localStorage.setItem(place, String(Math.round(top))); };
     addEventListener('pagehide', remember);
-    return () => { gone = true; remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; tapeIn(''); };
+    return () => { gone = true; remember(); scroll.removeEventListener('scroll', scrolled); removeEventListener('pagehide', remember); removeEventListener('keydown', key); removeEventListener('paste', paste); editor.current?.destroy(); editor.current = null; layer.destroy(); ink.current = null; };
   }, [id]);
 
+  const showSheet = (win: Win) => void making().then(m => { if (ink.current) m.showPage(ink.current, win); }).catch(failing('The page could not be shown.'));
+  const keepSketch = (sketch: string) => void making().then(m => editor.current && m.toNotebook(editor.current, id, sketch)).then(said => { if (said) notify(said); }).catch(failing('The sketch could not be moved.'));
+  const newSheet = () => void making().then(m => ink.current && m.newWindow(ink.current, id)).then(said => { if (said) notify(said); }).catch(failing('The page could not be made.'));
   const showPage = (page: Item) => { const e = editor.current!; insertBlock(schema.nodes.page.create({ id: page.id }))(e.view.state, e.view.dispatch); };
   const addPage = () => { const page = create('page', id); showPage(page); go({ at: 'page', id: page.id }); };
   const addBase = () => void import('../base/data').then(m => { if (editor.current) showPage(m.makeBase(id)); });
@@ -156,6 +164,8 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const byHand: Choice[] = [
     { label: 'Handwriting', hint: '', words: 'draw pen ink write', icon: Signature, run: () => ink.current?.addBlock() },
     { label: 'Sketch', hint: '', words: 'draw pen ink write pop-up pad', icon: PenLine, run: () => ink.current?.openEmpty() },
+    { label: 'Handwriting page', hint: '', words: 'notebook paper sheet draw pen window', icon: NotebookPen, run: newSheet },
+    { label: 'From a notebook…', hint: '', words: 'show page slide pdf window handwriting embed', icon: AppWindow, run: () => setPicking(true) },
   ];
   const linked: Choice[] = [
     { label: 'Link to a page', hint: '[[', words: 'mention notebook database reference @', icon: Link2, run: e => e.askLink() },
@@ -176,8 +186,15 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const bar = () => root.current?.querySelector('.topbar')?.clientHeight ?? 52;
   // Pages inside this one that its text does not mention are listed at the end, so nothing is out of sight.
   const mentioned = new Set<string>();
-  let taped = jots.some(j => j.strokes.some(isTape));
-  ready?.view.state.doc.descendants(n => { if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string); else if (!taped && n.type === schema.nodes.ink) taped = (n.attrs.strokes as StrokeRec[]).some(isTape); return !n.isTextblock; });
+  const strips = jots.flatMap(j => j.strokes.filter(isTape)), shown: string[] = [];
+  ready?.view.state.doc.descendants(n => {
+    const w = n.type === schema.nodes.page && windowOf(n.attrs.id);
+    if (w) { mentioned.add(w.book); shown.push(w.page); }
+    else if (n.type === schema.nodes.page) mentioned.add(n.attrs.id as string);
+    else if (n.type === schema.nodes.ink) strips.push(...(n.attrs.strokes as StrokeRec[]).filter(isTape));
+    return !n.isTextblock;
+  });
+  const taped = strips.length > 0 || shown.some(p => Notebook.holding(p)?.ink(p)?.some(i => isTape(i.rec))), tapes = { strips, pages: shown };
   const inside = ready ? childrenOf(all, id).filter(c => !mentioned.has(c.id)) : [];
   if (failed) return <div className="page"><div className="empty"><p>This page could not be opened. It is still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
   return (
@@ -209,24 +226,26 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
           <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><ItemIcon item={c} size={18} />{nameOf(c)}</a></li>)}</ul>}
           {ready && <LinkedFrom id={id} />}
-          {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} />}
+          {ready && !reading && <Handle editor={ready} body={body} scroller={scroller} now={now} list={list.filter(c => c.turns)} onKeep={keepSketch} />}
           {ready && !reading && now.table && <TableBar table={now.table} body={body} editor={ready} />}
           {ready && !reading && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
         </div>
       </div>
       {!reading && (penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
-        <Toolbar slides={false} onStickers={() => setShelf(!shelf)} />
+        <Toolbar slides={false} tape={tapes} onStickers={() => setShelf(!shelf)} />
         <span className="bar" /><IconButton icon={UnfoldVertical} label="Make room: drag down between two lines" pressed={room} onClick={() => { setRoom(!room); ink.current!.room = !room; }} />
       </div>}
-      {taped && (reading || (penOn && tool === 'tape')) && <TapeButtons />}
+      {taped && (reading || (penOn && tool === 'tape')) && <TapeButtons on={tapes} />}
       {!reading && shelf && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); ink.current?.paste(inks); }} /></Suspense>}
-      {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} />}
+      {!reading && sel && ink.current && <SelectionBar sel={sel} act={() => ink.current!} top={bar()} onKeep={ink.current.chosenBlock ? () => { const sketch = ink.current?.chosenBlock; if (sketch) keepSketch(sketch); } : undefined} />}
       {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
-      {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onClose={() => setPad(null)} />}
+      {!reading && pad && ink.current && <Pad at={pad} layer={ink.current} root={root} onKeep={keepSketch} onClose={() => setPad(null)} />}
       {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
       {ready && !reading && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
       {ready && !reading && now.link && <LinkPicker link={now.link} item={item} editor={ready} />}
       {ready && !reading && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
+      {ready && frame && <Suspense fallback={null}><WindowMenu key={frame.view.win.page} at={frame} editor={ready} reading={reading} onOpen={openBook} onClose={() => setFrame(null)} /></Suspense>}
+      {ready && picking && <Suspense fallback={null}><WindowPick owner={id} onPick={showSheet} onClose={() => setPicking(false)} /></Suspense>}
       {menu.element}
     </div>
   );
