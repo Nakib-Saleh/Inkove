@@ -433,10 +433,15 @@ export class PageEditor {
    * Shows a version of this page that came from another device. What was typed here since the
    * last save is merged into it, and undo keeps working for what was done here.
    */
-  remote(theirs: PageVersion, w: string) {
+  remote(theirs: PageVersion, w: string, waited = false) {
     if (this.view.isDestroyed || this.seen.has(w)) return;
-    // Never while the pen is writing: the page must not move under it.
-    if (this.outside.ink.busy) { this.later_remote = { v: theirs, w }; setTimeout(() => { const l = this.later_remote; this.later_remote = null; if (l) this.remote(l.v, l.w); }, 300); return; }
+    // Never while the pen is writing: the page must not move under it. And while the page is edited live, the steps
+    // for what was saved there may still be on their way: they come first, or the same text would be put in twice.
+    if (this.outside.ink.busy || (!waited && this.shared.shared())) {
+      this.later_remote = { v: theirs, w };
+      setTimeout(() => { if (this.later_remote?.w !== w) return; this.later_remote = null; this.remote(theirs, w, true); }, this.outside.ink.busy ? 300 : 800);
+      return;
+    }
     this.seen.add(w); this.remotes++;
     const { state } = this.view, live = !!this.shared.shared(), ahead = this.dirty || this.saving > 0 || live;
     const mine: PageVersion = { doc: state.doc.toJSON() as DocJson, jots: jotsOf(state) };

@@ -17,6 +17,8 @@ t.ok('a link is made', await a.js(`document.querySelectorAll('.typed .ref').leng
 await b.until(`[...document.querySelectorAll('.tree a')].some(x => x.textContent.includes('Summary'))`, 'the page on the other device', 8000);
 await b.js(`location.hash = '#/page/${sum}'`); await ready(b, 'the summary on the other device'); await b.until(`document.querySelector('.typed .ref')?.textContent === 'Lecture 1'`, 'the link on the other device', 8000);
 await b.shot('linksync-1-dark.png');
+const both = [await a.js('page.view.state.doc.toString()'), await b.js('page.view.state.doc.toString()')]; await sleep(1500); both.push(await a.js('page.view.state.doc.toString()'), await b.js('page.view.state.doc.toString()'));
+t.ok('the text is the same on both, once', both.every(x => x === both[0]) && both[0].split('Start with').length === 2, JSON.stringify(both, null, 1));
 const saved = c => c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('docs').objectStore('docs').get('${sum}').onsuccess = e => { q.result.close(); r(JSON.stringify(e.target.result.doc)); }; }; })`);
 await sleep(900); const was = await saved(b);
 await a.click('Actions for Lecture 1'); await a.click('Rename'); await sleep(80); await a.type('Limits'); await a.key('Enter');
