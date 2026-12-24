@@ -137,10 +137,18 @@ const top = await c.js('surface.topEdge'), left = await c.js('surface.left'); aw
 t.ok('and can be moved at once', Math.abs((await box()).x - r0.x - 60) < 4, JSON.stringify(await box()));
 await c.click('Undo'); await c.click('Undo'); await sleep(80); t.ok('undo takes it off again', await count() === had);
 await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 1`); await c.click('Delete sticker 1'); await sleep(100);
-t.ok('a sticker can be deleted', await c.js(`document.querySelectorAll('.shelf li').length`) === 0); await c.click('Undo').catch(() => {});
-await c.js(`document.querySelector('.toast button')?.click()`); await sleep(200);
+t.ok('a sticker can be deleted', await c.js(`document.querySelectorAll('.shelf li').length`) === 0);
+await c.js(`document.querySelector('.toast button')?.click()`); await sleep(200);   // the message's Undo, not the notebook's
 t.ok('and brought back', await c.js(`document.querySelectorAll('.shelf li').length`) === 1, await c.js(`document.querySelector('.shelf')?.textContent`));
 await c.click('Close stickers');
+// Typed text of a notebook can't go on a typed page, so a sticker leaves it out, and says so.
+await pen('Ballpoint'); if (await c.js('!!surface.selected')) await click(1000, 450);   // the first click only lets go of what is chosen
+await click(490, 735); await c.until(`document.querySelector('.text-box.now')`, 'a box to type in'); await c.type('Label'); await c.key('Escape'); await sleep(200);
+await c.click('Select with lasso'); await around(465, 585, 610, 765);
+t.ok('ink and typed text are chosen', await c.js(`JSON.stringify(surface.selected?.inks.map(i => !!i.rec.typed).sort())`) === '[false,false,true]', await c.js(`JSON.stringify(surface.selected?.inks.map(i => [!!i.rec.typed, i.box]))`));
+await c.click('More actions'); await c.click('Save as sticker'); await c.until(`document.querySelector('.toast')?.textContent.includes('Saved to your stickers')`, 'the message');
+t.ok('a sticker says that it leaves out the typed text', await c.js(`document.querySelector('.toast').textContent.includes('without the typed text')`), await c.js(`document.querySelector('.toast').textContent`));
+await c.click('More tools'); await c.click('Stickers'); await c.until(`document.querySelectorAll('.shelf li').length === 2`, 'the new sticker'); await c.click('Delete sticker 1'); await sleep(150); await c.click('Close stickers');
 
 /* ---------- on a typed page ---------- */
 await c.click('New page'); await c.until('window.layer?.view && window.page', 'the page'); await sleep(200);

@@ -129,8 +129,8 @@ t.ok('the page there says where the link is', await c.js(`document.querySelector
 /* ---------- read mode, and opening it again ---------- */
 const was = JSON.stringify((await boxes()).map(x => [x.text, Math.round(x.x), Math.round(x.y), Math.round(x.w)]));
 await c.js('surface.goTo(0)'); await sleep(400); await c.js(`document.querySelector('[aria-label^="Read"]').click()`); await sleep(200); const n = (await boxes()).length;
-await press(400, 640); const p = await at(400, 660); await sleep(1000); await c.touchAt('touchStart', p); await sleep(40); await c.touchAt('touchEnd'); await sleep(150);
-t.ok('in read mode nothing is typed', !await typing() && (await boxes()).length === n);
+await press(400, 640); const p = await at(400, 660); await sleep(1000); for (let i = 0; i < 2; i++) { await c.touchAt('touchStart', p); await sleep(40); await c.touchAt('touchEnd'); await sleep(70); } await sleep(150);
+t.ok('in read mode nothing is typed, not even with a double tap', !await typing() && (await boxes()).length === n);
 await c.js('location.reload()'); await sleep(500); await c.until(`window.doc?.id === '${book}' && document.querySelector('.surface .text-box')`, 'the notebook after opening it again', 12000);
 t.ok('it is all there after opening it again', JSON.stringify((await boxes()).map(x => [x.text, Math.round(x.x), Math.round(x.y), Math.round(x.w)])) === was, JSON.stringify([was, await boxes()]));
 

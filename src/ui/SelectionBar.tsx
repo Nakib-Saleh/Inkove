@@ -13,9 +13,9 @@ import { Swatches } from './Toolbar';
 export interface Chosen { duplicate(): void; copy(): void; remove(): void; recolor(color: string): void; refill(fill: string): void; chosenStrokes(): StrokeRec[]; setLink(link: string | undefined): void }
 const LinkDialog = part(() => import('./LinkDialog'));
 async function keep(all: StrokeRec[]) {
-  const strokes = all.filter(s => !s.typed);   // stickers are made of ink and pictures
+  const strokes = all.filter(s => !s.typed);   // stickers are made of ink and pictures: typed text in a notebook can't go on a typed page
   const { keepSticker } = await import('../data/stickers');
-  if (await keepSticker(strokes)) notify('Saved to your stickers. You find them under "More tools".');
+  if (await keepSticker(strokes)) notify(`Saved to your stickers${strokes.length < all.length ? ', without the typed text' : ''}. You find them under "More tools".`);
 }
 
 /** Keeps a small bar next to something on the page, and inside its parent, below `top`. */

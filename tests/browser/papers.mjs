@@ -104,6 +104,8 @@ t.ok('a picture is the paper of this page only', near([794, 1059], [(await page(
 t.ok('and shows', near(await pixel(0, 400, 60), [10, 122, 60], 6), JSON.stringify(await pixel(0, 400, 60)));
 await write(0, 200, 300); await c.shot('78-own-paper.png');
 await c.click('Paper'); await sleep(150); await c.shot('79-own-in-menu.png'); await whole(); await closeMenu();
+await c.until(`document.querySelector('.toast')?.textContent.includes('Every page has this paper now')`, 'the message that every page changed').catch(() => {});
+t.ok('ticking it says that every page changed, with a way back', await c.js(`document.querySelector('.toast')?.textContent.includes('Every page has this paper now') && document.querySelector('.toast button')?.textContent === 'Undo'`), await c.js(`document.querySelector('.toast')?.textContent`));
 t.ok('every page can use it, stored once', await c.js('new Set(doc.pages.map(p => p.paper.file)).size') === 1 && await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { const g = q.result.transaction('pages').objectStore('pages').getAll(); g.onsuccess = () => { q.result.close(); r(g.result.filter(p => p.paper.file).length); }; }; })`) === 3);
 await c.click('Pages'); await sleep(700); await c.shot('80-own-overview.png'); await c.click('Close pages');
 pdf = await exported('Own.pdf'); t.ok('it is in the PDF once, not three times', pdf.sizes.length === 3 && pdf.bytes < 40_000, `${pdf.bytes}`);

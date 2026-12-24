@@ -37,6 +37,7 @@ const HOLD_MS = 450, HOLD_MOVE = 3.5;                // keep the pen this still 
 const PALM_MS = 350;                                 // touches this soon after the pen are a palm
 const HAND_MS = 120, FLICK_MS = 400, FINGER = 60;    // unless it lands a little later, is no wider than a finger, and goes somewhere within this time
 const SLIDE_PIXELS = 16e6;                           // slide pictures to keep ready for pages off the screen
+const TWICE_MS = 450, TWICE_MOVE = 32;               // a second finger tap this soon and this near makes a double tap, which types
 
 interface View { s: number; tx: number; ty: number }
 interface Point { x: number; y: number }
@@ -79,8 +80,8 @@ interface Spot { page: string; offset?: number }
 /** A place where searched words were found. */
 export interface Hit { page: string; boxes: Box[] }
 
-/** Where a finger or the mouse tapped a page: in page units, and in the window. `el` is the page on the screen. */
-export interface TapAt { page: PageRec; el: HTMLElement; x: number; y: number; cx: number; cy: number; mouse: boolean }
+/** Where a finger or the mouse tapped a page: in page units, and in the window. `el` is the page on the screen. `again` is the second tap of a double tap with a finger. */
+export interface TapAt { page: PageRec; el: HTMLElement; x: number; y: number; cx: number; cy: number; mouse: boolean; again?: boolean }
 /** Typed text on the pages, made by `text/boxes.ts`, which is only loaded once there is some. */
 export interface TextLayer {
   /** Shows the text of these pages. True when there is more to do. */
@@ -160,13 +161,14 @@ export class Surface {
   /** Called when the pages were pinched closed while they already fitted the screen. */
   pinchedShut = () => {};
   private taps = new Taps(n => { if (!this.reads && tools().writing.taps) this.tapped(n); });
-  /** Typed text on the pages, once there is some. Until then a tap where text could go is given to `onType`. */
+  /** Typed text on the pages, once there is some. Until then a click, or a double tap with a finger, where text could go is given to `onType`. */
   typed: TextLayer | null = null;
   onType = (_at: TapAt) => {};
   private single = false;         // one finger, alone and at rest: it may be a tap
   private own = false;            // that finger is in the text that is being typed
   private hushed = false;         // a menu or a field elsewhere was open, so this tap only closes it
   private tapDue: Point | null = null;
+  private lastTap: (Point & { t: number }) | null = null;   // the finger tap before, on paper, for a double tap
   private hidden = 0;             // pixels at the bottom that the on-screen keyboard covers
   private stops: (() => void)[] = [];
   private state = '';
@@ -198,7 +200,8 @@ export class Surface {
     for (const type of ['touchstart', 'touchmove'] as const)
       on(type, e => { if (!onButton(e.target) && !(this.typed?.holds(e.target) && !fromPen(e))) e.preventDefault(); }, { passive: false });
     // iPadOS only brings up its keyboard from here.
-    on('touchend', e => { const p = this.tapDue; this.tapDue = null; if (p && !e.touches.length) this.tapAt(p, false); });   // with more on the screen, one of them is a hand
+    // Cancelled as well: when Chrome could not cancel the start, it follows with a click of its own, which takes the cursor out of the text.
+    on('touchend', e => { const p = this.tapDue; this.tapDue = null; if (p && !e.touches.length) { if (e.cancelable) e.preventDefault(); this.tapAt(p, false); } });   // with more on the screen, one of them is a hand
     const open = (e: PointerEvent) => { if (e.pointerType !== 'pen') { const a = document.activeElement; this.hushed = !!document.querySelector('.popover:not(.blocks), dialog[open]') || (!!a && a.matches('input, textarea') && !a.closest('.typing-ui, .typing')); } };
     addEventListener('pointerdown', open, true); this.stops.push(() => removeEventListener('pointerdown', open, true));
     for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) on(type, this.compare, { passive: true });
@@ -846,12 +849,17 @@ export class Surface {
   /* ---------- typed text ---------- */
   /** A tap with a finger or a click of the mouse, on a place where nothing else wants it. */
   private tapAt(p: Point, mouse: boolean) {
+    const before = this.lastTap, now = performance.now();
+    this.lastTap = null;
     if (this.live || this.hushed || this.taps.busy) return;
     if (this.selected || this.words) { this.clearSelection(); return; }   // the first tap only lets go of what is chosen
     const v = this.pageAt(p.y), at = v && this.toPage(v)(p);
     if (!v || !at || at.x < 0 || at.y < 0 || at.x > v.page.w || at.y > v.page.h) { this.typed?.leave(); return; }
-    const tap: TapAt = { page: v.page, el: v.el, ...at, cx: p.x + this.left, cy: p.y + this.topEdge, mouse };
-    if (this.typed) this.typed.tap(tap); else if (!this.reads) this.onType(tap);
+    // A finger types with a double tap: one light touch may be the hand, and the keyboard would cover half the screen.
+    const again = !mouse && !!before && now - before.t < TWICE_MS && Math.hypot(p.x - before.x, p.y - before.y) < TWICE_MOVE;
+    if (!mouse && !again) this.lastTap = { ...p, t: now };
+    const tap: TapAt = { page: v.page, el: v.el, ...at, cx: p.x + this.left, cy: p.y + this.topEdge, mouse, again };
+    if (this.typed) this.typed.tap(tap); else if (!this.reads && (mouse || again)) this.onType(tap);
   }
   /** Which page is at a place in the window. */
   placeAt(cx: number, cy: number): TapAt | null {
@@ -1211,10 +1219,12 @@ export class Surface {
   private erase(start: Point, back = false): Action {
     const { whole, size } = tools().eraser, r = size * Math.min(this.S, 1.6);   // finer when zoomed in
     const removed = new Set<Ink>(), pieces = new Set<Ink>(), covers = new Map<PageView, Ink[]>();
+    // What one movement of the pen takes, by page, so that each page changes and is drawn again once, not for every sample the pen sends.
+    const taking = new Map<PageView, { gone: Set<Ink>; left: Set<Ink>; now: Ink[] }>();
     let last = start;
     const sweep = (p: Point) => {
       for (const v of this.shown()) {
-        const inks = this.doc.ink(v.page.id), place = this.toPage(v), a = place(last), b = place(p);
+        const was = taking.get(v), inks = was?.now ?? this.doc.ink(v.page.id), place = this.toPage(v), a = place(last), b = place(p);
         const s: Swipe = { ax: a.x, ay: a.y, bx: b.x, by: b.y, r: r / this.S };
         if (!inks || !hits(swipeBox(s), { x0: 0, y0: 0, x1: v.page.w, y1: v.page.h })) continue;
         // What is hidden under tape is not erased together with the tape: that would delete things unseen.
@@ -1232,19 +1242,24 @@ export class Surface {
         if (!gone.length) continue;
         for (const i of gone) if (!pieces.delete(i)) removed.add(i);
         for (const i of left) pieces.add(i);
-        this.doc.swap(gone, left);
+        const w = was ?? { gone: new Set<Ink>(), left: new Set<Ink>(), now: inks }, out = new Set(gone);
+        for (const i of gone) if (!w.left.delete(i)) w.gone.add(i);   // a piece cut off a moment ago was never on the page
+        for (const i of left) w.left.add(i);
+        w.now = w.now.filter(i => !out.has(i)).concat(left);
+        taking.set(v, w);
       }
       last = p;
     };
+    const show = () => { for (const { gone, left } of taking.values()) this.doc.swap([...gone], [...left]); taking.clear(); };
     const cursor = () => this.drawWet({ x0: last.x - r - 2, y0: last.y - r - 2, x1: last.x + r + 2, y1: last.y + r + 2 }, ctx => {
       ctx.beginPath(); ctx.arc(last.x, last.y, r, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(128,128,128,.18)'; ctx.fill();
       ctx.strokeStyle = 'rgba(110,110,110,.7)'; ctx.lineWidth = 1; ctx.stroke();
     });
-    sweep(start); cursor();
+    sweep(start); show(); cursor();
     return {
-      move: events => { for (const e of events) sweep(this.at(e)); cursor(); },
-      end: () => { this.clearWet(); this.doc.commit([...removed], [...pieces]); if (back) eraserLifted(); },
+      move: events => { for (const e of events) sweep(this.at(e)); show(); cursor(); },
+      end: () => { show(); this.clearWet(); this.doc.commit([...removed], [...pieces]); if (back) eraserLifted(); },
     };
   }
 

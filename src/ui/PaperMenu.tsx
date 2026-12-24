@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { FileUp, Plus, RectangleHorizontal, RectangleVertical } from 'lucide-react';
 import { spaceOf, type Notebook, type Size, type Space } from '../data/notebook';
-import { sheetOf, type Paper, type PaperColor, type Pattern } from '../data/types';
+import { sheetOf, type PageRec, type Paper, type PaperColor, type Pattern } from '../data/types';
 import { drawPaper, gapOf, targetOf } from '../ink/draw';
 import { onPictures } from '../ink/pictures';
 import { isWide, mm, nameOf, sizeOf, turned, units, type SizeName } from '../ink/sizes';
@@ -52,21 +52,26 @@ export default function PaperMenu({ anchor, doc, page, bar, across, onAcross, on
     hiding(of);
   };
   const set = (changes: Partial<Paper>, all = every) => doc.setPaper(ids(all), { ...now, ...changes });
-  const setSize = (to: Size, all = every) => { const of = ids(all); void doc.setSize(of, to).then(() => hiding(of)); };
-  const own = (file: string, to: Size, all = every) => { const of = ids(all); void doc.setOwnPaper(of, file, to).then(() => hiding(of)); };
+  const setSize = (to: Size, all = every) => { const of = ids(all); return doc.setSize(of, to).then(() => hiding(of)); };
+  const own = (file: string, to: Size, all = every) => { const of = ids(all); return doc.setOwnPaper(of, file, to).then(() => hiding(of)); };
   const pick = () => pickPaper(file => {
     onClose();
     void import('./OwnPaper').then(m => m.makeOwnPaper(file)).then(p => { if (p) own(p.file, p.size); }, (e: unknown) => { console.error(e); notify('The paper could not be made.', undefined, 'problem'); });
   });
   // Your own papers that this notebook already uses
   const mine = new Map(doc.pages.flatMap((p): [string, Size][] => p.paper.file ? [[p.paper.file, { w: p.w, h: sheetOf(p) }]] : []));
-  const all = (on: boolean) => {
+  const looks = (p: PageRec) => JSON.stringify([p.paper, p.w, p.h, p.sheet, p.grows]);
+  const all = async (on: boolean) => {
     setEvery(on);
     if (!on) return;
+    const before = new Map(doc.pages.map(p => [p.id, looks(p)]));
     if (space) setSpace(space, true);
-    else if (tab === 'size') setSize(size, true);
-    else if (now.file) own(now.file, size, true);
+    else if (tab === 'size') await setSize(size, true);
+    else if (now.file) await own(now.file, size, true);
     else set({}, true);
+    // Ticking it already changed other pages: say so, with a way back.
+    if (doc.pages.some(p => p.id !== rec.id && before.has(p.id) && before.get(p.id) !== looks(p)))
+      notify(space ? 'Every slide has this room for notes now.' : tab === 'size' ? 'Every page has this size now.' : 'Every page has this paper now.', undo);
   };
   return (
     <Popover anchor={anchor} onClose={onClose} className="options paper" label="Paper">
@@ -101,7 +106,7 @@ export default function PaperMenu({ anchor, doc, page, bar, across, onAcross, on
           <label className="line"><input type="checkbox" checked={!!rec.grows} onChange={e => void doc.setGrows(ids(), e.target.checked)} />Gets longer as you write</label>
         </>}
       </div>
-      <label className="line"><input type="checkbox" checked={every} onChange={e => all(e.target.checked)} />Use for {space ? 'every slide' : 'the whole notebook'}</label>
+      <label className="line"><input type="checkbox" checked={every} onChange={e => void all(e.target.checked)} />Use for {space ? 'every slide' : 'the whole notebook'}</label>
       <button className="line" onClick={() => { doc.addPage(doc.pages.findIndex(p => p.id === rec.id)); onClose(); }}><Plus size={17} strokeWidth={1.75} />Add a blank page after this one</button>
       <h3 className="turning">Next page</h3>
       <div className="choice" role="group" aria-label="How to go to the next page"><button aria-pressed={!across} onClick={() => onAcross(false)}>Scroll down</button><button aria-pressed={across} onClick={() => onAcross(true)}>Swipe sideways</button></div>

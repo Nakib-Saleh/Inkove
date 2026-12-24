@@ -983,6 +983,7 @@ export class InkLayer {
     const { whole, size } = tools().eraser, win = this.areas.find(a => a.key === inPad)?.win, r = win ? size * Math.min(win.k, 1.6) : size * 1.2;
     const covers = this.areas.flatMap(a => apartFrom(a, inPad) ? [] : a.strokes.filter(s => isTape(s) && !isPeeled(s)).map(s => ({ a, s })));
     let last = start;
+    /** True when it took something. Drawing waits for the end of the pen's movement, which can bring many samples. */
     const sweep = (p: Point) => {
       let any = false;
       // What is hidden under tape is not erased together with the tape: that would delete things unseen.
@@ -1001,16 +1002,17 @@ export class InkLayer {
         if (changed) { this.preview.set(a.key, left); any = true; }
       }
       last = p;
-      if (any) this.show();
+      return any;
     };
     const cursor = () => this.drawWet({ x0: last.x - r - 2, y0: last.y - r - 2, x1: last.x + r + 2, y1: last.y + r + 2 }, ctx => {
       ctx.beginPath(); ctx.arc(last.x, last.y, r, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(128,128,128,.18)'; ctx.fill();
       ctx.strokeStyle = 'rgba(110,110,110,.7)'; ctx.lineWidth = 1; ctx.stroke();
     });
-    sweep(start); cursor();
+    if (sweep(start)) this.show();
+    cursor();
     return {
-      move: events => { for (const e of events) sweep(at(e)); cursor(); },
+      move: events => { let any = false; for (const e of events) any = sweep(at(e)) || any; if (any) this.show(); cursor(); },
       end: () => {
         this.clearWet();
         const changes = this.areas.filter(a => this.preview.has(a.key)).map(area => ({ area, strokes: this.preview.get(area.key)! }));

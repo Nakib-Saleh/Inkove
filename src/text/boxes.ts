@@ -181,8 +181,8 @@ export class Boxes implements TextLayer {
       if (!ink) return;
     }
     if (ink) { this.open(ink, at); return; }
-    // A click beside an empty box takes it away. Beside a written one, it goes on there.
-    if (!(just && this.left.blank)) this.begin(at);
+    // On empty paper a finger types with a double tap. A click beside an empty box takes it away. Beside a written one, it goes on there.
+    if ((at.mouse || at.again) && !(just && this.left.blank)) this.begin(at);
   }
   /** Links, ticks and arrows work without typing. */
   private press(ink: Ink, { cx, cy, page }: TapAt) {
@@ -238,8 +238,9 @@ export class Boxes implements TextLayer {
     const page = this.surface.sheetOf(s.page.id);
     if (page && sheet.el.parentElement !== page) page.append(sheet.el);
     const editor = new BoxEditor(el, ink && readBox(ink.rec.typed!.doc), {
-      tell: () => this.tell(), typed: () => this.later(), leave: () => this.leave(), note: this.outside.note, follow: (href, newTab) => this.follow(href, newTab), look: () => this.look(),
-      undo: () => { this.leave(); this.outside.undo(); },
+      // Escape, undo or pasted ink end the typing without a click, so the next click is not the one that took an empty box away.
+      tell: () => this.tell(), typed: () => this.later(), leave: () => { this.leave(); this.left.at = -1e9; }, note: this.outside.note, follow: (href, newTab) => this.follow(href, newTab), look: () => this.look(),
+      undo: () => { this.leave(); this.left.at = -1e9; this.outside.undo(); },
     });
     Object.assign(edge, { className: 'box-edge', type: 'button', tabIndex: -1, title: 'Width' }); edge.setAttribute('aria-label', 'Width'); edge.contentEditable = 'false';
     edge.addEventListener('pointerdown', e => this.widen(e));

@@ -32,6 +32,19 @@ for (const [name, f, pointer] of [['Brush pen', n => u => [420 + 300 * u, 300 + 
   for (let n = 0; n < 3; n++) { await spread(); await c.draw(f(n), pointer ? 1800 : 900, pointer ? { pointer } : {}); times.push(await spread()); await sleep(250); }
   smooth(pointer ? 'shading on a crowded page' : `writing with the ${name.toLowerCase()} on a crowded page`, 17, times.sort((a, b) => a.bad - b.bad)[0]); await spread();
 }
+// Erasing: the page changes and is drawn again once for each movement of the pen, however many samples it brings.
+await c.js(`window.inkCalls = 0; doc.onInk.add(() => { inkCalls++; }); window.penMoves = 0; addEventListener('pointermove', e => { if (e.pointerType === 'pen') penMoves++; }, true)`);
+for (const [kind, label, y0] of [['parts', 'Only what you touch', 200], ['whole strokes', 'Whole strokes', 450]]) {
+  await c.js('Promise.resolve()'); await c.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await c.click('Eraser'); if (!await c.js(`!!document.querySelector('.popover')`)) await c.click('Eraser'); await c.click(label); await c.key('Escape'); await still();
+  await c.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  const times = [], counts = [];
+  for (let n = 0; n < 3; n++) { await spread(); await c.js('inkCalls = 0; penMoves = 0'); await c.draw(u => [440 + 420 * u, y0 + n * 70 + 20 * Math.sin(u * 30)], 900); times.push(await spread()); counts.push(await c.js('[inkCalls, penMoves]')); await sleep(250); }
+  console.log(`  erasing ${kind}: page drawn again, pen movements ${JSON.stringify(counts)}`);
+  t.ok(`erasing ${kind} takes something`, counts.every(([i]) => i > 3), JSON.stringify(counts));
+  t.ok(`erasing ${kind} draws the page once for each movement of the pen, not for every sample`, counts.every(([i, m]) => i <= m + 1), JSON.stringify(counts));
+  smooth(`erasing ${kind} on a crowded page`, 17, times.sort((a, b) => a.bad - b.bad)[0]); await spread();
+}
 await c.fingers([c.line(600, 700, 600, 200)], 500, { steps: 60 }); smooth('scrolling a crowded page', 17, await spread());
 await still(); await spread();
 await c.fingers([c.line(500, 400, 380, 400), c.line(600, 400, 720, 400)], 400, { steps: 50 }); smooth('zooming a crowded page', 17, await spread());

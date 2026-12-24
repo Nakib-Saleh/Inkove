@@ -33,7 +33,7 @@ All handwriting is the same thing at different sizes. A quick sketch, a diagram 
 
 - **One app, not two:** typing and handwriting share one page, one look, one undo and one library. If it feels like a drawing app placed inside a text app, it isn't finished.
 - **Look:** clean like Notion, with plenty of white space, a simple sidebar, quiet colours and few visible buttons. Light and dark mode.
-- **Pen and fingers:** the pen always writes. Fingers scroll, zoom and tap to type. There is no button to switch between typing and writing.
+- **Pen and fingers:** the pen always writes. Fingers scroll, zoom and tap to type. On the empty paper of a notebook it takes a double tap, so that a stray touch doesn't bring up the keyboard. There is no button to switch between typing and writing.
 - **Smooth first:** if a feature makes writing slower, we fix or drop the feature.
 - **Light:** Inkove runs inside Safari and Chrome, so it must stay small and quick. A feature's code loads only when you first use it, we add no large libraries, and saved notes stay compact. No jitter and no glitches: fewer features that work every time beat many that sometimes don't.
 - **Never lose notes:** everything saves automatically, works offline and can be exported as a backup file.

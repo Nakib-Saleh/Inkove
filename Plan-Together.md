@@ -84,7 +84,7 @@ Pinch open on any handwriting to give it the whole screen: a sketch, a window, o
 
 Notebooks take typed text, using the same typing as pages: headings, lists, formulas with `$...$`, and Bangla too.
 
-- **Tap with a finger** on an empty spot of a notebook page to type there, the same as on a typed page. On the laptop, click.
+- **Double tap with a finger** on an empty spot of a notebook page to type there. One tap on text that is already there types in it. On the laptop, click.
 - Typed text on a notebook page can be moved with the lasso, like handwriting.
 - **Search finds it,** so typed headings make your notebooks searchable even though handwriting isn't.
 - **On the laptop,** this makes notebooks useful without a pen: type into the same notebook you write in on the iPad.
@@ -106,7 +106,7 @@ So you can type on the laptop's keyboard and write on the iPad at the same time,
 
 **Revision.** Your summary page has windows onto the three key pages of your handwritten notes. With the tape from Phase 6 over the answers, you test yourself right from the summary.
 
-**Handwriting first.** You write class notes in a notebook, then tap with a finger to type a heading and a formula on the page. A month later, searching for that heading finds the page.
+**Handwriting first.** You write class notes in a notebook, then double tap with a finger to type a heading and a formula on the page. A month later, searching for that heading finds the page.
 
 ## Staying light
 
