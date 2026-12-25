@@ -5,7 +5,7 @@
 // is done by ink-layer.ts, on the same canvas and with the same pens as the rest of the page: for it a window is one more kind
 // of place, and what is written there goes to the notebook instead of the text (bookstep.ts).
 import './window.css';
-import { database, saved } from '../data/db';
+import { database, queued } from '../data/db';
 import { getItem, inTrash, onLibrary } from '../data/library';
 import { Notebook, type InkChange } from '../data/notebook';
 import type { PageRec, StrokeRec } from '../data/types';
@@ -149,7 +149,7 @@ export class WindowView {
   private async find(late: () => boolean) {
     let book = this.win.book, doc = getItem(book) ? await Notebook.open(book) : null;
     if (!late() && !doc?.page(this.win.page)) {   // moved, or gone
-      await saved();
+      await queued();
       const there = await (await database()).get('pages', this.win.page), was = doc;
       if (there && getItem(there.notebook)) { book = there.notebook; doc = await Notebook.open(book); was?.close(); }
     }

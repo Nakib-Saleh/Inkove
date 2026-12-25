@@ -1,6 +1,6 @@
 // Opens stored PDFs, and gives their pages as pictures.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
-import { database } from '../data/db';
+import { database, Replaced } from '../data/db';
 import type { Slide } from '../data/types';
 import { penIsDown, setPenDown, sinceLifted } from '../ink/pen';
 
@@ -16,6 +16,8 @@ interface Open { doc: Promise<PDFDocumentProxy>; users: number; timer: number }
 const opened = new Map<string, Open>();
 /** A PDF that is not on this device, for example because it is still coming from another device. */
 export class MissingPdf extends Error {}
+/** A failure the page explains already, so nothing is wrong with the app. */
+export const expected = (error: unknown) => error instanceof MissingPdf || error instanceof Replaced;
 async function openStored(file: string) {
   const [rec, { read }] = await Promise.all([database().then(db => db.get('files', file)), engine()]);
   if (!rec) throw new MissingPdf('The PDF for this page is missing from this device.');
@@ -117,7 +119,7 @@ export class Slides {
       await task.promise;
     }).catch((error: unknown) => {
       if (stopped) return;
-      if (!(error instanceof MissingPdf)) console.error(error);   // show that something is wrong, but keep the page usable
+      if (!expected(error)) console.error(error);   // show that something is wrong, but keep the page usable
       sorry(canvas, canvas.width / (crop ? slide.w : slide.w * res), error);
     }).then(() => {
       this.active = null;
@@ -160,7 +162,7 @@ export async function thumbOf(slide: Slide, needed = () => true): Promise<ImageB
   if (!data) {
     const made = queue.then(() => turn(needed)).then(() => needed() ? withPdf(slide.file, doc => makeThumb(doc, slide.page)) : null);
     queue = made.catch(() => {});
-    data = await made.catch((error: unknown) => { if (!(error instanceof MissingPdf)) console.error(error); return null; }) ?? undefined;
+    data = await made.catch((error: unknown) => { if (!expected(error)) console.error(error); return null; }) ?? undefined;
     if (!data) return null;
     await db.put('thumbs', { id, data }).catch(() => {});   // no room to keep it: it can be made again
   }

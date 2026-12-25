@@ -1,5 +1,5 @@
 // Copying and moving pages to another notebook, with everything on them.
-import { boxesOf, pagesOf, save, saved, strokesOf, type Tx } from './db';
+import { boxesOf, pagesOf, queued, save, strokesOf, type Tx } from './db';
 import { addNotebook, getItem, update } from './library';
 import { changeLinks, targetOf } from './links';
 import { Notebook } from './notebook';
@@ -7,7 +7,7 @@ import { newId, type Item, type PageRec } from './types';
 
 /** Puts copies of pages at the end of a notebook, or in a new one with the name `to.title`. Gives the notebook and the first copy. */
 export async function copyPages(doc: Notebook, ids: string[], to: { id: string } | { title: string }): Promise<{ item: Item; page: string } | null> {
-  await saved();   // the last strokes may still be on their way to the storage
+  await queued();   // the last strokes may still be on their way to the storage
   const pages = doc.pages.filter(p => ids.includes(p.id)), fresh = new Map(pages.map(p => [p.id, newId()]));
   if (!pages.length) return null;
   const strokes = (await Promise.all(pages.map(p => strokesOf(p.id)))).flat(), boxes = (await Promise.all(pages.map(p => boxesOf(p.id)))).flat();
@@ -30,7 +30,7 @@ export async function copyPages(doc: Notebook, ids: string[], to: { id: string }
 export async function movePages(doc: Notebook, ids: string[], to: { id: string } | { title: string }): Promise<{ item: Item; page: string } | null> {
   const pages = doc.pages.filter(p => ids.includes(p.id));
   if (!pages.length) return null;
-  await saved();
+  await queued();
   const item = 'id' in to ? getItem(to.id) : await addNotebook(to.title, getItem(doc.id)?.parent ?? null, paperOf(pages, doc), () => {});
   if (!item || !await doc.giveAway(ids, item.id)) return null;
   update(item.id, { updated: Date.now() });

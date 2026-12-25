@@ -1,6 +1,6 @@
 // The notebook that belongs to a typed page. It is an ordinary notebook that is inside the page, made with its first page.
 // It has the name of the page, and follows it for as long as nobody gives it another one (see `rename` in library.ts).
-import { saved } from './db';
+import { queued } from './db';
 import { addNotebook, allItems, childrenOf, destroy, getItem, lastPaper, lastSize } from './library';
 import { Notebook } from './notebook';
 import { A4, newId, type Item, type PageRec, type StrokeRec } from './types';
@@ -13,7 +13,7 @@ export interface Made { page: PageRec; item?: Item }
 
 /** Adds a page at the end of the page's own notebook, and makes that notebook when there is none. */
 export async function makePage(owner: string, strokes: StrokeRec[] = [], shape: Partial<PageRec> = {}): Promise<Made | null> {
-  await saved();
+  await queued();
   const own = ownBook(owner), id = newId();
   if (!own) {
     const paper = lastPaper(), size = lastSize() ?? A4, page: PageRec = { id, notebook: '', order: 1, w: size.w, h: size.h, paper, ...shape };
@@ -31,7 +31,7 @@ export async function makePage(owner: string, strokes: StrokeRec[] = [], shape: 
 }
 /** Puts such a page back after it was taken away by undo. */
 export async function putPage({ page, item }: Made, strokes: StrokeRec[]) {
-  await saved();
+  await queued();
   if (item && !getItem(item.id)) await addNotebook(item.title, item.parent, item.paper!, tx => { void tx.objectStore('pages').put(page); for (const s of strokes) void tx.objectStore('strokes').put(s); }, item.id);
   if (!getItem(page.notebook)) return;
   const doc = await Notebook.open(page.notebook);
@@ -40,12 +40,12 @@ export async function putPage({ page, item }: Made, strokes: StrokeRec[]) {
 }
 /** Takes such a page away. What was written on it since then stays, on its page. A notebook that was made for it and has nothing else goes too. */
 export async function takePage({ page, item }: Made, strokes: StrokeRec[]) {
-  await saved();
+  await queued();
   if (!getItem(page.notebook)) return;
   const doc = await Notebook.open(page.notebook);
   await doc.take(page.id, strokes);
   const bare = item && doc.pages.length === 1 && doc.pages[0].id === page.id && !(await doc.load(page.id)).length && !doc.typed(page.id).length;
   doc.close();
-  await saved();
+  await queued();
   if (bare && getItem(item.id)?.title === item.title) await destroy([item.id]);
 }

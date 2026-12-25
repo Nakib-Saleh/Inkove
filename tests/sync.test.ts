@@ -37,9 +37,9 @@ describe('changes made here', () => {
     expect(Object.values(v)).toEqual([2]);
   });
   it('the summary changes with every change', async () => {
-    const before = digest(await (await database()).getAll('meta'));
+    const before = await digest(await (await database()).getAll('meta'));
     create('folder', null); await saved();
-    expect(digest(await (await database()).getAll('meta'))).not.toEqual(before);
+    expect(await digest(await (await database()).getAll('meta'))).not.toEqual(before);
   });
 });
 

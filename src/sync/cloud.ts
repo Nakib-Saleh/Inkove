@@ -18,6 +18,8 @@ const unzip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gunzip
 const stamp = () => Date.now().toString(36).padStart(9, '0');
 const LOG = 'log-', SNAP = 'snap-', FILE = 'file-';
 const MOST = 2_000_000;   // characters of changes in one file, before it is packed
+/** Changes written at once from a file. A device nearby sends this many at a time too. */
+const PART = 300;
 const kept = (k: string): string[] => { try { return JSON.parse(localStorage.getItem(k) ?? '[]') as string[]; } catch { return []; } };
 const keep = (k: string, v: string[]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* read again next time */ } };
 
@@ -60,9 +62,12 @@ export class CloudSync {
     const missing = new Set<string>();
     for (const f of unread) {
       const batch = JSON.parse(strFromU8(await unzip(new Uint8Array(await this.drive.read(f.id))))) as Batch;
-      const applied = await apply(batch.recs, true, liveNow);
-      this.onApplied(applied);
-      applied.missing.forEach(m => missing.add(m));
+      // In parts, like changes from a device nearby: one long write would hold up opening pages and notebooks.
+      for (let i = 0; i < batch.recs.length; i += PART) {
+        const applied = await apply(batch.recs.slice(i, i + PART), true, liveNow);
+        this.onApplied(applied);
+        applied.missing.forEach(m => missing.add(m));
+      }
       this.read.add(f.id);
       keep('drive-read', [...this.read]);
     }

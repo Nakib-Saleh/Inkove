@@ -1,10 +1,11 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { makeBackup, restoreBackup } from '../src/data/backup';
-import { database, pagesOf, saved, strokesOf } from '../src/data/db';
+import { database, pagesOf, queued, save, saved, strokesOf } from '../src/data/db';
 import { allItems, canMove, childrenOf, create, destroy, duplicate, getItem, inTrash, loadLibrary, move, rename, restore, trash, update } from '../src/data/library';
 import { Notebook } from '../src/data/notebook';
 import { newId } from '../src/data/types';
+import { readDoc, saveDoc, type Version } from '../src/data/docs';
 import { Ink } from '../src/ink/ink';
 
 const ink = (page: string, order = 1, x = 10) => new Ink({ id: newId(), page, order, pen: 'ball', color: '#1f1f1f', size: 1.3, pts: Float32Array.from([x, 10, 1.25, x + 30, 14.5, 1.5]) });
@@ -60,6 +61,58 @@ describe('library', () => {
     expect(await strokesOf(pages[0].id)).toHaveLength(2);
     await destroy([copy.id]);
     expect(await strokesOf(page)).toHaveLength(2);
+  });
+});
+
+describe('storage', () => {
+  it('opens the storage again when the connection was lost, for reading and for saving', async () => {
+    const n = create('notebook', null);
+    await saved();
+    (await database()).close();   // what Safari does to an app that was in the background a while
+    expect(await pagesOf(n.id)).toHaveLength(1);
+    (await database()).close();
+    rename(n.id, 'Physics'); await saved(); await loadLibrary();
+    expect(getItem(n.id)?.title).toBe('Physics');
+  });
+  it('reads what was saved before, without waiting for a long save of something else', async () => {
+    const n = create('notebook', null);
+    let release = () => {};
+    const held = new Promise<void>(r => { release = r; });
+    // A long save of strokes, the way a big batch from another device is
+    const long = save(['strokes'], tx => { const s = tx.objectStore('strokes'); let go = true; void held.then(() => { go = false; }); const spin = () => { if (go) void s.count().then(spin); }; spin(); });
+    rename(n.id, 'Chemistry');
+    let read = false;
+    await Promise.race([queued().then(() => { read = true; }), new Promise(r => setTimeout(r, 1000))]);
+    expect(read).toBe(true);
+    release(); await long; await saved(); await loadLibrary();
+    expect(getItem(n.id)?.title).toBe('Chemistry');
+  });
+  it('saves a page that opened before its stamp was read, and keeps what was saved elsewhere meanwhile', async () => {
+    const p = create('page', null);
+    const v = (text: string): Version => ({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }, jots: [] });
+    const said = async () => JSON.stringify(await readDoc(p.id)).match(/"text":"\w+"/g)?.join(' ');
+    const both = (_: Version, mine: Version, theirs: Version): Version => ({ doc: { type: 'doc', content: [...mine.doc.content!, ...theirs.doc.content!] }, jots: [] });
+    await saveDoc(p.id, v('one').doc);
+    const opened = v('one');
+    // Not saved anywhere else since it opened: written as it is
+    expect((await saveDoc(p.id, v('two').doc, [], () => ({ w: null, was: opened, base: opened, merge: both })))?.found).toBeNull();
+    expect(await said()).toBe('"text":"two"');
+    // Saved elsewhere since: what was saved there stays
+    expect((await saveDoc(p.id, v('three').doc, [], () => ({ w: null, was: opened, base: opened, merge: both })))?.found).toBeTruthy();
+    expect(await said()).toBe('"text":"three" "text":"two"');
+  });
+  it('saves a page twice in a row without taking the first save for a change from elsewhere', async () => {
+    const p = create('page', null);
+    const v = (text: string): Version => ({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }, jots: [] });
+    const both = (_: Version, mine: Version, theirs: Version): Version => ({ doc: { type: 'doc', content: [...mine.doc.content!, ...theirs.doc.content!] }, jots: [] });
+    let known = v('one'), knownW = '';
+    const check = () => ({ w: knownW, base: known, merge: both });
+    // The second is asked for while the first is still being written, as the editor does when saving is slow
+    const first = saveDoc(p.id, v('two').doc, [], check).then(r => { known = r!; knownW = r!.w; return r; });
+    const second = await saveDoc(p.id, v('three').doc, [], check);
+    expect((await first)?.found).toBeNull();
+    expect(second?.found).toBeNull();
+    expect(JSON.stringify(await readDoc(p.id)).match(/"text":"\w+"/g)?.join(' ')).toBe('"text":"three"');
   });
 });
 

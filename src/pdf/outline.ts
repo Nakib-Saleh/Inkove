@@ -2,7 +2,7 @@
 // its pages: it can always be read again, so it isn't synced or backed up.
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, save } from '../data/db';
-import { MissingPdf, withPdf } from './pdf';
+import { expected, withPdf } from './pdf';
 
 /** How deep it is, the page of the PDF counted from 1, and the title. */
 export type Outline = [level: number, page: number, title: string][];
@@ -40,5 +40,5 @@ export async function outlineOf(file: string): Promise<Outline> {
     const list = await withPdf(file, readOutline);
     void keepOutline(file, list);
     return list;
-  } catch (error) { if (!(error instanceof MissingPdf)) console.error(error); return []; }
+  } catch (error) { if (!expected(error)) console.error(error); return []; }
 }

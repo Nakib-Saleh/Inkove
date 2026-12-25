@@ -1,11 +1,11 @@
 // The sticker shelf: handwriting, shapes and pictures kept to be used again. Loaded when it is used first.
 import { Ink, moved } from '../ink/ink';
 import { join } from '../ink/stroke';
-import { database, save, saved } from './db';
+import { database, queued, save } from './db';
 import { newId, type StickerRec, type StrokeRec } from './types';
 
 /** The newest first. */
-export async function allStickers(): Promise<StickerRec[]> { await saved(); return (await (await database()).getAll('stickers')).sort((a, b) => b.order - a.order); }
+export async function allStickers(): Promise<StickerRec[]> { await queued(); return (await (await database()).getAll('stickers')).sort((a, b) => b.order - a.order); }
 export async function keepSticker(strokes: StrokeRec[]): Promise<StickerRec | null> {
   if (!strokes.length) return null;
   const b = strokes.map(s => new Ink(s).box).reduce(join);

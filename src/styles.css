@@ -145,6 +145,9 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .text-cover strong { display: block; margin-bottom: 5px; font-size: 12.5px; font-weight: 700; line-height: 1.25; white-space: normal; color: var(--text); }
 .base-cover p { padding: 3.5px 0; border-top: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; color: var(--soft); max-width: 52ch; }
+/* While a page or notebook opens. Over the desk of a notebook too, so it is never just blank. */
+.opening { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 2px; max-width: 46ch; color: var(--soft); }
+.desk > .opening { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); align-items: center; text-align: center; }
 .rows li { display: flex; align-items: center; gap: 12px; min-height: 60px; border-bottom: 1px solid var(--line); }
 .rows li > svg { flex: none; color: var(--soft); }
 .rows span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }

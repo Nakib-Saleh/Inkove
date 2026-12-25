@@ -129,6 +129,20 @@ function Question({ ask: a }: { ask: Ask }) {
  * and everything else stays on the screen.
  */
 export const part = <T extends ComponentType<any>>(load: () => Promise<{ default: T }>) => lazy(() => load().catch((error: unknown) => { console.error(error); return { default: Gone as unknown as T }; }));
+/**
+ * Stands where a page or notebook will be while it opens. Most open at once, so nothing shows at first. A moment later
+ * it says that it is opening, and when that takes very long it offers what helps then: opening Inkove again.
+ */
+export function Opening({ what }: { what: string }) {
+  const [late, setLate] = useState(0);
+  useEffect(() => { const a = setTimeout(() => setLate(1), 400), b = setTimeout(() => setLate(2), 8000); return () => { clearTimeout(a); clearTimeout(b); }; }, []);
+  if (!late) return null;
+  return <div className="opening" role="status">{late === 1 ? <p className="quiet">Opening…</p> : <>
+    <p>This {what} is taking long to open. Your notes are safe.</p>
+    <button className="solid" onClick={() => location.reload()}>Open Inkove again</button>
+  </>}</div>;
+}
+
 /** `first` is where a tap asked for typed text: every tap gets the message. */
 function Gone({ onClose, first }: { onClose?: () => void; first?: unknown }) {
   useEffect(() => {

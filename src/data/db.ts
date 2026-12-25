@@ -45,7 +45,10 @@ const NAME = 'interleaf';
 let opened: Promise<IDBPDatabase<Schema>> | undefined;
 /** What to do when another tab has a different version of the app open. */
 export const otherTab = { mustClose: () => {}, isNewer: () => {} };
-export const database = () => opened ??= openDB<Schema>(NAME, 6, {
+/** A newer version of the app in another tab has the notes now. This tab can neither read nor save until it is reloaded. */
+export class Replaced extends Error {}
+let replaced: Replaced | undefined;
+export const database = () => replaced ? Promise.reject(replaced) : opened ??= openDB<Schema>(NAME, 6, {
   async upgrade(db, old, _, tx) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
@@ -76,7 +79,12 @@ export const database = () => opened ??= openDB<Schema>(NAME, 6, {
     }
   },
   blocked() { otherTab.mustClose(); },
-  blocking(_, __, event) { (event.target as IDBDatabase).close(); otherTab.isNewer(); },
+  blocking(_, __, event) {
+    (event.target as IDBDatabase).close();
+    replaced = new Replaced('Inkove was updated in another tab. Reload this one to continue.');
+    opened = undefined;
+    otherTab.isNewer();
+  },
   // Safari can close the database while the app is in the background. Open it again when needed.
   terminated() { opened = undefined; },
 });
@@ -88,6 +96,18 @@ export const onSaveProblem = (f: Problem) => { onProblem = f; };
 
 let unsaved = 0;
 const idle: (() => void)[] = [];
+/** Saves that have not made their transaction yet. */
+const starting = new Set<Promise<void>>();
+/** Safari loses the connection to its storage when the app was in the background a while. A new one works. */
+const lost = (error: unknown) => error instanceof DOMException && (error.name === 'InvalidStateError' || error.name === 'UnknownError');
+/** Reads with the connection, and once more with a new one when the old one was lost. */
+export async function reading<T>(f: (db: IDBPDatabase<Schema>) => Promise<T>): Promise<T> {
+  try { return await f(await database()); } catch (error) {
+    if (!lost(error)) throw error;
+    opened = undefined;
+    return f(await database());
+  }
+}
 const local = new Set<(keys: string[]) => void>();
 /** The time just given to each record changed here, for a save that needs to know it. */
 export const stamps = new Map<string, string>();
@@ -142,11 +162,15 @@ function tracked(tx: Tx, changed: string[]): Tx {
  */
 export async function save(stores: Store[], work: (tx: Tx) => void, raw = false): Promise<boolean> {
   unsaved++;
+  let begin = () => {};
+  const begun: Promise<void> = new Promise(r => { begin = () => { starting.delete(begun); r(); }; });
+  starting.add(begun);
   const track = !raw && stores.some(isSynced), changed: string[] = [];
   try {
     for (let attempt = 0; ; attempt++) {
       try {
         const tx = (await database()).transaction(track ? [...new Set([...stores, 'meta' as const])] : stores, 'readwrite') as Tx;
+        begin();
         // Single writes can reject on their own; `done` reports the same failure once.
         tx.done.catch(() => {});
         changed.length = 0;
@@ -155,8 +179,7 @@ export async function save(stores: Store[], work: (tx: Tx) => void, raw = false)
         if (changed.length) { const keys = [...new Set(changed)]; local.forEach(f => f(keys)); }
         return true;
       } catch (error) {
-        const closed = error instanceof DOMException && error.name === 'InvalidStateError';
-        if (!closed || attempt) throw error;
+        if (!lost(error) || attempt) throw error;
         opened = undefined;   // the connection had gone away: try once more with a new one
       }
     }
@@ -164,26 +187,27 @@ export async function save(stores: Store[], work: (tx: Tx) => void, raw = false)
     onProblem(error);
     return false;
   } finally {
+    begin();
     if (!--unsaved) idle.splice(0).forEach(f => f());
   }
 }
 /** Typed pages save a moment after the last key. These write down what is still waiting. */
 export const waiting = new Set<() => void>();
-/** Resolves once everything that was waiting to be saved is saved. */
+/** Resolves once everything that was waiting to be saved is saved. For a backup, or before leaving for another site. */
 export const saved = () => { waiting.forEach(f => f()); return unsaved ? new Promise<void>(r => idle.push(r)) : Promise.resolve(); };
+/**
+ * Resolves once every save asked for so far has begun. Storage keeps changes in the order they were begun, so what is
+ * read after this includes them. It does not wait for them to end: a long one, such as changes from another device,
+ * holds up only what it changes, and opening a page never waits for it.
+ */
+export const queued = () => { waiting.forEach(f => f()); return starting.size ? Promise.all([...starting]).then(() => {}) : Promise.resolve(); };
 
-export const pagesOf = async (notebook: string) =>
-  (await (await database()).getAllFromIndex('pages', 'notebook', notebook)).sort((a, b) => a.order - b.order);
-export const strokesOf = async (page: string) =>
-  (await (await database()).getAllFromIndex('strokes', 'page', page)).sort((a, b) => a.order - b.order);
+export const pagesOf = (notebook: string) => reading(async db => (await db.getAllFromIndex('pages', 'notebook', notebook)).sort((a, b) => a.order - b.order));
+export const strokesOf = (page: string) => reading(async db => (await db.getAllFromIndex('strokes', 'page', page)).sort((a, b) => a.order - b.order));
 /** The typed text on a notebook page. */
-export const boxesOf = async (page: string) =>
-  (await (await database()).getAllFromIndex('boxes', 'page', page)).sort((a, b) => a.order - b.order);
+export const boxesOf = (page: string) => reading(async db => (await db.getAllFromIndex('boxes', 'page', page)).sort((a, b) => a.order - b.order));
 /** The typed text on all these pages. */
-export async function boxesOn(pages: string[]) {
-  const index = (await database()).transaction('boxes').store.index('page');
-  return (await Promise.all(pages.map(p => index.getAll(p)))).flat();
-}
+export const boxesOn = (pages: string[]) => reading(async db => { const index = db.transaction('boxes').store.index('page'); return (await Promise.all(pages.map(p => index.getAll(p)))).flat(); });
 
 /** The stored files that a record shows, so that they are kept, synced and backed up with it. */
 export const filesOfPage = (p: PageRec) => [p.slide?.file, p.paper.file].filter(f => !!f) as string[];

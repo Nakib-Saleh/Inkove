@@ -29,7 +29,7 @@ import { watchPinch } from '../text/large';
 import { windowAt } from '../text/window-node';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
-import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, Opening, part, type Anchor } from './bits';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
 import { DeskButton } from './Desk';
@@ -272,6 +272,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
           <Title ref={title} item={item} onEnter={rest => editor.current?.start(rest)} />
           {base && <Suspense fallback={<div style={{ height: fieldsOf(base).length * 40 + 60 }} />}><Details row={item} base={base} reading={reading} /></Suspense>}
           <div ref={host} />
+          {!ready && <Opening what="page" />}
           {blank && !reading && <InkStyles item={item} />}
           <div className="lane" ref={lane} hidden={!beside} />
           {inside.length > 0 && <ul className="inside-list" aria-label="Pages inside this one">{inside.map(c => <li key={c.id}><a href={link(routeOf(c))}><ItemIcon item={c} size={18} />{nameOf(c)}</a></li>)}</ul>}

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { onSaveProblem, otherTab } from './data/db';
+import { onSaveProblem, otherTab, Replaced } from './data/db';
 import { loadLibrary } from './data/library';
 import { watchErrors } from './report';
 import { applyTheme, readTheme } from './ui/Settings';
@@ -19,6 +19,7 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 addEventListener('focusout', () => setTimeout(() => { const on = document.activeElement; if (!(on instanceof HTMLInputElement || on instanceof HTMLTextAreaElement || (on instanceof HTMLElement && on.isContentEditable))) scrollTo(0, 0); }, 50));
 
 onSaveProblem(error => {
+  if (error instanceof Replaced) { otherTab.isNewer(); return; }   // the reason is already shown, and a backup can't help
   console.error(error);
   const full = error instanceof DOMException && error.name === 'QuotaExceededError';
   notify(full ? 'This device is out of storage, so your last change was not saved. Free some space, then make a backup.'

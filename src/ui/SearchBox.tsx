@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { saved } from '../data/db';
+import { queued } from '../data/db';
 import { detailText, fieldsOf } from '../data/bases';
 import { allTexts, typedTexts, type Written } from '../data/docs';
 import { baseOf, inTemplate, inTrash, trail, useItems } from '../data/library';
@@ -18,7 +18,7 @@ function around(text: string, words: string[]): [string, string, string] | null 
 
 export function SearchBox({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState(''), [on, setOn] = useState(0), [texts, setTexts] = useState<Map<string, string>>(new Map()), [written, setWritten] = useState<Map<string, Written[]>>(new Map()), items = useItems();
-  useEffect(() => { let gone = false; void saved().then(() => Promise.all([allTexts(), typedTexts()])).then(([t, w]) => { if (gone) return; for (const [id, on] of w) t.set(id, on.map(b => b.text).join('\n')); setTexts(t); setWritten(w); }); return () => { gone = true; }; }, []);
+  useEffect(() => { let gone = false; void queued().then(() => Promise.all([allTexts(), typedTexts()])).then(([t, w]) => { if (gone) return; for (const [id, on] of w) t.set(id, on.map(b => b.text).join('\n')); setTexts(t); setWritten(w); }); return () => { gone = true; }; }, []);
   const found = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean), out: { item: Item; part: ReturnType<typeof around>; named: boolean; found: boolean }[] = [];
     for (const item of items) {

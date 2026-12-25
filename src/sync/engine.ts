@@ -16,7 +16,7 @@ import { cloudKind, googleConfig, setGoogleConfig, signedIn, SignInAgain } from 
 import { Link } from './link';
 import { live, liveNow } from './live';
 import { fastSyncOn, setSyncStatus, syncStatus } from './status';
-import { allMeta, apply, bucketOf, collect, compare, digest, hasFile, keepFile, noteSent, nothing, readFile, sharedVersion, versionsOf, type Applied, type Rec } from './store';
+import { allMeta, apply, breathe, bucketOf, collect, compare, digest, hasFile, keepFile, noteSent, nothing, readFile, sharedVersion, STEP, versionsOf, type Applied, type Rec } from './store';
 
 /** Devices with a different number cannot sync with each other, and say so. */
 const VERSION = 1;
@@ -106,7 +106,7 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
   return peer;
 }
 async function hello(peer: Peer) {
-  await peer.link.send({ t: 'hello', v: VERSION, device, name: deviceName(), digest: digest(await allMeta()), google: !!googleConfig(), desk: DESK });
+  await peer.link.send({ t: 'hello', v: VERSION, device, name: deviceName(), digest: await digest(await allMeta()), google: !!googleConfig(), desk: DESK });
 }
 async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffer) {
   switch (msg.t) {
@@ -119,8 +119,9 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
       // Share the Google project with a device that does not have it yet, so it can sign in too.
       const config = googleConfig();
       if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
-      const metas = await allMeta(), mine = digest(metas), theirs = msg.digest as number[], differ = new Set(mine.flatMap((h, b) => h === theirs[b] ? [] : [b]));
-      await peer.link.send({ t: 'list', b: [...differ], m: metas.filter(m => differ.has(bucketOf(m.k))).map(m => [m.k, m.c, m.v ?? 0]) });
+      const metas = await allMeta(), mine = await digest(metas), theirs = msg.digest as number[], differ = new Set(mine.flatMap((h, b) => h === theirs[b] ? [] : [b])), m: unknown[] = [];
+      if (differ.size) for (let i = 0; i < metas.length; i++) { const x = metas[i]; if (differ.has(bucketOf(x.k))) m.push([x.k, x.c, x.v ?? 0]); if (i % STEP === STEP - 1) await breathe(); }
+      await peer.link.send({ t: 'list', b: [...differ], m });
       void peer.link.send({ t: 'open', pages: live.pages() }).catch(() => {});
       return;
     }
@@ -128,8 +129,10 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
     case 'list': {
       // Send what is newer here, or what the other device does not have.
       const theirs = new Map((msg.m as [string, string, Record<string, number> | 0][]).map(([k, c, v]) => [k, { c, v: v || undefined }]));
-      const differ = new Set(msg.b as number[]), send: string[] = [];
-      for (const m of await allMeta()) {
+      const differ = new Set(msg.b as number[]), send: string[] = [], metas = differ.size ? await allMeta() : [];
+      for (let i = 0; i < metas.length; i++) {
+        const m = metas[i];
+        if (i % STEP === STEP - 1) await breathe();
         if (!differ.has(bucketOf(m.k))) continue;
         const t = theirs.get(m.k);
         if (!t) { send.push(m.k); continue; }

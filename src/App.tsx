@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft, FileUp, PanelLeft } from 'lucide-react';
 import { folderOf, getItem } from './data/library';
 import { cameFrom, SCREENS, useRoute, type Route } from './route';
-import { IconButton, Overlays, part } from './ui/bits';
+import { IconButton, Opening, Overlays, part } from './ui/bits';
 import { Folder, Trash } from './ui/Folder';
 import { nameOf } from './ui/items';
 import { NotebookView } from './ui/NotebookView';
@@ -79,10 +79,10 @@ export function App() {
       <main className={paired ? 'pair' : undefined}>
         {route.at === 'notebook' ? <NotebookView id={route.id} lead={lead} />
           : route.at === 'page' ? <>
-            <div className="pane page-pane"><Suspense fallback={null}><PageView id={route.id} lead={lead} /></Suspense></div>
+            <div className="pane page-pane"><Suspense fallback={<div className="page"><Opening what="page" /></div>}><PageView id={route.id} lead={lead} /></Suspense></div>
             {route.book && <Beside page={route.id} book={route.book} />}
           </>
-          : route.at === 'base' ? <Suspense fallback={null}><BaseView id={route.id} lead={lead} /></Suspense>
+          : route.at === 'base' ? <Suspense fallback={<div className="page"><Opening what="database" /></div>}><BaseView id={route.id} lead={lead} /></Suspense>
           : <div className="scroll">{lead && <div className="corner">{lead}</div>}{route.at === 'trash' ? <Trash /> : <Folder key={route.id} id={route.id} />}</div>}
       </main>
       {search && <SearchBox onClose={() => setSearch(false)} />}

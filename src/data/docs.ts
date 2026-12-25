@@ -1,5 +1,5 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
-import { database, save, saved, stamps } from './db';
+import { database, queued, reading, save, stamps } from './db';
 import { getItem, update } from './library';
 import { linksOf } from './links';
 import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
@@ -36,7 +36,7 @@ export function placedFiles(doc: DocJson, jots: Jot[] = []): string[] {
 /** `files` are all the pictures the page shows, so they are kept and backed up with it. */
 export const recordFor = (id: string, doc: DocJson, jots: Jot[] = []): DocRec => ({ id, doc, files: [...new Set([...filesOf(doc), ...placedFiles(doc, jots)])], ...(jots.length && { jots }) });
 
-export async function readPage(id: string): Promise<DocRec | undefined> { await saved(); return (await database()).get('docs', id); }
+export async function readPage(id: string): Promise<DocRec | undefined> { await queued(); return reading(db => db.get('docs', id)); }
 export const readDoc = async (id: string): Promise<DocJson | null> => (await readPage(id))?.doc ?? null;
 
 /** A page or its handwriting as JSON, with the ink as plain numbers. */
@@ -58,15 +58,23 @@ export function onOtherTab(f: (id: string) => void) {
   other?.addEventListener('message', hear);
   return () => other?.removeEventListener('message', hear);
 }
-interface Version { doc: DocJson; jots: Jot[] }
-/** For a save that must not write over a version it hasn't seen: the stamp it last saw, that version, and how to merge. */
-export interface Check { w: string; base: Version; merge: (base: Version, mine: Version, theirs: Version) => Version }
+export interface Version { doc: DocJson; jots: Jot[] }
+/**
+ * For a save that must not write over a version it hasn't seen: the stamp it last saw, that version, and how to merge.
+ * `w` is null while the stamp of the version the page was opened at is still being read: then `was`, that version as it
+ * was saved, tells whether the page was saved elsewhere since.
+ */
+export interface Check { w: string | null; was?: Version | null; base: Version; merge: (base: Version, mine: Version, theirs: Version) => Version }
 /** What was saved, with its stamp. `found` is the stamp of a version that was there instead of the expected one, and merged in. */
 export interface Saved extends Version { w: string; found: string | null }
 /** The stamp of a page as saved now. It changes whenever what the page says does. */
-export async function pageStamp(id: string) { await saved(); const m = await (await database()).get('meta', `d/${id}`); return m ? m.w ?? m.c : ''; }
+export async function pageStamp(id: string) { await queued(); const m = await reading(db => db.get('meta', `d/${id}`)); return m ? m.w ?? m.c : ''; }
 
-export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = [], check?: Check): Promise<Saved | null> {
+/**
+ * `check` is asked for when the save is written, not when it is asked for: a save that was still being written then has
+ * told by that time what it wrote, and that is no change from somewhere else.
+ */
+export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = [], checking?: () => Check): Promise<Saved | null> {
   if (!getItem(id)) return null;
   let out: Saved = { doc, jots, w: '', found: null };
   const ok = await save(['docs', 'texts'], tx => {
@@ -75,13 +83,14 @@ export async function saveDoc(id: string, doc: DocJson, jots: Jot[] = [], check?
       void tx.objectStore('texts').put(textFor(id, out.doc));
       out.w = stamps.get(`d/${id}`) ?? '';
     };
-    if (!check) { put(); return; }
+    if (!checking) { put(); return; }
     void tx.objectStore('meta').get(`d/${id}`).then(async m => {
-      const w = m ? m.w ?? m.c : '';
+      const w = m ? m.w ?? m.c : '', check = checking();
       if (m && !m.d && w !== check.w) {
         // Another device or tab saved this page since: what was saved there stays.
-        const rec = await tx.objectStore('docs').get(id);
-        if (rec) out = { ...check.merge(check.base, { doc, jots }, { doc: rec.doc, jots: rec.jots ?? [] }), w: '', found: w };
+        const rec = await tx.objectStore('docs').get(id), was = check.w === null ? check.was : null;
+        const since = !was || !rec || JSON.stringify(rec.doc) !== JSON.stringify(was.doc) || JSON.stringify(rec.jots ?? []) !== JSON.stringify(was.jots);
+        if (rec && since) out = { ...check.merge(check.base, { doc, jots }, { doc: rec.doc, jots: rec.jots ?? [] }), w: '', found: w };
       }
       put();
     });

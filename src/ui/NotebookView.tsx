@@ -10,7 +10,7 @@ import { Notebook } from '../data/notebook';
 import type { Item } from '../data/types';
 import { setTools, tools, useTools } from '../ink/tools';
 import { Surface, type SurfaceState, type TapAt } from '../ink/surface';
-import { anchorOf, IconButton, notify, part, type Anchor } from './bits';
+import { anchorOf, IconButton, notify, Opening, part, type Anchor } from './bits';
 import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
@@ -73,7 +73,7 @@ export function NotebookView({ id, lead, beside = false }: { id: string; lead: R
   }, [id]);
   if (!item || inTrash(item)) return <Missing />;
   if (failed) return <div className="page"><div className="empty"><p>This notebook could not be opened. Your notes are still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
-  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} beside={beside} /> : <div className="desk" />;
+  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} beside={beside} /> : <div className="desk"><Opening what="notebook" /></div>;
 }
 
 function readPlace(id: string): { page: string; offset: number } | null {

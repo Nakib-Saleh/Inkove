@@ -4,7 +4,7 @@ import type { Box } from '../ink/stroke';
 import { join } from '../ink/stroke';
 import { isTyped, painter, typedInk, boxOf } from '../ink/typed';
 import { onRemote } from '../sync/events';
-import { boxesOn, pagesOf, save, saved, strokesOf } from './db';
+import { boxesOn, pagesOf, queued, save, strokesOf } from './db';
 import { getItem, onLibrary, rememberPaper, rememberSize, update } from './library';
 import { A4, newId, sheetOf, type PageRec, type Paper, type StrokeRec } from './types';
 import type { Applied } from '../sync/store';
@@ -81,7 +81,7 @@ export class Notebook {
   /** Nothing showed it for a while, and another tab can have changed it since. */
   private async again() {
     const { version } = this;
-    await saved();
+    await queued();
     const now = await pagesOf(this.id), old = new Map(this.pages.map(p => [p.id, p])), text = (p?: PageRec) => JSON.stringify(p);
     if (!now.length || version !== this.version) return;
     if (this.boxes.size) { this.boxes.clear(); this.typedReady = this.readTyped(); }

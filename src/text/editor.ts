@@ -72,7 +72,9 @@ export class PageEditor {
   private saving = 0;
   /** The version that is saved on this device, to merge changes from another device with, and its stamp. */
   private known: PageVersion;
-  private knownW: string;
+  private knownW: string | null = null;
+  /** The page as it was saved when it opened, until its stamp is known. */
+  private opened: PageVersion | null = null;
   /** Saved versions from elsewhere that are already in the page here. */
   private seen = new Set<string>();
   private remotes = 0;
@@ -84,19 +86,20 @@ export class PageEditor {
   slashKey: ((key: string) => boolean) | null = null;
 
   static async open(host: HTMLElement, id: string, outside: Outside) {
-    const [rec, w] = await Promise.all([readPage(id), pageStamp(id)]);
+    // The stamp can wait behind a long save of something else, such as many strokes from another device. The page opens without it.
+    const stamp = pageStamp(id).catch(() => null), rec = await readPage(id);
     let doc: Node;
     try { doc = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create()); doc.check(); } catch (error) { throw new Error('This page could not be read', { cause: error }); }
     const jots = rec?.jots ?? [], was = before.get(id), loose = await readyWindows(rec?.doc);
     before.delete(id);
     const same = was && was.doc.eq(doc) && keyOf(jotsOf(was)) === keyOf(jots);   // not when it was changed meanwhile
-    const editor = new PageEditor(host, id, doc, jots, w, outside, same ? was : null);
+    const editor = new PageEditor(host, id, doc, jots, outside, same ? was : null);
+    editor.stamped(stamp, rec ? { doc: rec.doc, jots } : null);
     loose();
     return editor;
   }
-  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], w: string, private outside: Outside, was: EditorState | null) {
+  private constructor(host: HTMLElement, readonly id: string, doc: Node, jots: Jot[], private outside: Outside, was: EditorState | null) {
     this.known = { doc: doc.toJSON() as DocJson, jots };
-    this.knownW = w;
     const flush = () => this.flush();
     let state = EditorState.create({ doc, plugins: this.plugins(jots) });
     if (was) { state = was.reconfigure({ plugins: state.plugins }); state = state.apply(state.tr.setSelection(Selection.atStart(state.doc))); }
@@ -459,7 +462,7 @@ export class PageEditor {
     const version: PageVersion = { doc: this.view.state.doc.toJSON() as DocJson, jots: jotsOf(this.view.state) }, remotes = this.remotes;
     this.saving++;
     // If the saved page changed meanwhile, from another device or tab, it is merged instead of written over.
-    void saveDoc(this.id, version.doc, version.jots, { w: this.knownW, base: this.known, merge: mergePage }).then(r => {
+    void saveDoc(this.id, version.doc, version.jots, () => ({ w: this.knownW, was: this.opened, base: this.known, merge: mergePage })).then(r => {
       this.saving--;
       if (!r) { if (!this.view.isDestroyed) this.dirty = true; return; }
       if (r.found === null && remotes !== this.remotes) return;   // a version from elsewhere came after this one, and includes it
@@ -472,8 +475,12 @@ export class PageEditor {
           this.showVersion(mergePage(version, now, r), this.shared.shared() ? tr => tr.setMeta('addToHistory', false) : undefined);
         }
       }
-      this.known = { doc: r.doc, jots: r.jots }; this.knownW = r.w;
+      this.known = { doc: r.doc, jots: r.jots }; this.knownW = r.w; this.opened = null;
     });
+  }
+  private stamped(stamp: Promise<string | null>, opened: PageVersion | null) {
+    this.opened = opened;
+    void stamp.then(w => { if (w === null || this.knownW !== null) return; this.knownW = w; this.opened = null; });
   }
 
   /* ---------- changes from another device ---------- */
@@ -496,7 +503,7 @@ export class PageEditor {
     const { state } = this.view, live = !!this.shared.shared(), ahead = this.dirty || this.saving > 0 || live;
     const mine: PageVersion = { doc: state.doc.toJSON() as DocJson, jots: jotsOf(state) };
     const target = ahead ? mergePage(this.known, mine, theirs) : theirs;
-    this.known = theirs; this.knownW = w;
+    this.known = theirs; this.knownW = w; this.opened = null;
     // While the page is edited live with another device, what came the slow way goes to it as steps too.
     if (live) { this.showVersion(target, tr => tr.setMeta('addToHistory', false)); return; }
     this.showVersion(target);

@@ -8,6 +8,9 @@ await c.draw(c.line(500, 300, 800, 330), 160); await sleep(300);
 const id = await c.js('doc.ink(doc.pages[0].id)[0].rec.id');
 server.stop(); await sleep(300);
 t.ok('there really is no connection', await c.js(`fetch('/missing.js', { cache: 'no-store' }).then(() => false, () => true)`));
+// After an update, a window still on the version before can load the parts it hadn't used yet: they are kept until the next one.
+await c.js(`caches.open('inkove-0-before').then(k => k.put('./assets/from-before.js', new Response('export default 7', { headers: { 'content-type': 'text/javascript' } })))`);
+t.ok('a part of the version before still loads', await c.js(`import('./assets/from-before.js').then(m => m.default, e => String(e))`) === 7);
 await c.js('delete window.doc; location.reload()'); await sleep(500);
 await c.until('window.doc && doc.ink(doc.pages[0].id)', 'the app to open offline');
 t.ok('the same notebook reopens offline', await c.js('doc.ink(doc.pages[0].id)[0].rec.id') === id);

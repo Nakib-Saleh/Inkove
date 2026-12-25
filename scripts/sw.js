@@ -15,15 +15,20 @@ async function install() {
   }));
 }
 self.addEventListener('install', e => e.waitUntil(install().then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(
-  caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('inkove-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+// The version before this one stays until the next update. A window that still runs it can then load the parts it
+// hasn't used yet, such as the code for typed pages: they are not on the server any more.
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  const older = (await caches.keys()).filter(k => k.startsWith('inkove-') && k !== CACHE);
+  await Promise.all(older.slice(0, -1).map(k => caches.delete(k)));   // in the order they were made: the last one is the one before
+  await self.clients.claim();
+})()));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   // Every address in the app opens the app, except its own other pages, such as privacy.html.
   const page = e.request.mode === 'navigate' && new URL(e.request.url).pathname.match(/[^/]+\.html$/)?.[0];
   const key = e.request.mode !== 'navigate' ? e.request : page && page !== 'index.html' ? `./${page}` : './';
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE), hit = await cache.match(key, { ignoreSearch: true });
+    const cache = await caches.open(CACHE), hit = await cache.match(key, { ignoreSearch: true }) ?? (e.request.mode !== 'navigate' && await caches.match(key, { ignoreSearch: true }));
     if (hit) return hit;
     const got = await fetch(e.request);
     if (got.ok && /\/pdf\//.test(e.request.url)) e.waitUntil(cache.put(e.request, got.clone()));   // fetched once, then kept

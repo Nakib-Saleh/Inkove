@@ -1,5 +1,5 @@
 // A page of a notebook, or a part of one, as a picture: for choosing a part, for files and for other apps.
-import { boxesOf, saved, strokesOf } from '../data/db';
+import { boxesOf, queued, strokesOf } from '../data/db';
 import type { PageRec, PaperColor } from '../data/types';
 import { Slides, type Want } from '../pdf/pdf';
 import { clipTo, drawInk, drawSheet, layered, PAPER, shownColor, type Target } from './draw';
@@ -17,7 +17,7 @@ async function slideOf(want: Want, draw: (slide: HTMLCanvasElement) => void) {
 }
 /** `res` is how many pixels one unit of the page gets, or less when that is more than iPadOS can hold. With the tape, or with what is under it. */
 export async function pictureOfPage(page: PageRec, area: Box = { x0: 0, y0: 0, x1: page.w, y1: page.h }, res = 2, tape = true): Promise<HTMLCanvasElement> {
-  await saved();
+  await queued();
   const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), typed = (await boxesOf(page.id)).map(typedInk);
   const [paint] = await Promise.all([typed.length ? import('../text/box-paint').then(m => m.pagePainter(page, typed)) : null, ready(recs), page.paper.file && loadPicture(page.paper.file)]);
   const w = area.x1 - area.x0, h = area.y1 - area.y0, k = Math.min(res, 8000 / Math.max(w, h), Math.sqrt(16e6 / (w * h))), canvas = document.createElement('canvas'), { color } = page.paper;

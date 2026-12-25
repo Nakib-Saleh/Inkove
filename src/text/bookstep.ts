@@ -8,7 +8,7 @@
 import type { Node } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { Step, StepMap, StepResult } from 'prosemirror-transform';
-import { database, saved } from '../data/db';
+import { database, queued } from '../data/db';
 import { getItem } from '../data/library';
 import { Notebook } from '../data/notebook';
 import { putPage, takePage, type Made } from '../data/own-notebook';
@@ -40,7 +40,7 @@ export function perform({ book, page, key, removed, added, made, back }: BookCha
   const doc = Notebook.holding(page);
   if (doc) return doc.outside(page, removed, added, key, back);
   later(async () => {   // no window shows it any more, or its page moved to a notebook that isn't open
-    await saved();
+    await queued();
     const home = (await (await database()).get('pages', page))?.notebook ?? book;
     if (!getItem(home)) return;
     const there = await Notebook.open(home);

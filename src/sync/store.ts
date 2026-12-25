@@ -3,7 +3,7 @@
 // Folders, notebook pages and strokes simply take the latest change. Typed pages count their versions
 // on each device: a version that includes this one replaces it, and two versions made apart from
 // each other are merged, so that what was written on both is kept.
-import { database, filesOfPage, filesOfStrokes, save, SYNCED, type Base, type Fields, type Meta, type Synced, type Tx, type Versions } from '../data/db';
+import { database, filesOfPage, filesOfStrokes, reading, save, SYNCED, type Base, type Fields, type Meta, type Store, type Synced, type Tx, type Versions } from '../data/db';
 import { docWithInk, jotsWithInk, recordFor, textFor } from '../data/docs';
 import type { BoxRec, DocJson, Item, Jot, PageRec, StickerRec, StrokeRec } from '../data/types';
 import { device, see, tick } from './clock';
@@ -41,7 +41,21 @@ export async function collect(keys: string[]): Promise<Rec[]> {
   }));
   return out;
 }
-export async function allMeta(): Promise<Meta[]> { return (await database()).getAll('meta'); }
+/** Gives the browser a moment, for a finger or the pen, during work on every record. */
+export const breathe = () => new Promise<void>(r => setTimeout(r, 0));
+/** How many records are read or looked at between two moments for the browser. */
+export const STEP = 4000;
+/** Every record's time. Read in parts: with many strokes, reading all at once would keep the app from answering a touch. */
+export async function allMeta(): Promise<Meta[]> {
+  const out: Meta[] = [];
+  for (let from: IDBKeyRange | undefined; ;) {
+    const part = await reading(db => db.getAll('meta', from, STEP));
+    for (const m of part) out.push(m);
+    if (part.length < STEP) return out;
+    from = IDBKeyRange.lowerBound(part[part.length - 1].k, true);
+    await breathe();
+  }
+}
 /** Changes made here that are not in the cloud yet. */
 export async function pendingKeys(): Promise<string[]> { return (await database()).getAllKeysFromIndex('meta', 'pending'); }
 /** Marks changes as being in the cloud, unless they changed again meanwhile. */
@@ -55,9 +69,13 @@ export async function sent(recs: Rec[]) {
 export const BUCKETS = 64;
 const hash = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; };
 export const bucketOf = (k: string) => hash(k) % BUCKETS;
-export function digest(metas: Meta[]): number[] {
+export async function digest(metas: Meta[]): Promise<number[]> {
   const out = new Array<number>(BUCKETS).fill(0);
-  for (const m of metas) out[bucketOf(m.k)] = (out[bucketOf(m.k)] ^ hash(`${m.k}|${m.c}`)) >>> 0;
+  for (let i = 0; i < metas.length; i++) {
+    const { k, c } = metas[i], b = bucketOf(k);
+    out[b] = (out[b] ^ hash(`${k}|${c}`)) >>> 0;
+    if (i % STEP === STEP - 1) await breathe();
+  }
   return out;
 }
 
@@ -123,13 +141,26 @@ export type LiveNow = (id: string) => { with: string[]; lead: string } | null;
  * were changed on both at once. On a direct connection only one side does, so they agree.
  * `live` tells which pages are edited live with other devices: their changes are already here.
  */
+/** The stores that these changes write. Only those wait for them: a batch of strokes doesn't keep a typed page from opening. */
+function scopeOf(recs: Rec[]): Store[] {
+  const out = new Set<Store>(['meta']);
+  for (const r of recs) {
+    const [store] = split(r.k);
+    if (!store) continue;
+    out.add(store);
+    if (store === 'docs') { out.add('texts'); out.add('bases'); }
+    if (store === 'items') out.add('texts');   // a page that is deleted takes its text for searching along
+  }
+  return [...out];
+}
 export async function apply(recs: Rec[], merger = true, live: LiveNow = () => null): Promise<Applied> {
   const out = nothing();
   if (!recs.length) return out;
   let failed: unknown = null;
-  const ok = await save(['meta', 'items', 'pages', 'strokes', 'docs', 'texts', 'bases', 'files', 'boxes', 'stickers'], tx => {
+  const files = new Set<string>();
+  const ok = await save(scopeOf(recs), tx => {
     const run = async () => {
-      const meta = tx.objectStore('meta'), files = new Set<string>();
+      const meta = tx.objectStore('meta');
       for (const r of recs) {
         see(r.c);
         const [store, id] = split(r.k);
@@ -204,11 +235,12 @@ export async function apply(recs: Rec[], merger = true, live: LiveNow = () => nu
         addBase(tx, id, { v, ...merged }, bases);
         out.made.push(r.k);
       }
-      for (const f of files) if (!await tx.objectStore('files').getKey(f)) out.missing.push(f);
     };
     run().catch(error => { failed = error; try { tx.abort(); } catch { /* already over */ } });
   }, true);
   if (!ok || failed) throw failed ?? new Error('Changes from another device could not be saved');
+  // Pictures and PDFs that these show and this device doesn't have yet. Only read, so nothing waits for it.
+  if (files.size) await reading(async db => { const tx = db.transaction('files'); await Promise.all([...files].map(async f => { if (!await tx.store.getKey(f)) out.missing.push(f); })); });
   return out;
 }
 

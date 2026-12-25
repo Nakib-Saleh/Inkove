@@ -1,6 +1,6 @@
 // Adding windows to a typed page, and changing them. Loaded when it is used first.
 import type { Transaction } from 'prosemirror-state';
-import { saved } from '../data/db';
+import { queued } from '../data/db';
 import { getItem } from '../data/library';
 import { Notebook } from '../data/notebook';
 import { makePage, type Made } from '../data/own-notebook';
@@ -86,7 +86,7 @@ export async function toNotebook(editor: PageEditor, owner: string, sketch: stri
   if (pos >= 0 && view.state.doc.nodeAt(pos)!.attrs.strokes === old) view.dispatch(view.state.tr.replaceWith(pos, pos + 1, n.page.create({ id: windowId({ book: made.page.notebook, page: made.page.id, area, wide: wide && Math.max(10, wide) }) })).step(madeStep(made, added)).setMeta(DONE, true));
   else { const { takePage } = await import('../data/own-notebook'); await takePage(made, added); }   // it was written on meanwhile, or taken away
   loose(); doc.close();
-  await saved();
+  await queued();
   return null;
 }
 function moved(pts: Float32Array, dx: number, dy: number) { const out = Float32Array.from(pts); for (let i = 0; i < out.length; i += 3) { out[i] += dx; out[i + 1] += dy; } return out; }
