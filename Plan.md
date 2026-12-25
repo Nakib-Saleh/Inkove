@@ -6,6 +6,8 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 
 **Online (25 December 2026):** Phases 6, 7 and 8, and a new look that makes Inkove feel more like Notion and GoodNotes (see "Look and feel" below), are online too. They pass their tests in Chrome; try them on the iPad and say what to change.
 
+**Online (26 December 2026):** AI folders. Link an Inkove folder to a folder on the laptop, in Chrome or Edge, and AI tools working in that folder can read, add and change its notes (see "AI folders" below). Try it on the laptop and say what to change.
+
 | Phase | What you get | Status |
 |---|---|---|
 | 0. Pen test | Proof that writing feels good in the browser | Done |
@@ -18,7 +20,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 7. Better typed pages | Databases, links between pages, templates | Online, to try on the iPad: [Plan-Pages.md](Plan-Pages.md) |
 | 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Online, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
 | Look and feel | One New button, a shelf of real covers, page icons and covers, a pen tray, paper on a desk, dark mode | Online, to try on the iPad: see below |
-| AI folders | Your AI tools (Claude Code, Antigravity and others) read, add and change notes in Inkove folders you link to folders on the laptop; free | Built on the branch `ai-folders`, waiting to go online: [AI folders](#ai-folders) |
+| AI folders | Your AI tools (Claude Code, Antigravity and others) read, add and change notes in Inkove folders you link to folders on the laptop; free | Online, to try on the laptop: [AI folders](#ai-folders) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
