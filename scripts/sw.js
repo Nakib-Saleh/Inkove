@@ -1,10 +1,14 @@
-// Keeps the whole app on the device. __FILES__ and __VERSION__ are filled in by the build.
+// Keeps the whole app on the device. __FILES__, __LATER__ and __VERSION__ are filled in by the build.
 // Notes are not handled here: they live in the device's database.
 const CACHE = 'inkove-__VERSION__', FILES = __FILES__;
+// What only some need, such as what draws diagrams: fetched the first time it is used, and kept then.
+const LATER = __LATER__, later = new Set(LATER.map(f => new URL(f, self.registration.scope).href));
 // These names change whenever the contents do, so a copy from an older version is still right.
 const lasting = f => /\/(assets|pdf)\//.test(f);
 async function install() {
   const cache = await caches.open(CACHE);
+  // Kept from before when it is there, and otherwise not fetched now
+  await Promise.all(LATER.map(async f => { const old = await caches.match(f); if (old) await cache.put(f, old); }));
   await Promise.all(FILES.map(async f => {
     const old = lasting(f) && await caches.match(f);
     if (old) return cache.put(f, old);
@@ -31,7 +35,7 @@ self.addEventListener('fetch', e => {
     const cache = await caches.open(CACHE), hit = await cache.match(key, { ignoreSearch: true }) ?? (e.request.mode !== 'navigate' && await caches.match(key, { ignoreSearch: true }));
     if (hit) return hit;
     const got = await fetch(e.request);
-    if (got.ok && /\/pdf\//.test(e.request.url)) e.waitUntil(cache.put(e.request, got.clone()));   // fetched once, then kept
+    if (got.ok && (/\/pdf\//.test(e.request.url) || later.has(e.request.url.split('?')[0]))) e.waitUntil(cache.put(e.request, got.clone()));   // fetched once, then kept
     return got;
   })());
 });

@@ -20,6 +20,8 @@ import { booksIn, DONE, onlyBooks, perform } from './bookstep';
 import { coKey, coPlugin, Shared } from './collab';
 import { around, goToEnd, insertBlock, insertMath, keys, lineInToggle, tidyTables, typing } from './commands';
 import type { InkLayer } from './ink-layer';
+import { blockChoice } from './block-choice';
+import { diagramEditing } from './diagram-view';
 import { jotPlugin, jotsOf, JotStep } from './jots';
 import { awayLinks, linkPlugin, linkTyped, putLink, signNow, type Sign } from './links';
 import { parseMarkdown, writeMarkdown } from './markdown';
@@ -183,7 +185,7 @@ export class PageEditor {
     return [
       this.outside.ink.plugin(), jotPlugin(jots),
       typing(() => { const { selection } = this.view.state; if (selection instanceof NodeSelection) this.editMath(selection.from); }),
-      linkPlugin(() => this.outside.ink.busy), keymap(keys), tableEditing(), tidyTables, gapCursor(), history(), coPlugin(),
+      linkPlugin(() => this.outside.ink.busy), keymap(keys), blockChoice, diagramEditing, tableEditing(), tidyTables, gapCursor(), history(), coPlugin(),
       new Plugin({ props: { decorations: state => this.hints(state) } }),
     ];
   }

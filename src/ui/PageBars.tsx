@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BetweenHorizontalStart, BetweenVerticalStart, Bold, Code, Copy, CornerDownLeft, GripVertical, NotebookPen, Highlighter, Italic, Link, Maximize2, Repeat2, Sigma, Strikethrough, Trash2, Underline, type LucideIcon } from 'lucide-react';
 import type { Command, Transaction } from 'prosemirror-state';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable } from 'prosemirror-tables';
-import { blockAt, blockNear, copyBlock, deleteBlock, dropAt, lineBelow, lineOf, moveBlock, select, shiftBlock, type Block, type Drop } from '../text/blocks';
+import { BlockSelection, blocksBetween, chosenBlocks } from '../text/block-choice';
+import { blockAt, blockNear, blocksAcross, copyBlock, deleteBlock, dropAt, lineBelow, lineOf, moveBlock, select, shiftBlock, textOf, type Block, type Drop } from '../text/blocks';
 import { alignColumn } from '../text/commands';
 import type { Editing, EditorNow, PageEditor } from '../text/editor';
 import { schema } from '../text/schema';
@@ -99,43 +100,93 @@ export function TableBar({ table, body, editor }: { table: NonNullable<EditorNow
 }
 
 /* ---------- moving blocks ---------- */
+interface Band { x: number; y: number; top: number; cx: number; cy: number; on: boolean; frame: number }
 export function Handle({ editor, body, scroller, now, list, onKeep, onLarge }: { /** Moves a sketch to a notebook. */ onKeep: (sketch: string) => void; /** Opens handwriting on the whole screen. */ onLarge: (sketch: string) => void; editor: PageEditor; body: Body; scroller: Body; now: EditorNow; list: Choice[] }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null), [drop, setDrop] = useState<Drop | null>(null), [menu, setMenu] = useState<Anchor | null>(null), [turn, setTurn] = useState<Anchor | null>(null);
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const block = useRef<Block | null>(null), drag = useRef<{ x: number; y: number; on: boolean; frame: number } | null>(null), hovering = useRef(false), target = useRef<Drop | null>(null);
+  /** What the handle acts on: the blocks chosen together when its own block is one of them, or else its block. */
+  const group = useRef<Block[]>([]), band = useRef<Band | null>(null), swallow = useRef(0);
   const busy = !!(menu || turn);
   const place = (b: Block | null) => {
     block.current = b;
     const line = b && lineOf(editor.view, b), outer = body.current?.getBoundingClientRect(), next = line && outer ? { left: line.left - outer.left, top: line.top - outer.top + line.height / 2 } : null;
     setAt(old => old && next && Math.abs(old.left - next.left) < 0.5 && Math.abs(old.top - next.top) < 0.5 ? old : next);
   };
-  // With a mouse it follows the pointer. With a finger it stands beside the line with the cursor.
-  useEffect(() => { if (!hovering.current && !drag.current?.on && !busy) place(editor.view.hasFocus() ? blockAt(editor.view.state.doc, editor.view.state.selection.from) : null); }, [now, busy]);
+  const first = () => { const sel = editor.view.state.selection; return sel instanceof BlockSelection ? sel.blocks[0] : blockAt(editor.view.state.doc, sel.from); };
+  const groupOf = (b: Block) => { const all = chosenBlocks(editor.view.state); return all?.some(x => b.pos >= x.pos && b.pos < x.pos + x.node.nodeSize) ? all : [b]; };
+  // With a mouse it follows the pointer. With a finger it stands beside the line with the cursor, or the first of the chosen blocks.
+  useEffect(() => { if (!hovering.current && !drag.current?.on && !busy) place(editor.view.hasFocus() || editor.view.state.selection instanceof BlockSelection ? first() : null); }, [now, busy]);
   useEffect(() => {
     const area = scroller.current!;
     let frame = 0;
+    // Dragging the mouse down the space beside the text chooses the blocks it passes, as whole blocks.
+    const step = () => {
+      const g = band.current;
+      if (!g?.on || editor.view.isDestroyed) return;
+      const r = area.getBoundingClientRect(), speed = g.cy < r.top + 40 ? g.cy - r.top - 40 : g.cy > r.bottom - 40 ? g.cy - r.bottom + 40 : 0;
+      if (speed) area.scrollTop += speed / 4;
+      const y0 = g.y - (area.scrollTop - g.top), top = Math.min(y0, g.cy), bottom = Math.max(y0, g.cy), chosen = blocksAcross(editor.view, top, bottom), { state } = editor.view;
+      if (chosen && !state.selection.eq(chosen)) editor.view.dispatch(state.tr.setSelection(chosen));
+      setBox({ left: Math.min(g.x, g.cx), top, width: Math.abs(g.cx - g.x), height: bottom - top });
+      g.frame = requestAnimationFrame(step);
+    };
+    const down = (e: PointerEvent) => {
+      const t = e.target;
+      if (e.pointerType !== 'mouse' || e.button !== 0 || busy || drag.current || !(t instanceof Element) || !(t === area || t === body.current || t.classList.contains('ink-layer'))) return;
+      e.preventDefault();   // no text selection from here, and the cursor stays
+      area.setPointerCapture(e.pointerId);
+      band.current = { x: e.clientX, y: e.clientY, top: area.scrollTop, cx: e.clientX, cy: e.clientY, on: false, frame: 0 };
+    };
     const move = (e: PointerEvent) => {
+      const g = band.current;
+      if (g) {
+        g.cx = e.clientX; g.cy = e.clientY;
+        if (!g.on && Math.hypot(g.cx - g.x, g.cy - g.y) > 5) { g.on = true; document.body.classList.add('banding'); setAt(null); g.frame = requestAnimationFrame(step); }
+        return;
+      }
       if (e.pointerType !== 'mouse' || drag.current || busy) return;
       hovering.current = true;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => { if (editor.view.isDestroyed || (e.target instanceof Element && e.target.closest('.handle'))) return; const b = blockNear(editor.view, e.clientY); if (b) place(b); });
     };
+    const up = () => {
+      const g = band.current;
+      if (!g) return;
+      band.current = null; cancelAnimationFrame(g.frame); setBox(null); document.body.classList.remove('banding');
+      // The click that follows is not one on the page
+      if (g.on) { swallow.current = performance.now(); if (editor.view.state.selection instanceof BlockSelection) editor.view.focus(); }
+    };
+    const click = (e: MouseEvent) => { if (performance.now() - swallow.current < 400) { e.stopPropagation(); e.preventDefault(); } swallow.current = 0; };
     const leave = () => { hovering.current = false; };
-    area.addEventListener('pointermove', move); area.addEventListener('pointerleave', leave);
-    return () => { cancelAnimationFrame(frame); area.removeEventListener('pointermove', move); area.removeEventListener('pointerleave', leave); };
+    area.addEventListener('pointerdown', down); area.addEventListener('pointermove', move); area.addEventListener('pointerleave', leave);
+    area.addEventListener('pointerup', up); area.addEventListener('pointercancel', up); area.addEventListener('click', click, true);
+    return () => {
+      cancelAnimationFrame(frame); up();
+      area.removeEventListener('pointerdown', down); area.removeEventListener('pointermove', move); area.removeEventListener('pointerleave', leave);
+      area.removeEventListener('pointerup', up); area.removeEventListener('pointercancel', up); area.removeEventListener('click', click, true);
+    };
   }, [busy, editor]);
 
-  const act = (make: (b: Block) => Transaction | null) => () => { const b = block.current, tr = b && make(b); if (tr) editor.view.dispatch(tr.scrollIntoView()); if (!coarse()) editor.focus(); };
+  const act = (make: (list: Block[]) => Transaction | null) => () => { const all = group.current, tr = all.length ? make(all) : null; if (tr) editor.view.dispatch(tr.scrollIntoView()); if (!coarse()) editor.focus(); };
   const stop = () => { if (drag.current) cancelAnimationFrame(drag.current.frame); drag.current = target.current = null; setDrop(null); document.body.classList.remove('dragging'); };
   const step = () => {   // scrolls when the block is held near the top or bottom
     const d = drag.current, area = scroller.current;
-    if (!d?.on || !area || !block.current) return;
+    if (!d?.on || !area || !group.current.length) return;
     const r = area.getBoundingClientRect(), speed = d.y < r.top + 60 ? d.y - r.top - 60 : d.y > r.bottom - 60 ? d.y - r.bottom + 60 : 0;
     if (speed) area.scrollTop += speed / 4;
-    target.current = dropAt(editor.view, block.current, d.y); setDrop(target.current);
+    target.current = dropAt(editor.view, group.current, d.y, d.x); setDrop(target.current);
     d.frame = requestAnimationFrame(step);
   };
-  const outer = body.current?.getBoundingClientRect(), node = block.current?.node;
+  /** A click with Shift chooses the blocks from the cursor, or from those chosen, to this one. */
+  const extend = (b: Block) => {
+    const { state } = editor.view, sel = state.selection, range = blocksBetween(state.doc, Math.min(sel.from, b.pos), Math.max(sel.to, b.pos + b.node.nodeSize));
+    if (range) editor.view.dispatch(state.tr.setSelection(range));
+    editor.focus();
+  };
+  const outer = body.current?.getBoundingClientRect(), several = group.current.length > 1, node = several ? undefined : block.current?.node;
   const sending = useSendItems(node?.type === schema.nodes.ink ? () => (node.attrs.strokes as StrokeRec[]) : undefined);
+  const turns = (b: Block) => b.node.isTextblock || b.node.type === schema.nodes.list_item || b.node.type === schema.nodes.toggle;
   return <>
     {at && <button className="handle" aria-label="Move or change this block" title="Drag to move, tap for more" style={at}
       onMouseDown={e => e.preventDefault()}
@@ -143,27 +194,40 @@ export function Handle({ editor, body, scroller, now, list, onKeep, onLarge }: {
       onPointerMove={e => {
         const d = drag.current;
         if (!d) return;
-        if (!d.on && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 && block.current) { d.on = true; document.body.classList.add('dragging'); editor.view.dispatch(select(editor.view.state, block.current)); d.frame = requestAnimationFrame(step); }
-        if (d.on) d.y = e.clientY;
+        if (!d.on && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 && block.current) {
+          d.on = true; document.body.classList.add('dragging');
+          group.current = groupOf(block.current); editor.view.dispatch(select(editor.view.state, group.current)); d.frame = requestAnimationFrame(step);
+        }
+        if (d.on) { d.x = e.clientX; d.y = e.clientY; }
       }}
       onPointerUp={e => {
-        const moved = drag.current?.on, to = target.current, b = block.current, anchor = anchorOf(e.currentTarget);
+        const moved = drag.current?.on, to = target.current, all = group.current, anchor = anchorOf(e.currentTarget), b = block.current;
         stop();
-        if (!moved) { setMenu(menu ? null : anchor); return; }
-        const tr = to && b && moveBlock(editor.view.state, b, to.pos);
-        if (tr) { editor.view.dispatch(tr); place(blockAt(editor.view.state.doc, editor.view.state.selection.from)); }
+        if (!moved) {
+          if (e.shiftKey && b) { extend(b); return; }
+          if (b) group.current = groupOf(b);
+          setMenu(menu ? null : anchor); return;
+        }
+        const tr = to && all.length ? moveBlock(editor.view.state, all, to.pos) : null;
+        if (tr) { editor.view.dispatch(tr); place(first()); }
       }}
       onPointerCancel={stop}><GripVertical size={16} strokeWidth={1.75} /></button>}
     {drop && outer && <i className="drop-line" style={{ left: drop.left - outer.left, top: drop.y - outer.top, width: drop.width }} />}
+    {box && <i className="band" style={box} />}
     {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={[
-      ...(node?.isTextblock || node?.type === schema.nodes.list_item || node?.type === schema.nodes.toggle ? [{ label: 'Turn into…', icon: Repeat2, run: () => setTurn(menu) }] : []),
+      ...(group.current.length && group.current.every(turns) ? [{ label: 'Turn into…', icon: Repeat2, run: () => setTurn(menu) }] : []),
       ...(node?.type === schema.nodes.ink ? [{ label: 'Open large', icon: Maximize2, run: () => onLarge(node.attrs.id as string) }, { label: 'Move to a notebook', icon: NotebookPen, run: () => onKeep(node.attrs.id as string) }, ...sending] : []),
-      { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(b => lineBelow(editor.view.state, b))(); editor.focus(); } },
-      { label: 'Duplicate', icon: Copy, run: act(b => copyBlock(editor.view.state, b)) },
-      { label: 'Move up', icon: ArrowUp, run: act(b => shiftBlock(editor.view.state, b, true)) },
-      { label: 'Move down', icon: ArrowDown, run: act(b => shiftBlock(editor.view.state, b, false)) }, null,
-      { label: 'Delete', icon: Trash2, danger: true, run: act(b => deleteBlock(editor.view.state, b)) },
+      { label: 'Add a line below', icon: CornerDownLeft, run: () => { act(all => lineBelow(editor.view.state, all))(); editor.focus(); } },
+      { label: 'Duplicate', icon: Copy, run: act(all => copyBlock(editor.view.state, all)) },
+      { label: 'Move up', icon: ArrowUp, run: act(all => shiftBlock(editor.view.state, all, true)) },
+      { label: 'Move down', icon: ArrowDown, run: act(all => shiftBlock(editor.view.state, all, false)) }, null,
+      { label: several ? `Delete ${group.current.length} blocks` : 'Delete', icon: Trash2, danger: true, run: act(all => deleteBlock(editor.view.state, all)) },
     ]} />}
-    {turn && <ButtonMenu anchor={turn} list={list} onClose={() => setTurn(null)} onPick={c => { setTurn(null); if (block.current) editor.placeIn(block.current.pos); c.run(editor); }} />}
+    {turn && <ButtonMenu anchor={turn} list={list} onClose={() => setTurn(null)} onPick={c => {
+      setTurn(null);
+      const all = group.current, text = all.length > 1 ? textOf(editor.view.state, all) : null;
+      if (text) editor.view.dispatch(text); else if (block.current) editor.placeIn(block.current.pos);
+      c.run(editor);
+    }} />}
   </>;
 }

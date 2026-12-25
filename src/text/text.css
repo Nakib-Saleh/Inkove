@@ -137,3 +137,39 @@
 
 @media (max-width: 700px) { .text-body { padding: 28px 20px 45vh 40px; } .text-title { font-size: 31px; } }
 .typed .code.hint-text::before { left: 16px; top: 40px; font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* The headings of the page at its right edge, in the empty space beside the text */
+.outline { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: flex-end; pointer-events: none; }
+.outline-in { pointer-events: auto; max-height: 100%; display: flex; }
+.outline-lines { display: flex; flex-direction: column; align-items: flex-end; max-height: 100%; overflow: hidden; padding: 12px 6px; border: 0; background: none; cursor: pointer; }
+.outline-lines i { display: block; flex: none; height: 2px; width: 16px; border-radius: 1px; background: var(--faint); opacity: .45; }
+.outline-lines i.l2 { width: 12px; } .outline-lines i.l3 { width: 8px; }
+.outline-lines i.here { background: var(--text); opacity: .85; }
+.outline-list { display: flex; flex-direction: column; width: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 10px; background: var(--float); box-shadow: var(--shadow); }
+.outline-list button { flex: none; display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13.5px; line-height: 1.35; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.outline-list button.l2 { padding-left: 22px; } .outline-list button.l3 { padding-left: 34px; }
+.outline-list button:hover { background: var(--hover); color: var(--text); }
+.outline-list button.here { color: var(--blue); }
+
+/* Blocks chosen together, and the box that a drag beside the text draws to choose them */
+.typed { --chosen: rgba(35, 131, 226, .14); }
+[data-theme=dark] .typed { --chosen: rgba(59, 143, 221, .26); }
+/* A little wider than the block, on its sides only: one above another must not overlap and look darker there */
+.typed .chosen-block { background-image: linear-gradient(var(--chosen), var(--chosen)); box-shadow: -4px 0 0 var(--chosen), 4px 0 0 var(--chosen); }
+/* With its bullet, number or checkbox */
+.typed li.chosen-block { box-shadow: -26px 0 0 var(--chosen), 4px 0 0 var(--chosen); }
+.dragging .typed .chosen-block { opacity: .45; }
+.band { position: fixed; z-index: 7; pointer-events: none; border: 1px solid rgba(35, 131, 226, .45); border-radius: 3px; background: rgba(35, 131, 226, .08); }
+.banding, .banding * { -webkit-user-select: none !important; user-select: none !important; }
+
+/* Mermaid diagrams: the code shows only while it is written in, or when it can't be drawn */
+.typed .code.diagram:not(.editing):not(.broken):not(.empty) > .code-bar,
+.typed .code.diagram:not(.editing):not(.broken):not(.empty) > pre { display: none; }
+.diagram-view { display: flex; justify-content: center; overflow-x: auto; padding: 16px; cursor: pointer; }
+.reading .diagram-view { cursor: auto; }
+.diagram-view:empty { display: none; }
+.code.diagram.drawing > .diagram-view:empty { display: block; min-height: 96px; }
+.code.diagram.editing > .diagram-view:not(:empty) { border-top: 1px solid var(--line); }
+.diagram-view svg { max-width: 100%; height: auto; }
+.diagram-view .diagram-error { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--red); cursor: auto; }
+.code.diagram.broken > .diagram-view { justify-content: flex-start; padding-top: 4px; }

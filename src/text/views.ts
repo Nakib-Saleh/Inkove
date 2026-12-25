@@ -6,6 +6,7 @@ import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view
 import { pictureUrl } from '../data/docs';
 import { getItem, inTrash, onLibrary } from '../data/library';
 import { windowOf } from '../data/window-id';
+import { DiagramView, isDiagram } from './diagram-view';
 import { schema } from './schema';
 import { WindowNode, type Windows } from './window-node';
 
@@ -112,7 +113,9 @@ class Toggle implements NodeView {
 class Code implements NodeView {
   dom = el('div', 'code'); contentDOM = el('code');
   private lang = el('input');
-  constructor(private node: Node, view: EditorView, at: Where) {
+  /** For Mermaid code: its diagram. */
+  private picture: DiagramView | null = null;
+  constructor(private node: Node, private view: EditorView, private at: Where) {
     const pre = el('pre'), bar = el('div', 'code-bar'), copy = el('button');
     bar.contentEditable = 'false'; pre.append(this.contentDOM); pre.spellcheck = false;
     Object.assign(this.lang, { value: node.attrs.lang as string, placeholder: 'Plain text', spellcheck: false, autocapitalize: 'off', autocomplete: 'off' });
@@ -122,10 +125,25 @@ class Code implements NodeView {
     fixed(copy, 'Copy the code'); copy.innerHTML = icon('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', 15);
     copy.addEventListener('click', () => { void navigator.clipboard.writeText(this.node.textContent).then(() => { copy.classList.add('done'); setTimeout(() => copy.classList.remove('done'), 900); }, () => {}); });
     bar.append(this.lang, copy); this.dom.append(bar, pre);
+    this.diagram(false);
   }
-  update(n: Node) { if (n.type !== this.node.type) return false; this.node = n; if (document.activeElement !== this.lang) this.lang.value = n.attrs.lang as string; return true; }
-  stopEvent(e: Event) { return e.target === this.lang; }
+  private diagram(writing: boolean) {
+    const want = isDiagram(this.node.attrs.lang);
+    if (want && !this.picture) this.picture = new DiagramView(this.dom, this.view, this.at);
+    else if (!want && this.picture) { this.picture.destroy(); this.picture = null; }
+    this.picture?.show(this.node.textContent, writing);
+  }
+  update(n: Node) {
+    if (n.type !== this.node.type) return false;
+    const writing = n.textContent !== this.node.textContent;
+    this.node = n;
+    if (document.activeElement !== this.lang) this.lang.value = n.attrs.lang as string;
+    this.diagram(writing);
+    return true;
+  }
+  stopEvent(e: Event) { return e.target === this.lang || !!this.picture?.dom.contains(e.target as globalThis.Node); }
   ignoreMutation(m: { type: string; target: globalThis.Node }) { return m.type !== 'selection' && !this.contentDOM.contains(m.target); }
+  destroy() { this.picture?.destroy(); }
 }
 
 class Picture implements NodeView {

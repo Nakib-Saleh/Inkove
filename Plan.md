@@ -179,6 +179,9 @@ The full plan is in [Plan-Pages.md](Plan-Pages.md).
 - [x] Notion-style databases: table, board and calendar
 - [x] Links between pages, showing what links back
 - [x] Page templates
+- [x] Several blocks at once: choose them with a drag beside the text, with Escape or with Shift on a handle, then move them together, also into a toggle or under a list item
+- [x] The page's headings at its right edge: a short line for each, which opens into a list when you point at it or tap it
+- [x] Mermaid diagrams: a `mermaid` code block, or `/diagram`, shows the diagram under its code
 
 ## Phase 8: Closer together
 
@@ -210,6 +213,7 @@ Editing together with other people, AI features, turning handwriting into text, 
 | Ink | Our own, in `src/ink`, with prediction off |
 | PDFs | PDF.js to show them, pdf-lib to export them |
 | Typed pages | ProseMirror, with our own Markdown and formula reader in `src/text`; KaTeX draws the formulas |
+| Diagrams | Mermaid, since its text format is the one people already write. It loads the first time a page shows a diagram, not when the app starts, and stays on the device from then on |
 | Quick sketch | Stays as a thumbnail when closed |
 | Handwriting in pages | Three ways, chosen per page: in the page, beside it, or pop-up. We see over time which one works best |
 

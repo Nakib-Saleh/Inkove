@@ -2,7 +2,7 @@
 
 What Notion has that a student misses most in Inkove's typed pages: databases, links that work both ways, and templates. It follows the same rules as [Plan-Notebooks.md](Plan-Notebooks.md): no new libraries, code that loads only when it is used, and notes that stay small.
 
-**Status (24 December 2026):** all three are built on the branch `phases-6-to-8`, not online yet, and not yet tried on the iPad.
+**Status (25 December 2026):** all four are built on the branch `phases-6-to-8`, not online yet, and not yet tried on the iPad. The fourth was asked for on 25 December.
 
 ## 1. Databases
 
@@ -36,3 +36,21 @@ How it works: rows are ordinary pages, and each detail is saved on its own. So i
 - Starting from a template makes an ordinary copy. Changing the template later never changes your pages.
 
 **Done when:** a new lecture page with your own headings takes two taps.
+
+## 4. Several blocks, the headings at the side, and diagrams
+
+Three things from Notion, asked for on 25 December 2026.
+
+- **Several blocks at once.** Choose them in any of these ways:
+  - drag with the mouse in the space left or right of the text, down across the blocks
+  - select text across a few blocks, then press Escape (Escape on its own chooses the block with the cursor; Escape again goes back to typing)
+  - put the cursor in one block, then Shift-click the handle of another
+  
+  Then the handle of any chosen block moves them all, and its menu deletes, copies or turns all of them into something else. Delete and Backspace take them out, and Ctrl+C or Ctrl+X copy them. One undo puts a move back.
+- **Moving into things.** While dragging, the line shows where the blocks go. Further right than the start of the text inside a toggle, they go into the toggle, also a closed one, at its end. Under a list item, they go inside it, as Notion does.
+- **Headings at the side.** On a page with two or more headings, a short line for each shows at the right edge, longer for bigger headings, darker where you are. Point at them, or tap them, to see the headings, and click one to go there. They hide when the screen has no room beside the text, so they never cover what you write on.
+- **Diagrams.** Write Mermaid code in a code block with the language `mermaid`, or choose Diagram after `/`. The diagram shows under the code. The code hides when the cursor leaves it, and a tap on the diagram shows it again. A mistake is shown with its line, in red, and the code stays in sight to fix it. In Markdown files they stay ordinary `mermaid` code blocks.
+
+How it stays light: Mermaid (2.5 MB in many small parts) is not part of the app's download. A device loads its core and the kind of diagram it needs only the first time a diagram is near the screen, and keeps them for offline use from then on. A diagram far down a page is drawn when you scroll near it. Changing the code draws it again only after a short pause in typing.
+
+**Done when:** a lecture page gets its outline from its headings, a few paragraphs move into a toggle in one drag, and a flowchart drawn from its code changes as you type.

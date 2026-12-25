@@ -49,7 +49,7 @@ await is('an empty formula goes away', 'doc(paragraph, paragraph("Then"))');
 // The / menu
 await fresh(); await write('/'); await sleep(80); await c.shot('21-slash.png');
 const entries = await c.js(`[...document.querySelectorAll('.blocks button')].map(b => b.textContent)`);
-t.ok('/ opens the menu', entries.length === 26 && ['Handwriting page', 'From a notebook'].every(w => entries.some(e => e.startsWith(w))), entries.join(', '));
+t.ok('/ opens the menu', entries.length === 27 && ['Handwriting page', 'From a notebook', 'Diagram'].every(w => entries.some(e => e.startsWith(w))), entries.join(', '));
 await write('tab'); t.ok('typing narrows it down', await c.js(`document.querySelector('.blocks .on span').textContent`) === 'Table');
 await c.key('Enter'); await sleep(80); await write('Name'); await c.key('Tab'); await write('$y$'); await sleep(60); await c.shot('22-table.png');
 t.ok('a table is added and Tab moves on', (await doc()).startsWith('doc(table(table_row(table_header(paragraph("Name")), table_header(paragraph(math))'), await doc());

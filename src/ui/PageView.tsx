@@ -30,6 +30,7 @@ import { windowAt } from '../text/window-node';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
 import { anchorOf, IconButton, notify, Opening, part, type Anchor } from './bits';
+import { Outline } from './Outline';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
 import { DeskButton } from './Desk';
@@ -282,6 +283,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
           {ready && !reading && now.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={body} editor={ready} />}
         </div>
       </div>
+      {ready && state && !beside && <Outline view={ready.view} doc={state.doc} scroller={scroller} body={body} />}
       {!reading && (penOn || pad) && <div className={`pen-bar${pad ? ' above' : ''}`}>
         <Toolbar slides={false} tape={tapes} onStickers={() => setShelf(!shelf)} />
       </div>}

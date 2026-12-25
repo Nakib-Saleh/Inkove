@@ -8,6 +8,8 @@ import { NodeSelection, Plugin, Selection, TextSelection, type Command, type Edi
 import { goToNextCell, isInTable } from 'prosemirror-tables';
 import { ReplaceAroundStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
+import { BlockSelection } from './block-choice';
+import { lineBelow } from './blocks';
 import { schema } from './schema';
 
 const n = schema.nodes, m = schema.marks;
@@ -84,7 +86,19 @@ export const setQuote: Command = (state, dispatch, view) => {
 };
 /** Makes a line a toggle. With a level, its title is a heading; without one, a heading keeps its own. */
 export const setToggle = (level?: number): Command => (state, dispatch) => {
-  const { $from } = state.selection, block = $from.parent;
+  const { $from, $to } = state.selection, block = $from.parent, range = $from.sameParent($to) ? null : $from.blockRange($to);
+  // Several lines chosen: each becomes a toggle of its own
+  if (range && range.endIndex - range.startIndex > 1) {
+    const lines: { at: number; node: Node }[] = [];
+    for (let i = range.startIndex, at = range.start; i < range.endIndex; i++) { const c = range.parent.child(i); if (c.type === n.paragraph || c.type === n.heading) lines.push({ at, node: c }); at += c.nodeSize; }
+    if (!lines.length || !range.parent.canReplaceWith(range.startIndex, range.startIndex + 1, n.toggle)) return false;
+    if (dispatch) {
+      const tr = state.tr;
+      for (const { at, node } of [...lines].reverse()) tr.replaceWith(at, at + node.nodeSize, n.toggle.create({ open: true }, [n.toggle_title.create({ level: level ?? (node.type === n.heading ? node.attrs.level as number : 0) }, node.content), n.paragraph.create()]));
+      dispatch(tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(lines[0].at, -1) + 2))).scrollIntoView());
+    }
+    return true;
+  }
   if (block.type === n.toggle_title) { dispatch?.(state.tr.setNodeMarkup($from.before(), null, { level: level ?? 0 })); return true; }
   if (block.type !== n.paragraph && block.type !== n.heading) return false;
   if (!$from.node(-1).canReplaceWith($from.index(-1), $from.indexAfter(-1), n.toggle)) return false;
@@ -283,6 +297,12 @@ const check: Command = (state, dispatch) => {
   dispatch?.(state.tr.setNodeMarkup(item.pos, null, { checked: !item.node.attrs.checked }));
   return true;
 };
+/** Enter with blocks chosen goes on below them, on a new line. */
+const belowChosen: Command = (state, dispatch) => {
+  if (!(state.selection instanceof BlockSelection)) return false;
+  dispatch?.(lineBelow(state, state.selection.blocks).scrollIntoView());
+  return true;
+};
 /** In a table, Enter goes to the cell below, and Shift+Enter makes a new line in the cell. */
 const cellEnter: Command = (state, dispatch) => {
   const { $from } = state.selection, row = around($from, n.table_row), cell = around($from, n.table_cell, n.table_header);
@@ -300,7 +320,7 @@ export const keys: Record<string, Command> = {
   'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo,
   'Mod-b': toggleMark(m.strong), 'Mod-i': toggleMark(m.em), 'Mod-u': toggleMark(m.underline), 'Mod-e': toggleMark(m.code), 'Mod-Shift-s': toggleMark(m.strike), 'Mod-Shift-h': toggleMark(m.highlight),
   'Mod-Alt-0': setText, 'Mod-Alt-1': setHeading(1), 'Mod-Alt-2': setHeading(2), 'Mod-Alt-3': setHeading(3), 'Mod-Alt-4': setList('check'), 'Mod-Alt-5': setList('bullet'), 'Mod-Alt-6': setList('number'), 'Mod-Alt-7': setToggle(), 'Mod-Alt-8': setCode,
-  Enter: chainCommands(fence, leaveCode, cellEnter, leaveToggle, toggleEnter, splitItem, baseKeymap.Enter),
+  Enter: chainCommands(belowChosen, fence, leaveCode, cellEnter, leaveToggle, toggleEnter, splitItem, baseKeymap.Enter),
   ArrowDown: goBelow,
   'Shift-Enter': chainCommands(lineBreak, baseKeymap.Enter),
   'Mod-Enter': chainCommands(exitCode, check),
