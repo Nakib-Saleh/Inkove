@@ -6,7 +6,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 
 **Online (25 December 2026):** Phases 6, 7 and 8, and a new look that makes Inkove feel more like Notion and GoodNotes (see "Look and feel" below), are online too. They pass their tests in Chrome; try them on the iPad and say what to change.
 
-**Online (26 December 2026):** AI folders. Link an Inkove folder to a folder on the laptop, in Chrome or Edge, and AI tools working in that folder can read, add and change its notes (see "AI folders" below). Try it on the laptop and say what to change.
+**Online (26 December 2026):** AI folders. Link an Inkove folder to a folder on the laptop, in Chrome or Edge, and AI tools working in that folder can read, add and change its notes, and draw on notebook pages in ink of their own (see "AI folders" below). Try it on the laptop and say what to change.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -250,7 +250,7 @@ Students ask an AI to write notes, then download them, move them into Inkove, wr
 - [x] 1. The AI can read: link a folder, pages as `.md` with handwriting as pictures, notebooks as `.notebook.md` with page pictures, Hide from AI, `AGENTS.md` and `CLAUDE.md`
 - [x] 2. The AI can add: new pages, notebooks, PDFs and folders come into Inkove
 - [x] 3. The AI can change: page edits merged with handwriting kept, typed text on notebook pages, deletions to Trash, renames and moves, the list of AI changes with Undo
-- [x] 4. The AI can draw: SVG drawings in notebook files become ink on the page, in a colour of its own (built 26 December 2026, not online yet)
+- [x] 4. The AI can draw: SVG drawings in notebook files become ink on the page, in a colour of its own (online 26 December 2026)
 
 ## Not planned for now
 
