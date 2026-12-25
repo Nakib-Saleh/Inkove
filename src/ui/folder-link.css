@@ -1,0 +1,15 @@
+/* The window of a linked folder */
+.folder-link b { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.folder-link .link-state { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px; border-radius: 8px; background: var(--hover); color: var(--text); }
+.folder-link .link-state::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--green, #2f9e6b); transform: translateY(-1px); }
+.folder-link .link-state.working::before, .folder-link .link-state.starting::before { background: var(--blue); }
+.folder-link .link-state:is(.paused, .asking, .lost, .denied, .big, .failed, .trashed)::before { background: #d9730d; }
+.folder-link .link-state.elsewhere::before { background: var(--faint); }
+.folder-link h3 { margin-top: 18px; }
+.ai-changes { max-height: 34vh; overflow-y: auto; margin: 0 -8px 10px; padding: 0; list-style: none; }
+.ai-changes li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px; border-radius: 7px; }
+.ai-changes span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ai-changes small { flex: none; font-size: 13px; color: var(--faint); }
+.ai-changes em { flex: none; font-style: normal; font-size: 13px; color: var(--faint); }
+.ai-changes button { flex: none; min-height: 32px; padding: 0 10px; }
+@media (hover: hover) { .ai-changes li:hover { background: var(--hover); } }

@@ -7,6 +7,7 @@ import { applyTheme, readTheme } from './ui/theme';
 import { notify } from './ui/bits';
 import { quickButtons } from './ui/press';
 import { finishSignIn } from './sync/google';
+import { startFolders } from './folders/status';
 import './styles.css';
 
 watchErrors();
@@ -32,6 +33,8 @@ const root = createRoot(document.getElementById('root')!);
 otherTab.mustClose = () => root.render(<div className="page"><div className="empty"><p>Inkove has been updated. Close your other Inkove tabs, and it will open here.</p></div></div>);
 loadLibrary().then(() => {
   root.render(<App />);
+  // Folders linked to folders on this computer, for AI tools, are kept up to date from a moment later.
+  setTimeout(startFolders, 2000);
   if (import.meta.env.MODE === 'lan') void import('./data/from-trial').then(m => m.bringTrialPages()).catch(console.error);
   // Syncing starts a moment later, so that it never slows down opening the app.
   void finishSignIn().then(said => {

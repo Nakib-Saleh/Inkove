@@ -18,6 +18,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 7. Better typed pages | Databases, links between pages, templates | Online, to try on the iPad: [Plan-Pages.md](Plan-Pages.md) |
 | 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Online, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
 | Look and feel | One New button, a shelf of real covers, page icons and covers, a pen tray, paper on a desk, dark mode | Online, to try on the iPad: see below |
+| AI folders | Your AI tools (Claude Code, Antigravity and others) read, add and change notes in Inkove folders you link to folders on the laptop; free | Built on the branch `ai-folders`, waiting to go online: [AI folders](#ai-folders) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
@@ -213,9 +214,43 @@ Inkove's colours and fonts were already close to Notion's; what held it back was
 
 New installs start with no favourite pens, since the quick colours do that job; favourites you already have stay.
 
+## AI folders
+
+Students ask an AI to write notes, then download them, move them into Inkove, write on them by hand, and screenshot or download them again so the AI can check. AI folders end that. An Inkove folder is linked to a real folder on the laptop, and Inkove keeps the two the same. Any AI that works with files on the computer (Claude Code, Antigravity, Gemini's command-line tool, Claude's desktop app) can then read the notes there, handwriting included, add new ones and change the typed ones. Nothing outside a linked folder leaves Inkove. It costs nothing: Chrome and Edge can keep access to a folder and say when a file in it changes, so there is no server and no account.
+
+**What is in a linked folder**
+
+| File | What it is | Can the AI change it? |
+|---|---|---|
+| `Name.md` | A typed page. Its first line `# Name` is its name | Yes |
+| `Name/` next to `Name.md` | What belongs to that page: its pictures, the pages inside it, the notebook beside it | Pages, notebooks and new pictures yes, pictures of handwriting no |
+| `Name.notebook.md` | A notebook: its pages, and the typed text on them | Yes: typed text, new pages, pictures |
+| `Name.notebook/page-1.png` | How each notebook page looks, with the handwriting | No |
+| `Name.database.md` | A database, as a table | No |
+| `AGENTS.md`, `CLAUDE.md` | How the folder works, for the AI. Claude Code reads `CLAUDE.md`, most other tools `AGENTS.md`. Your own notes outside Inkove's part are kept | Only outside Inkove's part |
+
+- Handwriting is never lost: the AI sees it as pictures, and can't change it. A picture line the AI deletes from a page comes back.
+- A new `.md` file becomes a page, a new `.notebook.md` a notebook, a new PDF a notebook to write on, a new folder a folder. A PDF in a page's folder becomes the notebook beside that page, or is added to its end.
+- A deleted file sends its note to Inkove's Trash. If many notes disappear at once, Inkove asks first.
+- If a page is changed in Inkove and in its file at the same moment, both changes are kept, the same way as between two devices.
+- Anything can be marked **Hide from AI**: it is not written to the folder.
+- Inkove lists what the AI changed, each with Undo.
+- Linking a folder that has files in it asks first: **Add them** makes notes of its Markdown files, notebooks and PDFs, and writes them again Inkove's way; **Leave them** keeps them as they are for good, and only files added later become notes.
+- Inkove never deletes or writes over a file it did not write, and the folders that were there before stay. A page that shows a picture the owner had there gets a copy of its own (`picture-1a2b3c4d.png`).
+- A folder inside a linked folder can be linked to a folder of its own; then its notes are only there.
+- A file is read a moment after it stops changing, so that a file being written or moved isn't taken half done.
+- Only one Inkove tab keeps the folders up to date; the others say so.
+
+**Limits.** The link lives on the laptop, in Chrome or Edge (the installed app counts): Safari on the iPad can't keep access to a folder. The iPad gets everything through sync. Inkove must be open on the laptop (minimised is fine) to pass changes across, and catches up when it opens. Chat apps in a browser can't see laptop folders; Claude's desktop app can be given the folder, or the folder can be inside Google Drive for desktop.
+
+**Steps**
+- [x] 1. The AI can read: link a folder, pages as `.md` with handwriting as pictures, notebooks as `.notebook.md` with page pictures, Hide from AI, `AGENTS.md` and `CLAUDE.md`
+- [x] 2. The AI can add: new pages, notebooks, PDFs and folders come into Inkove
+- [x] 3. The AI can change: page edits merged with handwriting kept, typed text on notebook pages, deletions to Trash, renames and moves, the list of AI changes with Undo
+
 ## Not planned for now
 
-Editing together with other people, AI features, turning handwriting into text, handwriting search and audio recording. New ideas go here or into a later phase, so the current phase stays the same size.
+Editing together with other people, AI inside Inkove (AI tools work on your notes through AI folders instead), turning handwriting into text, handwriting search and audio recording. New ideas go here or into a later phase, so the current phase stays the same size.
 
 ## Decisions
 

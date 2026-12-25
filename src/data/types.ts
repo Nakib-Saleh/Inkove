@@ -34,6 +34,10 @@ export interface Item {
   color?: string | null;
   /** When it was pinned to the top of the sidebar, or null. */
   pinned?: number | null;
+  /** A folder linked to a folder on a computer, so that AI tools there can work on its notes: the name of that folder. Null once unlinked. */
+  linked?: string | null;
+  /** Kept out of linked folders, so no AI sees it. Null when that was taken back. */
+  noAi?: true | null;
   /**
    * Details of a database's row. The part after the colon is the id of a field. Each has a name of its own on the item, because
    * every name on an item is synced separately: a date changed on one device and a status on another both stay. Null when it was cleared.

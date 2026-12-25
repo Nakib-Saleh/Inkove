@@ -76,7 +76,7 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
 /** `busy` stays until the next message, `problem` stays until it is closed. */
 type Kind = 'busy' | 'problem';
 interface Note { id: number; text: string; action?: { label: string; run: () => void }; kind?: Kind }
-interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; inputType?: string; done: (answer: string | null) => void }
+interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; inputType?: string; no?: string; done: (answer: string | null) => void }
 let shown: { note: Note | null; ask: Ask | null } = { note: null, ask: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<typeof shown>) => { shown = { ...shown, ...next }; listeners.forEach(f => f()); };
@@ -93,6 +93,8 @@ export function notify(text: string | null, action?: Note['action'], kind?: Kind
 const ask = (a: Omit<Ask, 'done'>) => new Promise<string | null>(done => set({ ask: { ...a, done: v => { set({ ask: null }); done(v); } } }));
 /** Asks a yes/no question. */
 export const confirm = async (title: string, body: string, action: string) => (await ask({ title, body, action, danger: true })) !== null;
+/** Asks which of two things to do: true for `yes`, false for `no`. */
+export const choose = async (title: string, body: string, yes: string, no: string) => (await ask({ title, body, action: yes, no })) !== null;
 /** Asks for a line of text. Gives null when cancelled. */
 export const prompt = (title: string, value: string, action = 'Save', inputType = 'text') => ask({ title, action, input: value, inputType });
 
@@ -116,7 +118,7 @@ function Question({ ask: a }: { ask: Ask }) {
         {a.body && <p>{a.body}</p>}
         {a.input !== undefined && <input autoFocus type={a.inputType} autoComplete="off" value={value} placeholder={a.inputType === 'password' ? 'Password' : 'Untitled'} aria-label={a.title} onFocus={e => e.target.select()} onChange={e => setValue(e.target.value)} />}
         <div className="row end">
-          <button type="button" className="plain" onClick={() => a.done(null)}>Cancel</button>
+          <button type="button" className="plain" onClick={() => a.done(null)}>{a.no ?? 'Cancel'}</button>
           <button type="submit" className={a.danger ? 'danger solid' : 'solid'}>{a.action}</button>
         </div>
       </form>

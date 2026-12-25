@@ -1,15 +1,16 @@
-import { useState } from 'react';
-import { ArrowDownUp, ChevronDown, Ellipsis, Folder as FolderIcon, LayoutGrid, LayoutTemplate, List, NotebookPen, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-react';
+import { Suspense, useState } from 'react';
+import { ArrowDownUp, ChevronDown, Ellipsis, Folder as FolderIcon, FolderSync, LayoutGrid, LayoutTemplate, List, NotebookPen, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-react';
 import { baseOf, childrenOf, destroy, getItem, inTrash, restore, trail, useItems, useRowsIn, useShelf, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { keep } from '../data/keep';
 import { go, link } from '../route';
-import { ago, anchorOf, confirm, count, IconButton, Menu, notify, when, type Anchor } from './bits';
+import { ago, anchorOf, confirm, count, IconButton, Menu, notify, part, when, type Anchor } from './bits';
 import { holdMenu } from './hold';
 import { HomeScreenNote } from './HomeScreenNote';
 import { bookColor, ItemIcon, nameOf, newItem, NewMenu, routeOf, useItemMenu } from './items';
 import { openTemplates } from './ask-template';
 import { BaseCover, BookCover, Cover, PageCover } from './Thumb';
+import { useLinkStatus, type LinkState } from '../folders/status';
 
 /** The folders above. Long paths fold the middle into "…", so the name of what is open always shows whole. */
 export function Trail({ item }: { item: Item }) {
@@ -46,6 +47,7 @@ export function Folder({ id }: { id: string | null }) {
       <div className="title">
         <h1>{folder ? nameOf(folder) : 'All notes'}</h1>
         {folder && <IconButton icon={Ellipsis} label="Folder actions" onClick={e => menu.open(folder, anchorOf(e.currentTarget))} />}
+        {folder?.linked && <LinkChip item={folder} />}
         <span className="grow" />
         {children.length > 1 && <button className="plain sort-button" aria-label={`Sort by: ${SORTS[sort]}`} aria-expanded={!!sorting} onClick={e => setSorting(sorting ? null : anchorOf(e.currentTarget))}><ArrowDownUp size={16} strokeWidth={1.75} /><span>{SORTS[sort]}</span></button>}
         {children.length > 0 && <div className="choice view-choice">
@@ -70,6 +72,19 @@ export function Folder({ id }: { id: string | null }) {
       {menu.element}
     </div>
   );
+}
+
+const FolderLink = part(() => import('./FolderLink'));
+const CHIP: Partial<Record<LinkState, string>> = { working: 'Updating…', paused: 'Waiting for you', asking: 'Needs your OK', lost: 'Folder missing', denied: 'No permission', big: 'Too many files', failed: 'Not working', elsewhere: 'Open in another tab' };
+/** Shows that the folder is linked to one on a computer, where AI tools work on its notes, and how that is going. */
+function LinkChip({ item }: { item: Item }) {
+  const status = useLinkStatus(item.id), [open, setOpen] = useState(false), problem = status && CHIP[status.state];
+  return <>
+    <button className={`link-chip ${status?.state ?? 'away'}`} title={`Linked to the folder "${item.linked}"${status ? ' on this computer' : ' on a computer'}, where AI tools can work on these notes`} onClick={() => setOpen(true)}>
+      <FolderSync size={15} strokeWidth={1.9} /><span>{problem || `Linked to ${item.linked}`}</span>
+    </button>
+    {open && <Suspense fallback={null}><FolderLink id={item.id} onClose={() => setOpen(false)} /></Suspense>}
+  </>;
 }
 
 /** How much is in it, for the line under its name. */

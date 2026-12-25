@@ -1,7 +1,7 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { Suspense, useState } from 'react';
-import { ArrowRightLeft, Columns2, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
-import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trash, update, useItems, withContents } from '../data/library';
+import { ArrowRightLeft, Columns2, Copy, Eye, EyeOff, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, FolderSync, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
+import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trail, trash, update, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { beside, go, routeNow, type Route } from '../route';
 import { confirm, Dialog, Menu, notify, part, prompt, type Anchor } from './bits';
@@ -9,6 +9,7 @@ import { useDeskItems } from './Desk';
 import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
+import { canLink } from '../folders/status';
 
 const LinkedDialog = part(() => import('./LinkedFrom')), BookColors = part(() => import('./PageLook').then(m => ({ default: m.BookColors })));
 
@@ -72,7 +73,7 @@ async function saveAsTemplate(item: Item) {
   if (made) notify(`"${nameOf(item)}" is now under Templates`, { label: 'Show', run: () => openTemplates({ parent: item.parent }) });
 }
 
-export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks, onColor }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void; onColor: () => void }) {
+export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks, onColor, onLinked }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void; onColor: () => void; onLinked: () => void }) {
   const fromTemplate = { label: 'New from template…', icon: LayoutTemplate, run: () => openTemplates({ parent: item.id, pages: item.kind === 'page' }) }, desk = useDeskItems(item), now = routeNow();
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
@@ -90,6 +91,9 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       ...(item.kind === 'notebook' || item.kind === 'base' ? [{ label: 'Linked from…', icon: Link2, run: onLinks }] : []),   // a page shows it below its text
       ...(item.kind === 'notebook' && now.at === 'page' && now.book !== item.id ? [{ label: 'Open beside this page', icon: Columns2, run: () => beside(now.id, item.id) }] : []),
+      // A folder linked to one on the computer, where AI tools can work on its notes; and what they don't see.
+      ...(item.kind === 'folder' && !item.template && (item.linked || canLink()) ? [{ label: item.linked ? 'Linked folder…' : 'Link to a folder on this computer…', icon: FolderSync, run: () => item.linked ? onLinked() : void linkIt(item) }] : []),
+      ...(!item.template && trail(item).some(f => f.linked) ? [{ label: item.noAi ? 'Show to AI' : 'Hide from AI', icon: item.noAi ? Eye : EyeOff, run: () => hideFromAi(item) }] : []),
       ...desk,
       null,
       { label: 'Move to trash', icon: Trash2, danger: true, run: () => toTrash(item, openId) },
@@ -97,13 +101,22 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
   );
 }
 
+const FolderLink = part(() => import('./FolderLink'));
+const linkIt = async (item: Item) => (await import('./FolderLink')).linkFolder(item.id, item.title).catch((error: unknown) => { console.error(error); notify('The folder could not be linked.', undefined, 'problem'); });
+function hideFromAi(item: Item) {
+  update(item.id, { noAi: item.noAi ? null : true });
+  notify(item.noAi ? `"${nameOf(item)}" is in the linked folder again` : `"${nameOf(item)}" is hidden from AI: its files leave the linked folder`);
+}
+
 /** The menu and the "Move to" window for one item, opened with `open(item, anchor)`. */
 export function useItemMenu(openId?: string | null) {
   const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null), [inking, setInking] = useState<string | null>(null), [links, setLinks] = useState<string | null>(null), [coloring, setColoring] = useState<{ item: Item; anchor: Anchor } | null>(null);
+  const [linked, setLinked] = useState<string | null>(null);
   return {
     open: (item: Item, anchor: Anchor) => setMenu(m => m?.item.id === item.id ? null : { item, anchor }),
     element: <>
-      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} onLinks={() => setLinks(menu.item.id)} onColor={() => setColoring(menu)} />}
+      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} onLinks={() => setLinks(menu.item.id)} onColor={() => setColoring(menu)} onLinked={() => setLinked(menu.item.id)} />}
+      {linked && <Suspense fallback={null}><FolderLink id={linked} onClose={() => setLinked(null)} /></Suspense>}
       {coloring && <Suspense fallback={null}><BookColors item={coloring.item} anchor={coloring.anchor} onClose={() => setColoring(null)} /></Suspense>}
       {links && <Suspense fallback={null}><LinkedDialog id={links} onClose={() => setLinks(null)} /></Suspense>}
       {inking && <InkDialog id={inking} onClose={() => setInking(null)} />}
