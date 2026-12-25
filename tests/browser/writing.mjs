@@ -42,12 +42,12 @@ t.ok('holding leaves a curve alone', await c.js('doc.ink(doc.pages[0].id).at(-1)
 
 // Whole-stroke eraser
 let before = await inks();
-await c.click('Eraser'); await c.draw(c.line(500, 170, 500, 230), 120);
+await c.click('Eraser'); await c.draw(c.line(500, 165, 500, 205), 120);
 t.ok('the eraser removes a whole stroke', await inks() === before - 1, `${before} to ${await inks()}`);
 await c.key('z', 2); t.ok('erasing can be undone', await inks() === before);
 // Partial eraser
 await c.click('Eraser'); await c.click('Only what you touch'); await c.key('Escape');
-await c.draw(c.line(500, 170, 500, 230), 120);
+await c.draw(c.line(500, 165, 500, 205), 120);
 t.ok('the partial eraser splits a stroke in two', await inks() === before + 1, `${before} to ${await inks()}`);
 t.ok('erasing leaves a clean page', await compare() < 40, await compare());
 await c.key('z', 2); t.ok('partial erasing can be undone', await inks() === before);

@@ -20,8 +20,7 @@ const loop = async (x, y, w, h) => { const [x0, y0] = await at(x, y), [x1, y1] =
 const marks = (sel, light = false) => c.js(`(() => { const cv = ${sel}; if (!cv?.width) return -1; const k = document.createElement('canvas'); k.width = cv.width; k.height = cv.height; const x = k.getContext('2d'); x.drawImage(cv, 0, 0); const d = x.getImageData(0, 0, k.width, k.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 100 && (${light} ? d[i] > 180 && d[i + 1] > 180 : d[i] < 110 && d[i + 1] < 110)) n++; return n; })()`);
 
 await c.click('New page').catch(() => {}); await c.js(`location.hash = '#/'`); await sleep(300);
-await c.until(`[...document.querySelectorAll('button')].some(b => /Start a notebook|New notebook/.test(b.textContent))`, 'the start');
-await c.js(`[...document.querySelectorAll('button')].find(b => /Start a notebook|New notebook/.test(b.textContent)).click()`);
+await c.click('New notebook');
 await c.until('window.surface && doc.ink(doc.pages[0].id)', 'the notebook'); await still();
 const book = await c.js('doc.id');
 await c.js(`doc.setPaper([doc.pages[0].id], { pattern: 'blank', color: 'white' })`); await sleep(200);
@@ -29,7 +28,8 @@ await c.js(`doc.setPaper([doc.pages[0].id], { pattern: 'blank', color: 'white' }
 /* ---------- moving, width, copies ---------- */
 // The first click also loads the code: what is typed meanwhile must not be lost.
 await press(100, 150); await keys('## '); await c.type('Entropy'); await c.key('Enter'); await c.type('The formula '); await keys('$S = k \\ln W$'); await c.type(' was on the stone of Boltzmann, and these are enough words to need more than one line on this page.');
-await sleep(600);
+// Waits for the last words, rather than a set time: with other tests running, the typing code can take a while to load.
+await c.until(`doc.typed(doc.pages[0].id).some(i => i.rec.typed.text.includes('on this page.'))`, 'the typed text in the notebook', 8000); await sleep(200);
 let [b] = await boxes(); const first = b;
 await pull(await c.center('.grip'), 60, 90); [b] = await boxes(); const s = await c.js('surface.view.s');
 t.ok('the handle moves the text', near(b.x, first.x + 60 / s) && near(b.y, first.y + 90 / s) && await typing(), JSON.stringify([first, b]));

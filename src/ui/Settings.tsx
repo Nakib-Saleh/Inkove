@@ -2,19 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Send, Upload } from 'lucide-react';
 import { makeBackup, restoreBackup } from '../data/backup';
 import { Dialog, count, notify } from './bits';
+import { applyTheme, readTheme } from './theme';
 import { handOver, size } from './files';
 import { sendReport } from '../report';
 import { SyncSettings } from './SyncSettings';
 import { WritingSettings } from './WritingSettings';
 
-export type Theme = 'system' | 'light' | 'dark';
-export const readTheme = () => (localStorage.getItem('theme') ?? 'system') as Theme;
-export function applyTheme(theme: Theme) {
-  localStorage.setItem('theme', theme);
-  const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#202020' : '#ffffff');
-}
 
 export function Settings({ onClose }: { onClose: () => void }) {
   const [theme, setTheme] = useState(readTheme), [busy, setBusy] = useState(''), [ready, setReady] = useState<Blob | null>(null);

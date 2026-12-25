@@ -69,9 +69,9 @@ export default function Typing({ surface, doc, item, first, text, onUndo, onStat
       {editor && now?.table && !now.chosen && <TableBar table={now.table} body={root} editor={editor} />}
       {editor && now?.math && <FormulaBox key={`${now.math.block}`} math={now.math} body={root} editor={editor} moved={on.moves} />}
       {editor && !now?.math && (now?.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={editor} />}
-      {editor && now?.slash && <BlockMenu rect={now.slash.rect} list={matching(LIST, now.slash.text)} keys={f => { editor.slashKey = f; }} onPick={c => editor.pickSlash(() => c.run(editor))} onClose={() => editor.closeSlash()} />}
+      {editor && now?.slash && <BlockMenu rich grouped={!now.slash.text.trim()} rect={now.slash.rect} list={matching(LIST, now.slash.text)} keys={f => { editor.slashKey = f; }} onPick={c => editor.pickSlash(() => c.run(editor))} onClose={() => editor.closeSlash()} />}
       {editor && now?.link && <LinkPicker link={now.link} item={item} editor={editor} />}
-      {editor && plus && <ButtonMenu anchor={plus} list={LIST} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(editor); }} />}
+      {editor && plus && <ButtonMenu rich anchor={plus} list={LIST} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(editor); }} />}
     </div>
   );
 }

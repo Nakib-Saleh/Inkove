@@ -80,7 +80,7 @@ await c.js(`[...document.querySelectorAll('.rows li')].find(x => x.textContent.i
 await c.js(`location.hash = '#/base/${base}'`); await c.until(`document.querySelectorAll('.base-rows .base-row').length === 3`, 'the row back in the database'); t.ok('a row comes back from the trash', true);
 await c.click('Database actions'); await c.click('Export as Markdown'); await c.until(`document.querySelector('dialog [role=status]')?.textContent.includes('ready')`, 'the file'); t.ok('it can be exported', await c.js(`document.querySelector('dialog [role=status]').textContent.includes('.zip')`)); await c.click('Cancel');
 await c.js(`location.hash = '#/'`); await sleep(300); await c.click('New database'); await c.until(`document.querySelector('.base-full .base-table')`, 'a new one'); await sleep(150); await c.type('Books'); await c.key('Enter'); await sleep(100); await c.js(`location.hash = '#/'`); await sleep(300); await c.shot('base-12-library.png');
-await is('the library shows databases and pages, not rows', c.js(`[...document.querySelectorAll('.books li')].map(l => l.querySelector('p strong').textContent)`), ['Autumn term', 'Books']);
+await is('the library shows databases and pages, not rows', c.js(`[...document.querySelectorAll('.shelf-grid li:not(.is-folder)')].map(l => l.querySelector('.caption strong').textContent)`), ['Autumn term', 'Books']);
 
 /* ---------- the database is deleted while a page of it is open ---------- */
 const actions = name => c.js(`[...document.querySelectorAll('.tree .more')].find(b => b.getAttribute('aria-label') === 'Actions for ${name}').click()`);

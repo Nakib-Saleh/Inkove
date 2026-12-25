@@ -16,6 +16,7 @@ await a.click('Select with lasso'); await a.draw(u => [550 + 110 * Math.cos(u * 
 await b.until(`document.querySelectorAll('.shelf li').length === 1`, 'the sticker on the open shelf', 5000); t.ok('a new sticker appears on the open shelf', true); await b.click('Close stickers');
 await a.click('Pages'); await a.js(`[...document.querySelectorAll('.overview .choice button')][0].click()`); await a.click('Select'); await a.click('Choose page 1'); await a.click('Move to…'); await a.click('New notebook…'); await sleep(150); await a.type('Other'); await a.click('Create');
 await b.until('doc.pages.length === 2', 'the moved page gone there', 5000); t.ok('a page moved away leaves the open notebook on the other device', true);
+await b.js(`document.querySelector('[aria-label^="Show sidebar"]')?.click()`);   // a notebook keeps it tucked away
 await b.until(`document.querySelectorAll('.tree a').length === 2`, 'the new notebook there'); await b.js(`[...document.querySelectorAll('.tree a')].find(x => x.textContent.includes('Other')).click()`); await b.until(`window.doc?.id !== '${one}' && doc.pages.length === 1 && doc.ink(doc.pages[0].id)?.length === 1`, 'the page with its ink in the other notebook', 5000);
 t.ok('and is in the other one, with its ink', true);
 await a.click('Close pages'); await a.click('Undo'); await b.until('doc.pages.length === 0 || doc.pages.length === 1 && !doc.ink(doc.pages[0].id)?.length', 'the page back', 5000).then(() => t.ok('undoing the move arrives too', true), () => t.ok('undoing the move arrives too', false));

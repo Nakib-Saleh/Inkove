@@ -6,7 +6,7 @@ import '../text/text.css';
 import '../text/ink.css';
 import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { AppWindow, ArrowLeft, Columns2, Ellipsis, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Table2, Undo2 } from 'lucide-react';
+import { AppWindow, ArrowLeft, Columns2, Ellipsis, Image as ImageIcon, Link2, LayoutTemplate, NotebookPen, PenLine, Plus, Redo2, Signature, Smile, Table2, Undo2 } from 'lucide-react';
 import { waiting } from '../data/db';
 import { pasted, pastedSheet, useClip } from '../ink/clipboard';
 import type { Selection } from '../ink/surface';
@@ -29,7 +29,7 @@ import { watchPinch } from '../text/large';
 import { windowAt } from '../text/window-node';
 import { goToPlace, placeIn } from '../text/place';
 import { schema } from '../text/schema';
-import { anchorOf, IconButton, notify, Opening, part, type Anchor } from './bits';
+import { ago, anchorOf, IconButton, notify, Opening, part, type Anchor } from './bits';
 import { Outline } from './Outline';
 import { BlockMenu, ButtonMenu, choices, matching, type Choice } from './BlockMenu';
 import { Missing, Trail } from './Folder';
@@ -39,6 +39,7 @@ import { InkStyles } from './InkStyles';
 import { LinkedFrom } from './LinkedFrom';
 import { LinkPicker } from './LinkPicker';
 import { ItemIcon, nameOf, routeOf, useItemMenu } from './items';
+import { coverStyle, usePictureUrl } from './Thumb';
 import { Pad } from './Pad';
 import { PasteButton, SelectionBar } from './SelectionBar';
 import { FormatBar, FormulaBox, Handle, TableBar } from './PageBars';
@@ -50,6 +51,7 @@ import { openLink, openTarget } from './follow';
 import type { WindowAt } from './WindowMenu';
 
 const Stickers = part(() => import('./Stickers')), WindowMenu = part(() => import('./WindowMenu')), WindowPick = part(() => import('./WindowPick'));
+const IconPicker = part(() => import('./PageLook').then(m => ({ default: m.IconPicker }))), CoverPicker = part(() => import('./PageLook').then(m => ({ default: m.CoverPicker })));
 const making = () => import('../text/window-make'), failing = (what: string) => (e: unknown) => { console.error(e); notify(what); };
 
 const NOTHING: EditorNow = { canUndo: false, canRedo: false, slash: null, link: null, chosen: null, math: null, table: null };
@@ -251,7 +253,8 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       <header className="topbar">
         {lead}
         {base && !getItem(cameFrom() ?? null) && !SCREENS[cameFrom() ?? ''] && <IconButton icon={ArrowLeft} label={`Back to ${nameOf(base)}`} onClick={() => leaveRow(id, base.id)} />}
-        <p className="crumbs"><Trail item={item} /><b>{nameOf(item)}</b></p>
+        <p className="crumbs"><Trail item={item} /><b>{item.icon && `${item.icon} `}{nameOf(item)}</b></p>
+        <Edited at={item.updated} />
         <DeskButton item={item} />
         <IconButton icon={Columns2} label={paired ? 'Close the notebook beside' : 'Its notebook beside'} pressed={paired} onClick={pairUp} />
         {!reading && <>
@@ -269,7 +272,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
         const on = e.target as Node, text = host.current;
         if (ready && text && !reading && (on === e.currentTarget || on === body.current) && e.clientY > text.getBoundingClientRect().bottom) ready.end();
       }}>
-        <div className="text-body" ref={body}>
+        {item.cover && <Band item={item} reading={reading} />}
+        <div className={`text-body${item.cover ? ' has-cover' : ''}`} ref={body}>
+          <PageHead item={item} reading={reading} />
           <Title ref={title} item={item} onEnter={rest => editor.current?.start(rest)} />
           {base && <Suspense fallback={<div style={{ height: fieldsOf(base).length * 40 + 60 }} />}><Details row={item} base={base} reading={reading} /></Suspense>}
           <div ref={host} />
@@ -293,14 +298,47 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       {!reading && !sel && (penOn || pad) && tool === 'lasso' && held && <PasteButton top={bar() + 12} onPaste={() => ink.current?.paste()} />}
       {!reading && pad && ink.current && <Pad at={pad} large={large} layer={ink.current} root={root} onKeep={keepSketch} onClose={() => { setPad(null); setLarge(false); }} />}
       {ready && !reading && !now.math && (now.chosen || address !== null) && chosen.current && <FormatBar chosen={chosen.current} link={address} onLink={setAddress} editor={ready} />}
-      {ready && !reading && now.slash && <BlockMenu rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
+      {ready && !reading && now.slash && <BlockMenu rich grouped={!now.slash.text.trim()} rect={now.slash.rect} list={matching(list, now.slash.text)} keys={f => { ready.slashKey = f; }} onPick={c => ready.pickSlash(() => c.run(ready))} onClose={() => ready.closeSlash()} />}
       {ready && !reading && now.link && <LinkPicker link={now.link} item={item} editor={ready} />}
-      {ready && !reading && plus && <ButtonMenu anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
+      {ready && !reading && plus && <ButtonMenu rich anchor={plus} list={list} onClose={() => setPlus(null)} onPick={c => { setPlus(null); c.run(ready); }} />}
       {ready && frame && <Suspense fallback={null}><WindowMenu key={frame.view.win.page} at={frame} editor={ready} reading={reading} onOpen={openBook} onClose={() => setFrame(null)} /></Suspense>}
       {ready && picking && <Suspense fallback={null}><WindowPick owner={id} onPick={showSheet} onClose={() => setPicking(false)} /></Suspense>}
       {menu.element}
     </div>
   );
+}
+
+/** "Edited 5 min ago", kept up to date while the page is open. */
+function Edited({ at }: { at: number }) {
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => { const t = setInterval(tick, 30_000); return () => clearInterval(t); }, []);
+  return <span className="edited">Edited {ago(at)}</span>;
+}
+
+/** The big emoji above the name, and the buttons that add an emoji or a cover. */
+function PageHead({ item, reading }: { item: Item; reading: boolean }) {
+  const [picking, setPicking] = useState<{ what: 'icon' | 'cover'; at: Anchor } | null>(null);
+  const pick = (what: 'icon' | 'cover') => (e: React.MouseEvent) => setPicking(picking?.what === what ? null : { what, at: anchorOf(e.currentTarget) });
+  // Always there, empty or not, so that the text does not move when reading mode turns on or off.
+  return <div className="page-head">
+    {item.icon && <button className="page-icon" aria-label="Change the icon" disabled={reading} onClick={pick('icon')}>{item.icon}</button>}
+    {!reading && (!item.icon || !item.cover) && <div className="head-buttons">
+      {!item.icon && <button onClick={pick('icon')}><Smile size={16} strokeWidth={1.75} />Add icon</button>}
+      {!item.cover && <button onClick={pick('cover')}><ImageIcon size={16} strokeWidth={1.75} />Add cover</button>}
+    </div>}
+    {picking && <Suspense fallback={null}>{picking.what === 'icon'
+      ? <IconPicker item={item} anchor={picking.at} onClose={() => setPicking(null)} />
+      : <CoverPicker item={item} anchor={picking.at} onClose={() => setPicking(null)} />}</Suspense>}
+  </div>;
+}
+
+/** The cover across the top of the page. */
+function Band({ item, reading }: { item: Item; reading: boolean }) {
+  const url = usePictureUrl(item.cover), [picking, setPicking] = useState<Anchor | null>(null);
+  return <div className="page-cover" style={coverStyle(item.cover, url)}>
+    {!reading && <button className="plain" onClick={e => setPicking(picking ? null : anchorOf(e.currentTarget))}>Change cover</button>}
+    {picking && <Suspense fallback={null}><CoverPicker item={item} anchor={picking} onClose={() => setPicking(null)} /></Suspense>}
+  </div>;
 }
 
 function Title({ item, onEnter, ref }: { item: Item; onEnter: (rest: string) => void; ref: RefObject<HTMLTextAreaElement | null> }) {

@@ -56,7 +56,9 @@ await c.js('surface.goTo(1)'); await still(); await c.click('Undo'); await sleep
 
 // Laptop
 await key('ArrowRight', 39); t.ok('arrow keys turn pages', await now() === 7); await key('ArrowLeft', 37); t.ok('both ways', await now() === 6);
-await key('PageDown', 34); t.ok('Page Down first goes down the page', await now() === 6 && (await view()).ty < 0); await key('PageDown', 34); t.ok('and then to the next', await now() === 7, await now());
+await key('PageDown', 34); t.ok('Page Down first goes down the page', await now() === 6 && (await view()).ty < 0);
+// How many presses a page takes depends on how big it is drawn: with the sidebar tucked away, notebooks are drawn bigger.
+{ let downs = 1; while (await now() === 6 && downs < 6) { await key('PageDown', 34); downs++; } t.ok('and then to the next', await now() === 7 && downs > 1, `${await now()} after ${downs}`); }
 await key('PageUp', 33); t.ok('Page Up goes to the end of the page before', await now() === 6 && await c.js('surface.view.ty < surface.bounds(6, surface.view.s).y1 - 100'));
 await key('Home', 36); t.ok('Home goes to the first page', await now() === 0);
 await wheel(0, 300); await sleep(250); await still(); t.ok('the wheel scrolls the page', await now() === 0 && (await view()).ty < 0);

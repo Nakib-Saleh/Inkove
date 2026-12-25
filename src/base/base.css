@@ -26,7 +26,7 @@
 
 /* inside a page */
 .typed .base-block { margin: 12px 0 18px; }
-.base-block > svg, .base-block > span { display: none; }
+.base-block > i, .base-block > span { display: none; }
 .typed .base-block.ProseMirror-selectednode { outline-offset: 8px; }
 .typed .base a { text-decoration: none; }
 .base-small { --l: 50px; --r: 50px; }

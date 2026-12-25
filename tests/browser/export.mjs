@@ -9,17 +9,18 @@ const at = (page, x, y) => c.js(`(() => { const v = surface.views[${page}], { tx
 const show = async page => { await c.js(`surface.goTo(${page})`); await sleep(330); await c.until(`(() => { const v = surface.views[${page}]; return !surface.motion && v.canvas && v.drawn === v.version && Math.abs(v.res - surface.targetRes(v)) < 1e-6; })()`, `page ${page + 1}`, 9000); };
 const write = async (page, tool, x, y, wave = 30) => { await c.click(tool); const [px, py] = await at(page, x, y); await c.draw(u => [px + 200 * u, py + wave * Math.sin(u * 9)], 200); await sleep(80); };
 // Letters get softer edges at small sizes, so pages are compared when they are equally large on the screen.
-const compared = async page => {
+const compared = async (page, rows) => {
   await show(page);
   await c.js(`(() => { const v = surface.views[${page}]; surface.view = surface.zoomed(surface.view, 740 / v.page.w, 400, 200); surface.apply(); surface.settle(); })()`);
   await show(page);
-  return look(page);
+  return look(page, rows);
 };
 // A small picture of a page. Every cell is the exact average of what is under it, so pages drawn at different sizes can be compared.
-const look = page => c.js(`(() => { const { canvas } = surface.views[${page}], { width: w, height: h } = canvas, d = canvas.getContext('2d').getImageData(0, 0, w, h).data, W = 120, H = Math.round(W * h / w), sum = new Float64Array(W * H * 3), n = new Float64Array(W * H);
+// The second picture gets as many rows as the first: a 16:9 page is right between two counts, and a canvas a pixel taller tips it.
+const look = (page, rows) => c.js(`(() => { const { canvas } = surface.views[${page}], { width: w, height: h } = canvas, d = canvas.getContext('2d').getImageData(0, 0, w, h).data, W = 120, H = ${rows ?? 'Math.round(W * h / w)'}, sum = new Float64Array(W * H * 3), n = new Float64Array(W * H);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = Math.floor(y * H / h) * W + Math.floor(x * W / w), i = (y * w + x) * 4; n[o]++; for (let k = 0; k < 3; k++) sum[o * 3 + k] += d[i + k]; }
   return [...sum].map((v, i) => Math.round(v / n[Math.floor(i / 3)])); })()`);
-const differ = (a, b) => { let sum = 0, bad = 0; const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > 40) bad++; } return { mean: sum / n, bad: bad / n, sameSize: a.length === b.length }; };
+const differ = (a, b) => { let sum = 0, bad = 0; const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > 40) bad++; } return { mean: sum / n, bad: bad / n, sameSize: a.length === b.length, rows: [a.length / 360, b.length / 360] }; };
 await c.js(`HTMLAnchorElement.prototype.click = function () { window.savedName = this.download; window.savedFile = fetch(this.href).then(r => r.arrayBuffer()); }; navigator.canShare = () => false;`);
 const folder = mkdtempSync(join(tmpdir(), 'inkove-export-'));
 const save = async name => {
@@ -52,7 +53,7 @@ await c.pick('Import', [out.path]); await c.until(`document.querySelector('.name
 t.ok('it has every page', await c.js('doc.pages.length') === 7);
 const names = ['slide', 'slide used twice', 'turned page with room beside it', 'cropped page with room beside it', 'upright page with room below', 'blank page', 'dark page'];
 for (let i = 0; i < 7; i++) {
-  const d = differ(before[i], await compared(i));
+  const d = differ(before[i], await compared(i, before[i].length / 360));
   t.ok(`looks the same: ${names[i]}`, d.sameSize && d.mean < 0.6 && d.bad < 0.001, JSON.stringify(d));
 }
 await c.click('Find in the slides'); await c.type('kinetic'); await c.until(`document.querySelector('.findbar [role=status]').textContent === '1 of 4'`, 'the text of the exported slides', 6000);

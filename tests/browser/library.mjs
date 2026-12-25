@@ -6,7 +6,7 @@ t.ok('no Home Screen note outside Safari', !await seen('Add Inkove to your Home 
 await c.shot('7-empty.png');
 await c.click('New folder'); await c.type('Physics'); await c.key('Enter'); await sleep(150);
 t.ok('a folder can be made', await seen('Physics'));
-await c.js(`document.querySelector('.folders a').click()`); await sleep(150);
+await c.js(`document.querySelector('.shelf-grid .is-folder a').click()`); await sleep(150);
 t.ok('the folder opens', await c.js(`document.querySelector('h1').textContent`) === 'Physics');
 await c.click('New folder'); await c.type('Lab'); await c.key('Enter'); await sleep(100);
 await c.click('New notebook');
@@ -19,7 +19,7 @@ await c.until('doc.ink(doc.pages[0].id)'); await c.draw(u => [500 + 260 * u, 220
 await c.click('Ballpoint'); const opened = await c.js(`!!document.querySelector('.options')`); await c.click('Ballpoint');
 t.ok('tapping the chosen pen again opens and closes its options', opened && !await c.js(`!!document.querySelector('.options')`));
 await c.click('Ballpoint'); await c.click('Thickness 4 of 5'); await c.click('Colour #15803d'); await c.click('Add to favourites'); await c.key('Escape');
-t.ok('a pen can be changed and saved as a favourite', await c.js(`(() => { const t = JSON.parse(localStorage.tools); return t.pens.ball.size === 2.7 && t.pens.ball.color === '#15803d' && t.favourites.length === 4; })()`), await c.js('localStorage.tools'));
+t.ok('a pen can be changed and saved as a favourite', await c.js(`(() => { const t = JSON.parse(localStorage.tools); return t.pens.ball.size === 2.7 && t.pens.ball.color === '#15803d' && t.favourites.length === 1; })()`), await c.js('localStorage.tools'));
 
 // Pages and paper
 await c.js(`document.querySelector('.add-page').click()`); await sleep(400);
@@ -49,9 +49,9 @@ await c.click('Actions for Physics'); await c.click('Rename'); await sleep(80); 
 t.ok('a folder can be renamed', await seen('Physics 2'));
 await c.click('New notebook'); await sleep(300); await c.click('All notes'); await sleep(200);
 await c.click('Actions for Untitled'); await c.click('Move to…'); await sleep(80); await c.shot('10-move.png'); await c.click('Physics 2'); await sleep(200);
-t.ok('a notebook can be moved into a folder', !await c.js(`!!document.querySelector('.books')`));
-await c.js(`document.querySelector('.folders a').click()`); await sleep(500); await c.shot('11-folder.png');
-t.ok('both notebooks are in the folder', await c.js(`document.querySelectorAll('.books li').length`) === 2);
+t.ok('a notebook can be moved into a folder', !await c.js(`!!document.querySelector('.shelf-grid li:not(.is-folder)')`));
+await c.js(`document.querySelector('.shelf-grid .is-folder a').click()`); await sleep(500); await c.shot('11-folder.png');
+t.ok('both notebooks are in the folder', await c.js(`document.querySelectorAll('.shelf-grid li:not(.is-folder)').length`) === 2);
 await c.key('k', 2); await sleep(100); await c.type('week'); await sleep(100);
 t.ok('search finds by name', await c.js(`document.querySelectorAll('dialog .picker button').length`) === 1); await c.shot('12-search.png');
 await c.key('Enter'); await sleep(300);

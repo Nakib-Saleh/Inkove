@@ -24,13 +24,15 @@ const allReady = (page: PageRec, recs: StrokeRec[]) => Promise.all([ready(recs),
 /** What draws the typed text of a page, if there is any. */
 const typedOn = async (page: PageRec, inks: Ink[]) => inks.length ? (await import('../text/box-paint')).pagePainter(page, inks) : null;
 
-/** The first page of a notebook. `changed` is when the notebook was last edited. */
-export function Cover({ notebook, changed }: { notebook: string; changed: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+/** The first page of a notebook, at its own shape. `changed` is when the notebook was last edited. `onPages` hears how many pages it has. */
+export function Cover({ notebook, changed, onPages }: { notebook: string; changed: number; onPages?: (n: number) => void }) {
+  const ref = useRef<HTMLCanvasElement>(null), told = useRef(onPages);
+  told.current = onPages;
   useEffect(() => {
     let gone = false, own: string | undefined;
     const draw = async () => {
-      const [page] = await pagesOf(notebook);
+      const pages = await pagesOf(notebook), [page] = pages;
+      if (!gone) told.current?.(pages.length);
       if (!page) return;
       own = page.paper.file;
       const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
@@ -38,8 +40,7 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
       const typed = await typedOn(page, (await boxesOf(page.id)).map(typedInk));
       const c = ref.current;
       if (!gone && c) {
-        const wide = page.w / thumbHeight(page) > 0.8;   // wider than the cover: shown whole, on the colour that is behind pages everywhere else
-        c.classList.toggle('wide', wide); c.style.background = wide ? '' : PAPER[page.paper.color].page;
+        c.style.background = PAPER[page.paper.color].page;
         drawThumb(c, page, inks, 190, picture, typed);
       }
       picture?.close();
@@ -47,14 +48,48 @@ export function Cover({ notebook, changed }: { notebook: string; changed: number
     const stop = whenSeen(ref.current!, () => void draw()), stopPictures = onPictures(ids => { if (own && ids?.includes(own)) void draw(); });
     return () => { gone = true; stop(); stopPictures(); };
   }, [notebook, changed]);
-  return <canvas ref={ref} aria-hidden="true" />;
+  // The size of an A4 page until it is drawn, so that the shelf does not jump.
+  return <canvas ref={ref} className="cover" width={134} height={190} aria-hidden="true" />;
+}
+
+/** A notebook with a cover of its own colour, as on a shelf of real ones. */
+export function BookCover({ item, onPages }: { item: Item; onPages?: (n: number) => void }) {
+  const told = useRef(onPages);
+  told.current = onPages;
+  useEffect(() => { let gone = false; void pagesOf(item.id).then(p => { if (!gone) told.current?.(p.length); }); return () => { gone = true; }; }, [item.id, item.updated]);
+  return <div className="book-cover" style={{ '--c': item.color } as React.CSSProperties} aria-hidden="true"><span>{item.title || 'Untitled'}</span></div>;
+}
+
+/** The band at the top of a typed page: a colour, a gradient of colours, or a picture of its own. Anything else that came from elsewhere is left out. */
+export function coverStyle(cover: string | null | undefined, url?: string | null): React.CSSProperties | undefined {
+  if (!cover) return undefined;
+  if (cover.startsWith('file:')) return url ? { backgroundImage: `url("${url}")` } : { background: 'var(--hover)' };
+  return /^(#[0-9a-f]{6}|linear-gradient\(\d+deg(, #[0-9a-f]{6}){2,3}\))$/i.test(cover) ? { background: cover } : undefined;
 }
 
 /** The start of a typed page, small. */
 export function PageCover({ item }: { item: Item }) {
-  const [start, setStart] = useState<{ text: string; ink: StrokeRec[] }>({ text: '', ink: [] });
+  const [start, setStart] = useState<{ text: string; ink: StrokeRec[] }>({ text: '', ink: [] }), url = usePictureUrl(item.cover);
   useEffect(() => { let gone = false; void startOf(item.id).then(s => { if (!gone) setStart(s); }); return () => { gone = true; }; }, [item.id, item.updated]);
-  return <div className="text-cover" aria-hidden="true"><strong>{item.title || 'Untitled'}</strong>{start.ink.length > 0 && <InkCover strokes={start.ink} />}{start.text}</div>;
+  return <div className="text-cover" aria-hidden="true">
+    {item.cover && <i className="cover-band" style={coverStyle(item.cover, url)} />}
+    {item.icon && <span className="cover-icon">{item.icon}</span>}
+    <strong>{item.title || 'Untitled'}</strong>{start.ink.length > 0 && <InkCover strokes={start.ink} />}{start.text}
+  </div>;
+}
+
+/** An address for a stored picture given as "file:…", once it has been read. */
+export function usePictureUrl(src: string | null | undefined) {
+  const [url, setUrl] = useState<string | null>(null), id = src?.startsWith('file:') ? src.slice(5) : null;
+  useEffect(() => {
+    if (!id) { setUrl(null); return; }
+    let gone = false;
+    const read = () => void loadPicture(id).then(img => { if (!gone) setUrl(img?.src ?? null); });
+    read();
+    const stop = onPictures(ids => { if (ids?.includes(id)) read(); });   // it may arrive from another device
+    return () => { gone = true; stop(); };
+  }, [id]);
+  return url;
 }
 
 /** The first pages in a database. */

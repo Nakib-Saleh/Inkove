@@ -1,0 +1,12 @@
+/* The pickers for the emoji and cover of a page, and the colour of a notebook. */
+.look { width: 318px; max-width: calc(100vw - 16px); padding: 10px; }
+.look-head { display: flex; align-items: center; justify-content: space-between; min-height: 34px; margin: 0 2px 6px 4px; }
+.look-head .plain { min-height: 30px; padding: 0 9px; font-size: 13px; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; margin-bottom: 8px; }
+.emoji-grid button { display: grid; place-items: center; height: 36px; border-radius: 7px; font-size: 22px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-grid button[aria-pressed=true] { background: var(--on); }
+@media (hover: hover) { .emoji-grid button:hover { background: var(--hover); } }
+.cover-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+.cover-grid button { height: 46px; border-radius: 7px; background-size: cover; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06); }
+.cover-grid button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue); }
+.look .wide { width: 100%; }

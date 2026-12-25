@@ -5,7 +5,7 @@
 // file. Pictures and PDFs go up once each, named by their contents.
 import { gunzip, gzip, strFromU8, strToU8 } from 'fflate';
 import { device } from './clock';
-import { filesOfPage, filesOfStrokes } from '../data/db';
+import { coverFile, filesOfPage, filesOfStrokes } from '../data/db';
 import type { BoxRec, PageRec, StickerRec } from '../data/types';
 import { Drive, type DriveFile } from './drive';
 import { wire } from './link';
@@ -140,6 +140,7 @@ export function referenced(r: Rec): string[] {
   const v = r.v as { slide?: { file: string }; src?: string; doc?: unknown; jots?: unknown } | undefined;
   if (!v) return [];
   if (r.k.startsWith('p/')) return filesOfPage(r.v as PageRec);
+  if (r.k.startsWith('i/')) return coverFile(r.v as { cover?: string | null });
   if (r.k.startsWith('b/')) return (r.v as BoxRec).files ?? [];
   if (r.k.startsWith('k/')) return filesOfStrokes((r.v as StickerRec).strokes);
   if (r.k.startsWith('s/')) return v.src ? [v.src] : [];

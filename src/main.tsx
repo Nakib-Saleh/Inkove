@@ -3,7 +3,7 @@ import { App } from './App';
 import { onSaveProblem, otherTab, Replaced } from './data/db';
 import { loadLibrary } from './data/library';
 import { watchErrors } from './report';
-import { applyTheme, readTheme } from './ui/Settings';
+import { applyTheme, readTheme } from './ui/theme';
 import { notify } from './ui/bits';
 import { quickButtons } from './ui/press';
 import { finishSignIn } from './sync/google';

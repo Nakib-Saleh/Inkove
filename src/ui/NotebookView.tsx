@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
 import { onRemote } from '../sync/events';
-import { Copy, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
+import { Copy, Ellipsis, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
 import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
@@ -15,6 +15,7 @@ import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
 import { opened } from './here';
+import { useItemMenu } from './items';
 import { lastTab, Pages, type PagesTab } from './Pages';
 import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
@@ -194,28 +195,34 @@ function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: Re
   useEffect(() => { const at = placeIn(doc, route); if (at) surface.current?.jumpTo(at); }, [route, doc]);
 
   const s = () => surface.current!, page = doc.pages[state?.page ?? 0] ?? doc.pages[0], tape = { pages: doc.pages.map(p => p.id) };
+  const resting = useResting(`${state?.page}:${state?.pages}:${state?.fit}:${state && Math.round(state.scale * 100)}`);
+  // The notebook's own menu, as on the shelf: with the sidebar tucked away, this is where renaming, moving and the rest are.
+  const menu = useItemMenu(item.id);
   return (
     <div className={`notebook${reading ? ' reading' : ''}`}>
-      <header className="topbar">
-        {lead}
-        <p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p>
-        <DeskButton item={item} />
-        {!reading && <>
-          <Toolbar slides={slides} tape={tape} onStickers={() => { setOverview(null); setShelf(!shelf); }} />
-          <span className="bar" />
-          <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo && !inText?.canUndo} onClick={undo} />
-          <IconButton icon={Redo2} label="Redo" disabled={!(inText ? inText.canRedo : doc.canRedo)} onClick={redo} />
-          <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
-        </>}
-        <ReadButton id={doc.id} />
-        {findable && <IconButton icon={Search} label={doc.hasTyped ? 'Find in this notebook' : 'Find in the slides'} pressed={find} onClick={() => setFind(!find)} />}
-        {!reading && <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />}
-        <IconButton icon={LayoutGrid} label="Pages" pressed={!!overview} onClick={() => { setShelf(false); setOverview(overview ? null : lastTab()); }} />
+      <header className="topbar three">
+        <div className="left">{lead}<p className="crumbs"><Trail item={item} /><Title key={item.id} item={item} readOnly={reading} /></p></div>
+        {!reading && <div className="middle"><Toolbar slides={slides} tape={tape} onStickers={() => { setOverview(null); setShelf(!shelf); }} /></div>}
+        <div className="right">
+          {!reading && <>
+            <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo && !inText?.canUndo} onClick={undo} />
+            <IconButton icon={Redo2} label="Redo" disabled={!(inText ? inText.canRedo : doc.canRedo)} onClick={redo} />
+            <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
+            <span className="bar" />
+          </>}
+          <DeskButton item={item} />
+          <ReadButton id={doc.id} />
+          {findable && <IconButton icon={Search} label={doc.hasTyped ? 'Find in this notebook' : 'Find in the slides'} pressed={find} onClick={() => setFind(!find)} />}
+          {!reading && <IconButton icon={FileText} label="Paper" pressed={!!paper} onClick={e => setPaper(paper ? null : anchorOf(e.currentTarget))} />}
+          <IconButton icon={LayoutGrid} label="Pages" pressed={!!overview} onClick={() => { setShelf(false); setOverview(overview ? null : lastTab()); }} />
+          <IconButton icon={Ellipsis} label="Notebook actions" onClick={e => menu.open(item, anchorOf(e.currentTarget))} />
+        </div>
       </header>
+      {menu.element}
       <div className="desk">
         <div className="surface" ref={host} role="application" aria-label="Notebook page" />
         {/* On a narrow screen there is no room for it between the pens. */}
-        {state && <div className="where"><DeskButton item={item} not={() => s().writing} />
+        {state && <div className={`where${resting ? ' rest' : ''}`}><DeskButton item={item} not={() => s().writing} />
           <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>
           {!state.fit && <button aria-label="Fit page to screen" onClick={() => { if (!s().writing) s().fit(); }}>{Math.round(state.scale * 100)}%</button>}
         </div>}
@@ -247,6 +254,13 @@ async function addPictures(files: File[], s: Surface) {
   if (!srcs.length) return;
   setTools({ tool: 'lasso' });
   await s.addPictures(srcs);
+}
+
+/** True a moment after `now` last changed: the page counter then steps back, until the next page comes. */
+function useResting(now: string) {
+  const [resting, setResting] = useState(false);
+  useEffect(() => { setResting(false); const t = setTimeout(() => setResting(true), 2200); return () => clearTimeout(t); }, [now]);
+  return resting;
 }
 
 function Title({ item, readOnly }: { item: Item; readOnly: boolean }) {

@@ -21,6 +21,7 @@ export async function copyItem(id: string, changes: Partial<Item>): Promise<Item
   for (const p of pages) ids.set(p.id, newId());
   const items = from.map((i): Item => ({ ...i, id: ids.get(i.id)!, parent: i === source ? i.parent : ids.get(i.parent!)!, created: now, updated: now, ...(i === source && { order: now, trashed: null, ...changes }) }));
   if (!items[0].template) delete items[0].template;
+  delete items[0].pinned;   // a copy is not pinned
   const strokes = (await Promise.all(pages.map(p => strokesOf(p.id)))).flat(), boxes = (await Promise.all(pages.map(p => boxesOf(p.id)))).flat();
   const docs = (await Promise.all(from.map(i => db.get('docs', i.id)))).filter(d => !!d), texts = (await Promise.all(docs.map(d => db.get('texts', d.id)))).filter(t => !!t);
   const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts', 'boxes'], tx => {

@@ -17,7 +17,7 @@ await name(a, 'Laptop'); await name(b, 'iPad'); await Promise.all([linked(a), li
 /* ---------- a notebook, while the other device shows the library ---------- */
 await a.click('New notebook'); await a.until('window.doc && doc.ink(doc.pages[0].id)', 'the notebook'); await a.click('Notebook name'); await a.type('Physics'); await a.key('Enter');
 await a.js('for (let i = 0; i < 5; i++) doc.addPage(); 0'); const book = `#/notebook/${await a.js('doc.id')}`;
-await b.until(`[...document.querySelectorAll('.books strong')].some(x => x.textContent === 'Physics')`, 'the notebook on the other device'); await saved();
+await b.until(`[...document.querySelectorAll('.shelf-grid .caption strong')].some(x => x.textContent === 'Physics')`, 'the notebook on the other device'); await saved();
 await a.js('surface.jumpTo({ page: doc.pages[3].id, offset: -310 })'); await sleep(400);
 t.ok('a quiet button names the other device', await a.js(`!!document.querySelector('.topbar .desk-button[aria-label="Open on iPad"]')`)); await a.shot('desk-1-button.png');
 let began = Date.now(); await a.click('Open on iPad'); await goes(b, book); const took = Date.now() - began;
@@ -114,7 +114,7 @@ await a.js('tab.close(); 0'); await sleep(300); await b.js(`location.hash = '#/'
 /* ---------- more devices ---------- */
 const c = await open(server.url, { width: 390, height: 844, dark: true }); all.push(c); await name(c, 'Phone'); await linked(c);
 await a.until(`document.querySelector('.desk-button')?.getAttribute('aria-label') === 'Open on another device'`, 'two devices', 20000);
-await c.until(`[...document.querySelectorAll('.books strong')].some(x => x.textContent === 'Lecture 1')`, 'the notes on the third device', 10000); await sleep(500);
+await c.until(`[...document.querySelectorAll('.shelf-grid .caption strong')].some(x => x.textContent === 'Lecture 1')`, 'the notes on the third device', 10000); await sleep(500);
 await a.click('Open on another device'); await sleep(80); t.ok('with more devices there is a small choice', await a.js(`[...document.querySelectorAll('.menu button')].map(x => x.textContent).sort().join()`) === 'Open on Phone,Open on iPad'); await a.shot('desk-8-choice.png'); await a.key('Escape');
 await a.js(`location.hash = '${book}'`); await a.until('window.surface?.position()', 'the notebook'); await a.click('Open on another device'); await a.click('Open on Phone'); await goes(c, book); t.ok('and only that one opens it', await hash(b) === '#/'); await sleep(500); await c.shot('desk-9-phone.png');
 await c.draw(c.line(100, 400, 240, 420), 150); await a.js(`location.hash = '${typed}'`); await a.until('document.querySelector(".text-scroll")', 'the page'); await sleep(300); await a.click('Open on another device'); await a.click('Open on Phone'); await c.until(`document.querySelector('.desk-bar')`, 'the bar'); await sleep(200); await c.shot('desk-10-phone-bar-dark.png');

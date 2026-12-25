@@ -170,13 +170,21 @@ const PAPER = icon('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0
  */
 class PageLink implements NodeView {
   dom = el('div', 'page-link');
+  /** The page's emoji, or a drawing of a page when it has none. */
+  private sign = el('i');
   private name = el('span');
+  private icon: string | null | undefined;
   private stop: () => void;
   private base: { dom: HTMLElement; end: () => void } | null = null;
   constructor(node: Node, act: Actions) {
     const id = node.attrs.id as string;
-    this.dom.innerHTML = PAPER; this.dom.append(this.name); this.dom.setAttribute('role', 'link');
-    const show = () => { const item = getItem(id), here = item && !inTrash(item); this.showBase(!!here && item.kind === 'base', id, act.page); const text = here ? item.title || 'Untitled' : item ? `${item.title || 'Untitled'} (in the trash)` : 'This page was deleted'; if (this.name.textContent !== text) this.name.textContent = text; this.dom.classList.toggle('gone', !here); };
+    this.dom.append(this.sign, this.name); this.dom.setAttribute('role', 'link');
+    const show = () => {
+      const item = getItem(id), here = item && !inTrash(item); this.showBase(!!here && item.kind === 'base', id, act.page);
+      const text = here ? item.title || 'Untitled' : item ? `${item.title || 'Untitled'} (in the trash)` : 'This page was deleted'; if (this.name.textContent !== text) this.name.textContent = text; this.dom.classList.toggle('gone', !here);
+      const icon = here && typeof item.icon === 'string' ? item.icon : null;
+      if (icon !== this.icon) { this.icon = icon; this.sign.className = icon ? 'emoji' : ''; if (icon) this.sign.textContent = icon; else this.sign.innerHTML = PAPER; }
+    };
     show(); this.stop = onLibrary(show);
     this.dom.addEventListener('click', () => { if (this.base) return; const item = getItem(id); if (item && !inTrash(item)) act.openPage(id); });
   }

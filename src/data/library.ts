@@ -1,6 +1,6 @@
 // The list of folders and notebooks. Kept in memory, with every change saved straight away.
 import { useSyncExternalStore } from 'react';
-import { database, filesOfPage, filesOfStrokes, pagesOf, save, SYNCED, type Tx } from './db';
+import { coverFile, database, filesOfPage, filesOfStrokes, pagesOf, save, SYNCED, type Tx } from './db';
 import { onRemote } from '../sync/events';
 import { keep } from './keep';
 import { A4, newId, type DocRec, type FileRec, type InkStyle, type Item, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
@@ -219,6 +219,7 @@ export async function destroy(ids: string[]) {
       for (const b of await tx.objectStore('boxes').getAll()) for (const f of b.files ?? []) used.add(f);
       for (const s of await tx.objectStore('stickers').getAll()) for (const f of filesOfStrokes(s.strokes)) used.add(f);
       for (const d of await tx.objectStore('docs').getAll()) for (const f of d.files) used.add(f);
+      for (const i of await tx.objectStore('items').getAll()) coverFile(i).forEach(f => used.add(f));
       for (let at = await tx.objectStore('strokes').openCursor(); at; at = await at.continue()) if (at.value.src) used.add(at.value.src);   // pictures on notebook pages
       for (const id of await tx.objectStore('files').getAllKeys()) if (!used.has(id)) {
         void tx.objectStore('files').delete(id);

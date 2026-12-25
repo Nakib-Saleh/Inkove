@@ -76,7 +76,8 @@ const START: Tools = {
   eraser: { whole: true, size: 9, only: 'all', back: false },
   lasso: { box: false, only: 'all' },
   writing: { hold: true, needHold: true, fill: 'tint', scribble: false, taps: true },
-  favourites: [{ pen: 'ball', color: '#1f3a8a', size: 1.3 }, { pen: 'ball', color: '#d92d20', size: 1.3 }, { pen: 'marker', color: '#ffe66b', size: 17 }],
+  // None at first: the three colours beside the pens are the quick ones. Favourites are what someone stars themselves.
+  favourites: [],
   more: 'brush',
   colors: { ink: INK_COLORS, marker: MARKER_COLORS, tape: TAPE_COLORS },
   recent: { ink: [], marker: [], tape: [] },

@@ -1,7 +1,7 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
-import { boxesOf, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
+import { boxesOf, coverFile, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
 import { movedStrokes, relink } from './links';
@@ -31,6 +31,7 @@ export async function makeBackup(): Promise<Blob> {
   };
   const pictures = new Set<string>(), boxes: BoxRec[] = [], stickers = await db.getAll('stickers');
   for (const s of stickers) filesOfStrokes(s.strokes).forEach(f => pictures.add(f));
+  for (const i of items) coverFile(i).forEach(f => pictures.add(f));
   for (const i of items) if (i.kind === 'page') {
     const rec = await db.get('docs', i.id);
     if (!rec) continue;
@@ -192,7 +193,7 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   }
   const stickers: StickerRec[] = [];
   for (const s of head.stickers ?? []) if (!await db.getKey('stickers', s.id)) stickers.push({ ...s, strokes: s.strokes.map(x => ({ ...x, page: '', pts: Float32Array.from(x.pts) })) });
-  const pictures = new Set([...records.flatMap(d => d.files), ...filesOfStrokes(strokes), ...stickers.flatMap(s => filesOfStrokes(s.strokes)), ...boxes.flatMap(b => b.files ?? []), ...pages.flatMap(p => p.paper.file ?? [])]);
+  const pictures = new Set([...records.flatMap(d => d.files), ...filesOfStrokes(strokes), ...stickers.flatMap(s => filesOfStrokes(s.strokes)), ...boxes.flatMap(b => b.files ?? []), ...pages.flatMap(p => p.paper.file ?? []), ...items.flatMap(coverFile)]);
   // PDFs and pictures first, one by one. If something fails later, they are only extra files that no page shows.
   const about = new Map(head.files?.map(f => [f.id, f]));
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {

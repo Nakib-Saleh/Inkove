@@ -211,4 +211,6 @@ export const boxesOn = (pages: string[]) => reading(async db => { const index = 
 
 /** The stored files that a record shows, so that they are kept, synced and backed up with it. */
 export const filesOfPage = (p: PageRec) => [p.slide?.file, p.paper.file].filter(f => !!f) as string[];
+/** The picture on top of a typed page, when it has one of its own. */
+export const coverFile = (i: { cover?: string | null }) => typeof i.cover === 'string' && i.cover.startsWith('file:') ? [i.cover.slice(5)] : [];
 export const filesOfStrokes = (list: StrokeRec[]) => list.flatMap(s => s.src ? [s.src] : []);

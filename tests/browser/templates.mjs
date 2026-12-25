@@ -26,7 +26,7 @@ t.ok('it is a copy with everything in it', !!made && made.id !== from && (await 
 
 /* ---------- two taps ---------- */
 await c.click('All notes'); await sleep(150); await fresh();
-await tap('New from template'); await c.until(`document.querySelector('dialog.templates .card')`, 'the templates'); await sleep(200);
+await tap('New'); await tap('New from template'); await c.until(`document.querySelector('dialog.templates .card')`, 'the templates'); await sleep(200);
 t.ok('your own come first, then five to start from', JSON.stringify(await cards()) === JSON.stringify(['Calculus lecture', 'Lecture notes', 'Weekly plan', 'Assignment', 'Lab report', 'Reading notes']), JSON.stringify(await cards()));
 await c.shot('templates-1-gallery.png');
 await tap('Calculus lecture'); await ready('the new page'); await sleep(250);
@@ -64,7 +64,7 @@ t.ok('and shows it in the text', (await doc()).includes('page') && await c.js(`d
 /* ---------- a notebook ---------- */
 await c.js(`localStorage.setItem('sidebar', 'shown')`); await c.click('New notebook'); await c.until('window.doc && doc.ink(doc.pages[0].id)', 'a notebook'); await c.click('Notebook name'); await c.type('Graph pad'); await c.key('Enter');
 await c.draw(u => [560 + 200 * u, 300 + 20 * Math.sin(u * 9)], 200); await sleep(500); const book = await c.js('doc.id');
-await c.click('Actions for Graph pad'); await c.click('Save as template'); await sleep(300); await c.click('New from template'); await sleep(200);
+await c.click('Notebook actions'); await c.click('Save as template'); await sleep(300); await c.click('New from template'); await sleep(200);
 t.ok('a notebook can be a template too', (await cards()).slice(0, 2).join() === 'Graph pad,My lecture', JSON.stringify(await cards()));
 await c.js('window.doc = null'); await c.click('Graph pad'); await c.until('window.doc && doc.ink(doc.pages[0].id)', 'the new notebook'); await sleep(200);
 t.ok('and starts a notebook with the same page', await c.js(`doc.id !== '${book}' && doc.ink(doc.pages[0].id).length === 1`) && (await tree()).includes(`Graph pad, ${day}`), JSON.stringify(await tree()));

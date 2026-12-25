@@ -41,7 +41,10 @@ t.ok('with "Put in the page" in its bar', await c.js(`!!document.querySelector('
 const q = await rect('.page-pane .ProseMirror'); await press(q.x + 40, q.y + q.h - 8);
 await c.key('Escape'); await sleep(100);
 t.ok('keys after a tap on the page are not for the notebook', await c.js(`!!document.querySelector('.book-pane .selbar')`));
-{ const b = await rect('.book-pane .topbar'); await press(b.x + b.w - 20, b.y + 20); } await c.key('Escape'); await sleep(100);
+// On an empty part of the bar, near its right end: the faded quick colours and sizes are buttons too, and take back the pen.
+{ const [x, y] = await c.js(`(() => { const bar = document.querySelector('.book-pane .topbar'), r = bar.getBoundingClientRect();
+  for (let y = r.top + 8; y < r.bottom; y += 10) for (let x = r.right - 6; x > r.left; x -= 10) { const e = document.elementFromPoint(x, y); if (e && bar.contains(e) && !e.closest('button, a, input')) return [x, y]; } })()`);
+  await press(x, y); } await c.key('Escape'); await sleep(100);
 t.ok('after a tap on its own bar they are', await c.js(`!document.querySelector('.book-pane .selbar')`));
 await c.draw(u => [s.x + 150 + 120 * Math.cos(u * 6.4), s.y + 160 + 50 * Math.sin(u * 6.4)], 220); await sleep(200);
 await press(q.x + 40, q.y + q.h - 8);

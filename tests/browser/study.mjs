@@ -92,7 +92,8 @@ const long = 'doc.pages[1]', shade = y => c.js(`(() => { const v = surface.views
 const screenOf = y => c.js(`(() => { const v = surface.views[1], r = v.el.getBoundingClientRect(); return [r.left + 300 * surface.S, r.top + ${y} * surface.S]; })()`);
 t.ok('there is a long page of two sheets', await c.js(`${long}.h > ${long}.sheet * 1.9`), await c.js(`JSON.stringify([${long}.h, ${long}.sheet])`));
 await c.click('Tape'); await c.js(`surface.jumpTo({ page: ${long}.id, offset: -1200 })`); await sleep(500); await c.until('!surface.job && surface.views[1].strips[1]?.canvas', 'the second sheet');
-const [tx, ty] = await screenOf(1500); await c.draw(c.line(tx - 130, ty, tx + 130, ty), 160); await sleep(200);
+// Wider than the line (200 to 400) however big the page is drawn
+const [tx, ty] = await screenOf(1500), S = await c.js('surface.S'); await c.draw(c.line(tx - 135 * S, ty, tx + 135 * S, ty), 160); await sleep(200);
 t.ok('tape hides on the second sheet of a long page', await shade(1500) === 'tape', await shade(1500));
 await tapFinger(tx, ty); t.ok('and peels there', await shade(1500) === 'ink', await shade(1500)); await tapFinger(tx, ty);
 await c.js('HTMLAnchorElement.prototype.click = function () { window.longPdf = fetch(this.href).then(r => r.arrayBuffer()); }; navigator.canShare = () => false; 0'); await c.click('Pages'); await c.click('Export as PDF'); await exported(); await c.js(`document.querySelector('dialog button.solid').click()`); await c.until('window.longPdf', 'the saved PDF'); const longPdf = Buffer.from(await c.js(`longPdf.then(b => { const u = new Uint8Array(b); let s = ''; for (let i = 0; i < u.length; i += 9000) s += String.fromCharCode(...u.subarray(i, i + 9000)); return btoa(s); })`), 'base64'); await c.js(`document.querySelector('dialog[open]')?.close()`); await sleep(100); await c.click('Close pages');

@@ -83,6 +83,7 @@ for (const c of [a, b]) {
   const [x, y, w] = await top(c);
   await c.draw(c.line(x + w - 80, y + 40, x + w - 50, y + 40), 80); await sleep(250);   // the first touch brings the pens
   await c.click('Ballpoint').catch(() => {}); await sleep(100);
+  if (await c.js(`!!document.querySelector('.options')`)) { await c.key('Escape'); await sleep(100); }   // a tap on the chosen pen opens its settings
 }
 await sleep(1500);
 const before = await strokesIn(a);

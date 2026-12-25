@@ -32,13 +32,31 @@ export const choices = (addPage: () => void, addPicture: () => void): Choice[] =
   { label: 'Quote', hint: '>', words: 'blockquote', icon: Quote, turns: true, run: e => e.run(setQuote) },
   { label: 'Divider', hint: '---', words: 'line rule separator', icon: Minus, run: e => e.run(insertBlock(schema.nodes.divider.create())) },
 ];
+/** A line under each name in the / menu, and the groups it is in, as in Notion. Found by name, so that what pages add is in them too. */
+const ABOUT: Record<string, string> = {
+  Text: 'Just start writing', 'Heading 1': 'Big section heading', 'Heading 2': 'Medium section heading', 'Heading 3': 'Small section heading',
+  'Bulleted list': 'A simple list', 'Numbered list': 'A list with numbers', Checkbox: 'Things to do, to tick off',
+  Formula: 'A formula on a line of its own', 'Formula in the text': 'A formula inside a sentence', Table: 'Rows and columns', Picture: 'From the iPad or the laptop',
+  Handwriting: 'Write with the pen, in the page', Sketch: 'Draw on a pad that pops up', 'Handwriting page': 'A notebook page in the text', 'From a notebook…': 'Show a page or slide of a notebook',
+  Page: 'A page inside this one', Database: 'A table, board or calendar', 'Link to a page': 'Mention another page', 'Page from a template': 'A new page from a template',
+  Toggle: 'Hide what is under it', 'Toggle heading 1': 'A big heading that folds', 'Toggle heading 2': 'A heading that folds', 'Toggle heading 3': 'A small heading that folds',
+  Code: 'For a piece of code', Diagram: 'A Mermaid flowchart or graph', Quote: 'A quotation', Divider: 'A line between parts',
+};
+const GROUP_OF: Record<string, string> = {};
+for (const [group, names] of Object.entries({
+  'Basic blocks': ['Text', 'Heading 1', 'Heading 2', 'Heading 3', 'Bulleted list', 'Numbered list', 'Checkbox'], Formulas: ['Formula', 'Formula in the text'],
+  Insert: ['Table', 'Picture'], Handwriting: ['Handwriting', 'Sketch', 'Handwriting page', 'From a notebook…'], Pages: ['Page', 'Database', 'Link to a page', 'Page from a template'],
+  'More blocks': ['Toggle', 'Toggle heading 1', 'Toggle heading 2', 'Toggle heading 3', 'Code', 'Diagram', 'Quote', 'Divider'],
+})) for (const n of names) GROUP_OF[n] = group;
+
 export function matching(list: Choice[], text: string) {
   const want = text.toLowerCase().trim();
   const rank = (c: Choice) => c.label.toLowerCase().startsWith(want) ? 0 : c.words.split(' ').some(w => w.startsWith(want)) ? 1 : c.label.toLowerCase().includes(want) ? 2 : 3;
   return want ? list.map(c => ({ c, r: rank(c) })).filter(x => x.r < 3).sort((a, b) => a.r - b.r).map(x => x.c) : list;
 }
 
-export function BlockMenu({ rect, list, keys, onPick, onClose, label = 'Add to the page' }: { label?: string; rect: Rect; list: Choice[]; keys: (f: ((key: string) => boolean) | null) => void; onPick: (c: Choice) => void; onClose: () => void }) {
+/** `rich` shows a line under each name, and `grouped` the groups too, while nothing narrows the list down. */
+export function BlockMenu({ rect, list, keys, onPick, onClose, label = 'Add to the page', rich = false, grouped = false }: { label?: string; rect: Rect; list: Choice[]; keys: (f: ((key: string) => boolean) | null) => void; onPick: (c: Choice) => void; onClose: () => void; rich?: boolean; grouped?: boolean }) {
   const ref = useRef<HTMLDivElement>(null), [on, setOn] = useState(0), [at, setAt] = useState<{ left: number; top: number; max: number } | null>(null);
   const now = Math.min(on, list.length - 1), signature = list.map(c => c.id ?? c.label).join();
   useEffect(() => setOn(0), [signature]);
@@ -59,14 +77,18 @@ export function BlockMenu({ rect, list, keys, onPick, onClose, label = 'Add to t
     return () => keys(null);
   });
   return createPortal(
-    <div ref={ref} className="popover menu blocks" role="listbox" aria-label={label} style={at ? { left: at.left, top: at.top, maxHeight: at.max } : { visibility: 'hidden', left: 0, top: 0 }} onMouseDown={e => e.preventDefault()}>
-      {list.map((c, i) => <button key={c.id ?? c.label} role="option" aria-selected={i === now} className={i === now ? 'on' : ''} onClick={() => onPick(c)}><c.icon size={18} strokeWidth={1.75} /><span>{c.label}</span>{c.where ? <small>{c.where}</small> : <kbd>{c.hint}</kbd>}</button>)}
+    <div ref={ref} className={`popover menu blocks${rich ? ' rich' : ''}`} role="listbox" aria-label={label} style={at ? { left: at.left, top: at.top, maxHeight: at.max } : { visibility: 'hidden', left: 0, top: 0 }} onMouseDown={e => e.preventDefault()}>
+      {list.map((c, i) => {
+        const group = grouped && !c.where && GROUP_OF[c.label] !== (i ? GROUP_OF[list[i - 1].label] : undefined) ? GROUP_OF[c.label] : undefined, about = rich && !c.where ? ABOUT[c.label] : undefined;
+        return [group && <p key={`g:${group}`} className="group" role="presentation">{group}</p>,
+          <button key={c.id ?? c.label} role="option" aria-selected={i === now} className={i === now ? 'on' : ''} onClick={() => onPick(c)}>{rich ? <i className="tile"><c.icon size={18} strokeWidth={1.6} /></i> : <c.icon size={18} strokeWidth={1.75} />}<span>{c.label}</span>{about && <em>{about}</em>}{c.where ? <small>{c.where}</small> : <kbd>{c.hint}</kbd>}</button>];
+      })}
       {!list.length && <p className="quiet">Nothing with that name.</p>}
     </div>, document.body);
 }
 
 /** The same list, opened by a button. It closes on a tap elsewhere. */
-export function ButtonMenu({ anchor, list, onPick, onClose }: { anchor: Rect; list: Choice[]; onPick: (c: Choice) => void; onClose: () => void }) {
+export function ButtonMenu({ anchor, list, onPick, onClose, rich = false }: { anchor: Rect; list: Choice[]; onPick: (c: Choice) => void; onClose: () => void; rich?: boolean }) {
   const key = useRef<((k: string) => boolean) | null>(null), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -75,5 +97,5 @@ export function ButtonMenu({ anchor, list, onPick, onClose }: { anchor: Rect; li
     document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', press, true);
     return () => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', press, true); };
   }, []);
-  return <BlockMenu rect={anchor} list={list} keys={f => { key.current = f; }} onPick={onPick} onClose={onClose} />;
+  return <BlockMenu rect={anchor} list={list} keys={f => { key.current = f; }} onPick={onPick} onClose={onClose} rich={rich} grouped={rich} />;
 }

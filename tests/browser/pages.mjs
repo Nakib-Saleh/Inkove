@@ -11,7 +11,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQ
 const WEEK = '# Week 1: পরিচিতি\n\nSee [the second](week%202.md) and ![A dot](dot%20one.png).\n\nPrice $5, formula $\\$1 + x_i^2$ and \\(a|b\\).\n\n$$P = \\begin{matrix}\n1 & 2 \\\\\n3 & 4\n\\end{matrix}$$\n\n- [x] done\n- [ ] open\n\n| A | $|x|$ |\n| --- | :-: |\n| 1 | two |\n\n<video src="a.mp4"></video>\n';
 const files = [put('week 1.md', WEEK), put('week 2.md', 'Only words here, with eigenvalue in them.\n\n[Back](week%201.md#top)'), put('dot one.png', png)];
 
-await c.pick('Import', files); await c.until(`document.querySelectorAll('.books li').length === 2`, 'two pages in the library'); await sleep(200); await c.shot('30-library.png');
+await c.pick('Import', files); await c.until(`document.querySelectorAll('.shelf-grid li:not(.is-folder)').length === 2`, 'two pages in the library'); await sleep(200); await c.shot('30-library.png');
 const openPage = async name => { await c.js(`window.page = null; [...document.querySelectorAll('.tree a')].find(a => a.textContent === ${JSON.stringify(name)}).click()`); await c.until('window.page', name); await sleep(150); };
 await openPage('Week 1: পরিচিতি');
 t.ok('the heading becomes the name', await title() === 'Week 1: পরিচিতি');

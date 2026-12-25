@@ -26,6 +26,14 @@ export interface Item {
   ink?: InkStyle;
   /** A template: it is only copied, and shows under Templates instead of in its folder. */
   template?: true;
+  /** An emoji shown in place of the usual icon. Null when it was taken away. */
+  icon?: string | null;
+  /** A band across the top of a typed page: a colour (#rrggbb) or a picture (pic:…). Null when it was taken away. */
+  cover?: string | null;
+  /** The colour of a notebook's cover on the shelf. Without it the shelf shows its first page. */
+  color?: string | null;
+  /** When it was pinned to the top of the sidebar, or null. */
+  pinned?: number | null;
   /**
    * Details of a database's row. The part after the colon is the id of a field. Each has a name of its own on the item, because
    * every name on an item is synced separately: a date changed on one device and a status on another both stay. Null when it was cleared.

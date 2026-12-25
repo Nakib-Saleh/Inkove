@@ -25,8 +25,12 @@ t.ok('ink goes on top of the slide', await color(0, 830, 399.5) !== '33,117,201'
 await c.click('Eraser'); await c.draw(c.line(x0 + 30, y0 - 20, x0 + 30, y0 + 20), 120); await sleep(120);
 t.ok('erasing brings the slide back', await color(0, 830, 400) === '33,117,201' && await c.js('doc.ink(doc.pages[0].id).length') === 0, await color(0, 830, 400));
 await c.click('Undo'); await sleep(80); t.ok('undo brings the ink back', await c.js('doc.ink(doc.pages[0].id).length') === 1);
+// From just above the title's foot (it stands on y = 90) down through the highlight: right at the foot, whether a row of letter
+// pixels is in or out depends on how big the page is drawn.
+const darkness = () => c.js(`(() => { const v = surface.views[0], r = v.res, d = v.canvas.getContext('2d').getImageData(60 * r, 84 * r, 200 * r, 40 * r).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 2] < 60) dark++; return { dark, r, S: surface.S, w: v.page.w, h: v.page.h }; })()`), darkBefore = await darkness();
 await c.click('Highlighter'); const [hx, hy] = await at(0, 70, 116); await c.draw(c.line(hx, hy, hx + 200, hy), 160); await sleep(120);
-t.ok('highlighting keeps the text readable', await c.js(`(() => { const v = surface.views[0], r = v.res, d = v.canvas.getContext('2d').getImageData(60 * r, 90 * r, 200 * r, 40 * r).data; let dark = 0, yellow = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] < 60 && d[i + 2] < 60) dark++; if (d[i] > 240 && d[i + 2] < 130) yellow++; } return dark > 200 && yellow > 200; })()`));
+{ const seen = await c.js(`(() => { const v = surface.views[0], r = v.res, d = v.canvas.getContext('2d').getImageData(60 * r, 84 * r, 200 * r, 40 * r).data; let dark = 0, yellow = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] < 60 && d[i + 2] < 60) dark++; if (d[i] > 240 && d[i + 2] < 130) yellow++; } return { dark, yellow }; })()`);
+  t.ok('highlighting keeps the text readable', seen.dark > 200 && seen.dark >= darkBefore.dark * 0.9 && seen.yellow > 200, JSON.stringify({ ...seen, before: darkBefore })); }
 
 // Zoomed in, the slide is drawn again and not just enlarged
 const [zx, zy] = await at(0, 90, 200);
@@ -66,7 +70,7 @@ t.ok('other files are refused with a reason', await seen('You can add PDFs, .md 
 
 // Deleting for good
 const keep = await count('files');
-await c.js(`location.hash = '#/'`); await c.until(`document.querySelector('.books')`); await sleep(700); await c.shot('36-library.png');
+await c.js(`location.hash = '#/'`); await c.until(`document.querySelector('.shelf-grid li:not(.is-folder)')`); await sleep(700); await c.shot('36-library.png');
 for (let i = 0; i < 2; i++) { await c.click('Actions for Work and energy'); await c.click('Move to trash'); await sleep(150); }
 await c.js(`location.hash = '#/trash'`); await sleep(200);
 await c.click('Delete Work and energy forever'); await c.click('Delete forever'); await sleep(400);

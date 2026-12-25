@@ -1,7 +1,7 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { Suspense, useState } from 'react';
-import { ArrowRightLeft, Columns2, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Pencil, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
-import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trash, useItems, withContents } from '../data/library';
+import { ArrowRightLeft, Columns2, Copy, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
+import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trash, update, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { beside, go, routeNow, type Route } from '../route';
 import { confirm, Dialog, Menu, notify, part, prompt, type Anchor } from './bits';
@@ -10,13 +10,16 @@ import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
 
-const LinkedDialog = part(() => import('./LinkedFrom'));
+const LinkedDialog = part(() => import('./LinkedFrom')), BookColors = part(() => import('./PageLook').then(m => ({ default: m.BookColors })));
 
 export const nameOf = (item: Item) => item.title || 'Untitled';
+/** The colour of a notebook's cover, when it has one. Anything that is not a colour is left out. */
+export const bookColor = (item: Item) => item.kind === 'notebook' && typeof item.color === 'string' && /^#[0-9a-f]{6}$/i.test(item.color) ? item.color : undefined;
 export const routeOf = (item: Item): Route => ({ at: item.kind, id: item.id });
 export function ItemIcon({ item, size = 17 }: { item: Item; size?: number }) {
-  const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : item.kind === 'base' ? Table2 : item.pdf ? FileType : Notebook;
-  return <Icon size={size} strokeWidth={1.75} />;
+  if (item.icon) return <span className="emoji" style={{ '--size': `${size}px`, width: size, height: size } as React.CSSProperties} aria-hidden>{item.icon}</span>;
+  const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : item.kind === 'base' ? Table2 : item.pdf ? FileType : Notebook, color = bookColor(item);
+  return <Icon size={size} strokeWidth={1.75} style={color ? { color } : undefined} />;
 }
 
 export async function newItem(kind: Item['kind'], parent: string | null) {
@@ -27,6 +30,21 @@ export async function newItem(kind: Item['kind'], parent: string | null) {
   const folder = create('folder', parent);
   rename(folder.id, title);
 }
+/** Everything that can be started, in one menu: in the sidebar, above a folder, and on the plus of a row. Inside a page there are no folders. */
+export function NewMenu({ anchor, target, onClose, onPick = () => {} }: { anchor: Anchor; target: string | null; onClose: () => void; onPick?: () => void }) {
+  const inPage = getItem(target)?.kind === 'page', done = (f: () => void) => () => { f(); onPick(); };
+  return <Menu anchor={anchor} onClose={onClose} label="New" className="new-menu" items={[
+    { label: 'Page', name: 'New page', icon: FileText, run: done(() => void newItem('page', target)) },
+    { label: 'Notebook', name: 'New notebook', icon: NotebookPen, run: done(() => void newItem('notebook', target)) },
+    { label: 'Database', name: 'New database', icon: Table2, run: done(() => void newItem('base', target)) },
+    ...(inPage ? [] : [{ label: 'Folder', name: 'New folder', icon: FolderPlus, run: () => void newItem('folder', target) }]),
+    null,
+    { label: 'From a template…', name: 'New from template', icon: LayoutTemplate, run: done(() => openTemplates({ parent: target, pages: inPage })) },
+    ...(inPage ? [] : [{ label: 'Import PDF or Markdown…', name: 'Import', icon: FileUp, run: done(() => pickFiles(target)) }]),
+  ]} />;
+}
+export const pin = (item: Item) => update(item.id, { pinned: item.pinned ? null : Date.now() });
+
 export async function askRename(item: Item) {
   const title = await prompt(`Rename ${item.template ? 'template' : item.kind === 'base' ? 'database' : item.kind}`, item.title);
   if (title !== null) rename(item.id, title);
@@ -54,7 +72,7 @@ async function saveAsTemplate(item: Item) {
   if (made) notify(`"${nameOf(item)}" is now under Templates`, { label: 'Show', run: () => openTemplates({ parent: item.parent }) });
 }
 
-export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void }) {
+export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks, onColor }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void; onColor: () => void }) {
   const fromTemplate = { label: 'New from template…', icon: LayoutTemplate, run: () => openTemplates({ parent: item.id, pages: item.kind === 'page' }) }, desk = useDeskItems(item), now = routeNow();
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
@@ -65,7 +83,9 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
         { label: 'Import files here', icon: FileUp, run: () => pickFiles(item.id) },
         { label: 'New folder inside', icon: FolderPlus, run: () => void newItem('folder', item.id) }, null,
       ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate, { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) }, { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) }, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
+      ...(item.template ? [] : [{ label: item.pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar', icon: Pin, run: () => pin(item) }]),
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
+      ...(item.kind === 'notebook' && !item.template ? [{ label: 'Cover colour…', icon: Palette, run: onColor }] : []),
       ...(item.template ? [] : [{ label: 'Move to…', icon: ArrowRightLeft, run: onMove }]),
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       ...(item.kind === 'notebook' || item.kind === 'base' ? [{ label: 'Linked from…', icon: Link2, run: onLinks }] : []),   // a page shows it below its text
@@ -79,11 +99,12 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
 
 /** The menu and the "Move to" window for one item, opened with `open(item, anchor)`. */
 export function useItemMenu(openId?: string | null) {
-  const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null), [inking, setInking] = useState<string | null>(null), [links, setLinks] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null), [inking, setInking] = useState<string | null>(null), [links, setLinks] = useState<string | null>(null), [coloring, setColoring] = useState<{ item: Item; anchor: Anchor } | null>(null);
   return {
     open: (item: Item, anchor: Anchor) => setMenu(m => m?.item.id === item.id ? null : { item, anchor }),
     element: <>
-      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} onLinks={() => setLinks(menu.item.id)} />}
+      {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} onLinks={() => setLinks(menu.item.id)} onColor={() => setColoring(menu)} />}
+      {coloring && <Suspense fallback={null}><BookColors item={coloring.item} anchor={coloring.anchor} onClose={() => setColoring(null)} /></Suspense>}
       {links && <Suspense fallback={null}><LinkedDialog id={links} onClose={() => setLinks(null)} /></Suspense>}
       {inking && <InkDialog id={inking} onClose={() => setInking(null)} />}
       {exporting && <ExportDialog item={exporting} onClose={() => setExporting(null)} />}

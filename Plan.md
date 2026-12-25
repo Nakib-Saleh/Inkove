@@ -4,7 +4,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 
 **Now (23 December 2026):** Phases 0 to 5 are online at https://nakib-saleh.github.io/Inkove/. Typed pages can be written on by hand in three ways, chosen per page, with a pop-up pad for quick sketches. Notes sync between devices, straight across on the same Wi-Fi and through Google Drive when apart, and a typed page open on two devices is edited live on both. Inkove installs as an app from Chrome on Android and Windows, and from Safari on the iPad Home Screen.
 
-**Built, not online yet (24 December 2026):** Phases 6, 7 and 8 are built on the branch `phases-6-to-8` and pass their tests in Chrome. They go online after you have tried them on the iPad and say so.
+**Online (25 December 2026):** Phases 6, 7 and 8, and a new look that makes Inkove feel more like Notion and GoodNotes (see "Look and feel" below), are online too. They pass their tests in Chrome; try them on the iPad and say what to change.
 
 | Phase | What you get | Status |
 |---|---|---|
@@ -14,9 +14,10 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 3. Typed pages | Notion-style pages and `.md` import | Done |
 | 4. Typing and handwriting together | Write by hand anywhere on a typed page, quick sketch pad | Done; the rest moved to Phase 8 |
 | 5. Sync | The same notes on iPad and laptop, and live editing on both | Done |
-| 6. Better notebooks | Page sizes, more pens, steadier lines, shapes with fill, study tools | Built, to try on the iPad: [Plan-Notebooks.md](Plan-Notebooks.md) |
-| 7. Better typed pages | Databases, links between pages, templates | Built, to try on the iPad: [Plan-Pages.md](Plan-Pages.md) |
-| 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Built, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
+| 6. Better notebooks | Page sizes, more pens, steadier lines, shapes with fill, study tools | Online, to try on the iPad: [Plan-Notebooks.md](Plan-Notebooks.md) |
+| 7. Better typed pages | Databases, links between pages, templates | Online, to try on the iPad: [Plan-Pages.md](Plan-Pages.md) |
+| 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Online, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
+| Look and feel | One New button, a shelf of real covers, page icons and covers, a pen tray, paper on a desk, dark mode | Online, to try on the iPad: see below |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
@@ -195,6 +196,22 @@ Typed pages and notebooks working as one. The full plan, built on a few simple r
 - [x] **Two devices, one desk:** type on the laptop and write on the iPad in the same notes, and send things between them
 
 **Done when:** you can take one real lecture's notes, switching between typing, writing and slides, without choosing a mode or thinking about which tool you are in.
+
+## Look and feel
+
+Inkove's colours and fonts were already close to Notion's; what held it back was layout. This work changed that with CSS and a few small parts, without touching the pen's drawing code, and the main file got smaller, not bigger (Settings now loads the first time it opens).
+
+- [x] **Sizes and styles:** one set of sizes, shadows and animation speeds; tighter rows with a mouse and roomier ones on the iPad; filled, quiet and icon buttons only; thin scrollbars on the laptop, with their room kept so that a typed page doesn't shift sideways when it grows long enough to scroll
+- [x] **Sidebar:** one New button (page, notebook, database, folder, template, import), a button that makes a page in one tap, Pinned items, "…" and "+" on each row, a quiet sync line, and breadcrumbs that fold earlier folders into "…" instead of cutting names short
+- [x] **Menus anywhere:** a long press on the iPad, or a right click on the laptop, opens an item's menu in the sidebar and on the shelf
+- [x] **Home shelf:** notebooks, pages, PDFs and slides at their real shape on one line, folders as folders with a count, the name with a ⌄ menu, then the date and size; sort and grid or list; a Recent row when there are more than eight notes; a notebook cover colour you can pick
+- [x] **Typed pages:** an emoji icon (about 60 built in, or any from the keyboard) shown wherever the page is listed or linked, a cover colour or your own picture, "Edited 5 min ago" in the top bar, and a "/" menu in groups with a short description for each entry
+- [x] **Notebooks:** they open with the sidebar tucked away (a swipe in from the left edge brings it back in the Home Screen app, and the choice is remembered), a top bar in three parts with the notebook's own "…" menu at its end, pens in a tray with the one in use raised, three quick colours and sizes beside it (when another tool is chosen they stay, faded, and a tap on one goes back to the pen; the eraser shows its own sizes there), paper with a shadow on a darker desk, and a page number at the bottom that fades once you stop scrolling
+- [x] **Motion and touch:** menus fade and grow a little, the sidebar slides in, buttons dip when pressed, and all of it stops when the device asks for less motion. On the iPad, rows and menu entries are 44 px tall and icon buttons 40 px, so that the notebook's bar still fits the iPad held upright; nothing needs a mouse pointer to be found
+- [x] **Empty screens:** a small drawing and three big ways to start: page, notebook or template
+- [x] **Dark mode:** neutral greys, a desk darker than the paper, faint outlines where shadows don't show, and slides at their own shape
+
+New installs start with no favourite pens, since the quick colours do that job; favourites you already have stay.
 
 ## Not planned for now
 

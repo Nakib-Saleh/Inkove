@@ -6,6 +6,12 @@ import { join } from 'node:path';
 
 const found = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** What is in the New menu, in the sidebar and above a folder. */
+const NEW = ['New page', 'New notebook', 'New database', 'New folder', 'New from template', 'Import'];
+/** What is only in the sidebar, which a notebook keeps tucked away. */
+const SIDE = ['Settings and backup', 'Trash', 'Search', 'New', ...NEW];
+/** What opens a window over the notebook: the sidebar shown to reach it goes away again behind the window, as the paper was. */
+const OVER = ['Settings and backup', 'Search'];
 export const shots = process.env.SHOTS ?? join(tmpdir(), 'inkove-shots');
 
 /** Each test browser has a folder of its own, about 25 MB. Takes away the ones that were left behind by tests that stopped halfway. */
@@ -81,12 +87,16 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
   const center = sel => js(`(() => { const e = ${sel.startsWith('(') ? sel : `document.querySelector(${JSON.stringify(sel)})`}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
   // Looks in the window or menu on top first, the way a person would.
   const byLabel = label => `([...document.querySelectorAll('dialog[open]'), ...document.querySelectorAll('.popover'), document].flatMap(d => [...d.querySelectorAll('button, a, input')]).find(e => e.offsetParent !== null && (e.getAttribute('aria-label') === ${JSON.stringify(label)} || e.textContent.trim() === ${JSON.stringify(label)})))`;
-  /** Clicks something by its visible text or label, with a real click. */
+  /** Clicks something by its visible text or label, with a real click. What is started from the New menu opens that menu first, as a person would. */
   const click = async label => {
+    let shown = false;
+    if (SIDE.includes(label) && !await js(`!!${byLabel(label)} || !!${byLabel('New')}`) && await js(`!!document.querySelector('[aria-label^="Show sidebar"]')`)) { await js(`document.querySelector('[aria-label^="Show sidebar"]').click()`); await sleep(100); shown = true; }
+    if (NEW.includes(label) && !await js(`!!${byLabel(label)}`) && await js(`!!${byLabel('New')}`)) { await click('New'); await until(byLabel(label), `"${label}" in the New menu`); }
     await until(byLabel(label), `"${label}" on screen`);
     await js(`${byLabel(label)}.scrollIntoView({ block: 'nearest' })`);   // a person would scroll to it
     const [x, y] = await center(byLabel(label));
     await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60);
+    if (shown && OVER.includes(label) && await js(`location.hash.startsWith('#/notebook') && !!document.querySelector('[aria-label="Hide sidebar"]')`)) { await js(`document.querySelector('[aria-label="Hide sidebar"]').click()`); await sleep(150); }
   };
   /** Clicks something that opens a file picker, and picks these files. */
   const pick = async (label, files) => {

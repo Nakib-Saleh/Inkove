@@ -51,12 +51,12 @@ export function Popover({ anchor, onClose, children, className = '', label }: { 
     <div ref={ref} className={`popover ${className}`} role="dialog" aria-label={label} style={at ?? { opacity: 0, left: 0, top: 0 }}>{children}</div>, document.body);
 }
 
-export interface MenuItem { label: string; icon: LucideIcon; run: () => void; danger?: boolean; disabled?: boolean; /** Why it is disabled. */ why?: string }
-export function Menu({ anchor, items, onClose }: { anchor: Anchor; items: (MenuItem | null)[]; onClose: () => void }) {
+export interface MenuItem { label: string; icon?: LucideIcon; run: () => void; danger?: boolean; disabled?: boolean; /** Why it is disabled. */ why?: string; /** Its whole name, when the menu shows a shorter one. */ name?: string; /** The one that is chosen now. */ on?: boolean }
+export function Menu({ anchor, items, onClose, label = 'Actions', className = '' }: { anchor: Anchor; items: (MenuItem | null)[]; onClose: () => void; label?: string; className?: string }) {
   return (
-    <Popover anchor={anchor} onClose={onClose} className="menu" label="Actions">
+    <Popover anchor={anchor} onClose={onClose} className={`menu ${className}`} label={label}>
       {items.map((m, i) => m
-        ? <button key={m.label} disabled={m.disabled} className={m.danger ? 'danger' : ''} onClick={() => { onClose(); m.run(); }}><m.icon size={17} strokeWidth={1.75} />{m.why ? <span>{m.label}<small>{m.why}</small></span> : m.label}</button>
+        ? <button key={m.label} aria-label={m.name} aria-pressed={m.on} disabled={m.disabled} className={m.danger ? 'danger' : ''} onClick={() => { onClose(); m.run(); }}>{m.icon && <m.icon size={17} strokeWidth={1.75} />}{m.why ? <span>{m.label}<small>{m.why}</small></span> : m.label}</button>
         : <hr key={i} />)}
     </Popover>
   );
@@ -160,3 +160,12 @@ export function when(time: number) {
     : new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(days > 300 && { year: 'numeric' }) });
 }
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** How long ago, in a few words: "just now", "5 min ago", "3 hours ago", "yesterday", "12 Dec". */
+export function ago(time: number) {
+  const m = Math.floor((Date.now() - time) / 6e4);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (m < 12 * 60) return count(Math.floor(m / 60), 'hour') + ' ago';
+  const day = when(time);
+  return day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day;
+}
