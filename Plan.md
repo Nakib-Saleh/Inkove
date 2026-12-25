@@ -226,12 +226,13 @@ Students ask an AI to write notes, then download them, move them into Inkove, wr
 |---|---|---|
 | `Name.md` | A typed page. Its first line `# Name` is its name | Yes |
 | `Name/` next to `Name.md` | What belongs to that page: its pictures, the pages inside it, the notebook beside it | Pages, notebooks and new pictures yes, pictures of handwriting no |
-| `Name.notebook.md` | A notebook: its pages, and the typed text on them | Yes: typed text, new pages, pictures |
+| `Name.notebook.md` | A notebook: its pages, and the typed text on them | Yes: typed text, drawings, new pages, pictures |
 | `Name.notebook/page-1.png` | How each notebook page looks, with the handwriting | No |
 | `Name.database.md` | A database, as a table | No |
 | `AGENTS.md`, `CLAUDE.md` | How the folder works, for the AI. Claude Code reads `CLAUDE.md`, most other tools `AGENTS.md`. Your own notes outside Inkove's part are kept | Only outside Inkove's part |
 
 - Handwriting is never lost: the AI sees it as pictures, and can't change it. A picture line the AI deletes from a page comes back.
+- The AI can draw on notebook pages with ink of its own: it writes an SVG drawing under a line `<!-- ink -->`, and Inkove makes it real ink. Lines, boxes, polygons, circles and ovals become neat shapes, curves become pen strokes, arrows get heads, see-through lines become highlighter, and text becomes typed text. Its ink is magenta unless it picks a colour, so its marks stand out from the owner's. Each page line says how big the page's picture is (`pixels=1191x1685`), so the AI draws exactly where it sees things in the picture. A drawing is used once, then leaves the file; it is ink the owner can move, reshape or erase, and the AI can't change it afterwards. The owner's strokes are never touched.
 - A new `.md` file becomes a page, a new `.notebook.md` a notebook, a new PDF a notebook to write on, a new folder a folder. A PDF in a page's folder becomes the notebook beside that page, or is added to its end.
 - A deleted file sends its note to Inkove's Trash. If many notes disappear at once, Inkove asks first.
 - If a page is changed in Inkove and in its file at the same moment, both changes are kept, the same way as between two devices.
@@ -249,6 +250,7 @@ Students ask an AI to write notes, then download them, move them into Inkove, wr
 - [x] 1. The AI can read: link a folder, pages as `.md` with handwriting as pictures, notebooks as `.notebook.md` with page pictures, Hide from AI, `AGENTS.md` and `CLAUDE.md`
 - [x] 2. The AI can add: new pages, notebooks, PDFs and folders come into Inkove
 - [x] 3. The AI can change: page edits merged with handwriting kept, typed text on notebook pages, deletions to Trash, renames and moves, the list of AI changes with Undo
+- [x] 4. The AI can draw: SVG drawings in notebook files become ink on the page, in a colour of its own (built 26 December 2026, not online yet)
 
 ## Not planned for now
 

@@ -1,6 +1,7 @@
 // A notebook as a file, `Name.notebook.md`: a line for each page, the picture of how it looks, and the typed text on it,
 // each piece after a line that says where it is. AGENTS.md (guide.ts) shows an AI how to write on it.
 import type { DocJson, Pattern } from '../data/types';
+import { pictureScale } from '../ink/picture-scale';
 import { parseMarkdown, writeMarkdown } from '../text/markdown';
 import { schema } from '../text/schema';
 
@@ -9,8 +10,10 @@ export interface Pos { v: number; pct: boolean }
 /** Typed text as the file has it. Without `id` it is new. `line` is the line before it, as written, to see whether it was moved. */
 export interface TextPart { id?: string; x?: Pos; y?: Pos; w?: Pos; md: string; line: string }
 export interface PicturePart { x?: Pos; y?: Pos; w?: Pos; src: string; alt: string }
+/** A drawing in SVG, made into ink on the page (drawing.ts). Once drawn, it is not in the file any more. */
+export interface InkPart { x?: Pos; y?: Pos; w?: Pos; svg: string }
 /** A page as the file has it. Without `id` it is new. */
-export interface PagePart { id?: string; paper?: Pattern; size?: { w: number; h: number }; texts: TextPart[]; pictures: PicturePart[] }
+export interface PagePart { id?: string; paper?: Pattern; size?: { w: number; h: number }; texts: TextPart[]; pictures: PicturePart[]; drawings?: InkPart[] }
 /** `title` is null when the file has no `# Name` line. `before` is what came before the first page line. */
 export interface NotebookText { title: string | null; pages: PagePart[]; before: PagePart }
 
@@ -30,6 +33,11 @@ export function sizeOf(name: string | undefined): { w: number; h: number } | und
 const PATTERNS: Pattern[] = ['blank', 'lined', 'grid', 'dotted', 'cornell', 'music'];
 const patternOf = (v: string | undefined) => { const p = v?.toLowerCase().replace(/^dots$/, 'dotted').replace(/^plain$/, 'blank').replace(/^lines$/, 'lined') as Pattern | undefined; return p && PATTERNS.includes(p) ? p : undefined; };
 
+/** How many pixels the pictures of the pages get for each unit of a page: enough to read handwriting, and light for AI tools. */
+export const PICTURE_RES = 1.5;
+/** How big the picture of a page is, in pixels: the page line says it, so that an AI can draw over what it sees there. */
+export function pixelsOf(w: number, h: number) { const k = pictureScale(w, h, PICTURE_RES); return `${Math.max(1, Math.round(w * k))}x${Math.max(1, Math.round(h * k))}`; }
+
 /** The short form of an id used in the file. */
 export const short = (id: string) => id.replace(/-/g, '').slice(0, 8);
 const pct = (v: number, of: number) => `${Math.round(v / of * 1000) / 10}%`;
@@ -41,7 +49,7 @@ export interface PageOut { id: string; n: number; w: number; h: number; paper: P
 export function writeNotebook(title: string, pages: PageOut[]): { text: string; texts: Record<string, { line: string; md: string }> } {
   const out = [`# ${title.trim() || 'Untitled'}`, '', '<!-- An Inkove notebook. AGENTS.md says how to write on it. -->'], texts: Record<string, { line: string; md: string }> = {};
   for (const p of pages) {
-    out.push('', `## Page ${p.n}`, `<!-- page id=${short(p.id)} size=${sizeName(p.w, p.h)} paper=${p.paper}${p.slide ? ' pdf' : ''} -->`);
+    out.push('', `## Page ${p.n}`, `<!-- page id=${short(p.id)} size=${sizeName(p.w, p.h)} paper=${p.paper}${p.slide ? ' pdf' : ''} pixels=${pixelsOf(p.w, p.h)} -->`);
     if (p.picture) out.push(`![Page ${p.n}](${p.picture})`);
     for (const t of p.texts) {
       let md = '';
@@ -54,7 +62,8 @@ export function writeNotebook(title: string, pages: PageOut[]): { text: string; 
   return { text: `${out.join('\n')}\n`, texts };
 }
 
-const MARK = /^\s*<!--\s*(page|text|picture)\b(.*?)-->\s*$/i;
+const MARK = /^\s*<!--\s*(page|text|picture|ink)\b(.*?)-->\s*$/i;
+const FENCE = /^\s*(```|~~~)/, SVG_START = /<svg\b/i, SVG_END = /<\/svg\s*>/i;
 function attrs(s: string) {
   const out: Record<string, string> = {};
   for (const x of s.matchAll(/([a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s]+)|([a-z]+)/gi)) {
@@ -70,6 +79,9 @@ export function readNotebook(source: string): NotebookText {
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n'), pages: PagePart[] = [], before: PagePart = { texts: [], pictures: [] };
   let title: string | null = null, page = before, heading = false;
   let open: { part: TextPart; lines: string[]; line: string } | null = null, picture: Omit<PicturePart, 'src' | 'alt'> | null = null;
+  // A drawing: its place, and its lines once `<svg` was there. `fence`: the line that ends the code block around it comes next.
+  let ink: { at: Omit<InkPart, 'svg'>; lines: string[] | null } | null = null, fence = false;
+  const drawn = (lines: string[]) => { (page.drawings ??= []).push({ ...ink!.at, svg: lines.join('\n') }); ink = null; fence = true; };
   const close = () => {
     if (!open) return;
     const md = tidy(open.lines.join('\n'));
@@ -79,14 +91,25 @@ export function readNotebook(source: string): NotebookText {
   // A page heading without a page line after it starts a new page all the same.
   const newPage = (part: PagePart = { texts: [], pictures: [] }) => { heading = false; page = part; pages.push(part); };
   for (const line of lines) {
+    if (ink) {
+      const got = ink.lines;
+      // A drawing that never ends stops at the next page or mark, and is left out.
+      if (got && !MARK.test(line) && !HEADING.test(line)) { got.push(line); if (SVG_END.test(line)) drawn(got); continue; }
+      if (!got && (FENCE.test(line) || !line.trim())) continue;
+      if (!got && SVG_START.test(line)) { const first = [line.slice(line.search(SVG_START))]; ink.lines = first; if (SVG_END.test(line)) drawn(first); continue; }
+      ink = null;   // no drawing after all: the line is read as usual
+    }
+    if (fence) { if (/^\s*(```|~~~)\s*$/.test(line)) { fence = false; continue; } if (line.trim()) fence = false; }
     const m = MARK.exec(line);
     if (m) {
       close(); picture = null;
       const a = attrs(m[2]), kind = m[1].toLowerCase();
       if (kind === 'page') { newPage({ ...(a.id && { id: a.id }), ...(patternOf(a.paper) && { paper: patternOf(a.paper) }), ...(sizeOf(a.size) && { size: sizeOf(a.size) }), texts: [], pictures: [] }); continue; }
       if (heading) newPage();
-      if (kind === 'text') open = { part: { ...(a.id && { id: a.id }), ...(posOf(a.x) && { x: posOf(a.x) }), ...(posOf(a.y) && { y: posOf(a.y) }), ...(posOf(a.w ?? a.width) && { w: posOf(a.w ?? a.width) }), md: '', line: '' }, lines: [], line: line.trim() };
-      else picture = { ...(posOf(a.x) && { x: posOf(a.x) }), ...(posOf(a.y) && { y: posOf(a.y) }), ...(posOf(a.w ?? a.width) && { w: posOf(a.w ?? a.width) }) };
+      const place = { ...(posOf(a.x) && { x: posOf(a.x) }), ...(posOf(a.y) && { y: posOf(a.y) }), ...(posOf(a.w ?? a.width) && { w: posOf(a.w ?? a.width) }) };
+      if (kind === 'text') open = { part: { ...(a.id && { id: a.id }), ...place, md: '', line: '' }, lines: [], line: line.trim() };
+      else if (kind === 'ink') ink = { at: place, lines: null };
+      else picture = place;
       continue;
     }
     if (HEADING.test(line)) { close(); picture = null; heading = true; continue; }

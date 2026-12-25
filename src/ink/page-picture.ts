@@ -4,6 +4,7 @@ import type { PageRec, PaperColor } from '../data/types';
 import { Slides, type Want } from '../pdf/pdf';
 import { clipTo, drawInk, drawSheet, layered, PAPER, shownColor, type Target } from './draw';
 import { Ink } from './ink';
+import { pictureScale } from './picture-scale';
 import { loadPicture, ready } from './pictures';
 import type { Box } from './stroke';
 import { drawTape, isTape } from './tape';
@@ -20,7 +21,7 @@ export async function pictureOfPage(page: PageRec, area: Box = { x0: 0, y0: 0, x
   await queued();
   const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), typed = (await boxesOf(page.id)).map(typedInk);
   const [paint] = await Promise.all([typed.length ? import('../text/box-paint').then(m => m.pagePainter(page, typed)) : null, ready(recs), page.paper.file && loadPicture(page.paper.file)]);
-  const w = area.x1 - area.x0, h = area.y1 - area.y0, k = Math.min(res, 8000 / Math.max(w, h), Math.sqrt(16e6 / (w * h))), canvas = document.createElement('canvas'), { color } = page.paper;
+  const w = area.x1 - area.x0, h = area.y1 - area.y0, k = pictureScale(w, h, res), canvas = document.createElement('canvas'), { color } = page.paper;
   canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
   const at = { x: Math.round(area.x0 * k), y: Math.round(area.y0 * k) }, ctx = canvas.getContext('2d')!;
   const all = (base: HTMLCanvasElement | null) => {

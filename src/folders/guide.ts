@@ -4,7 +4,7 @@
 
 const START = '<!-- inkove:start', END = '<!-- inkove:end -->';
 /** Changes whenever the words below change, so that an older guide in a folder is brought up to date. */
-export const GUIDE_VERSION = 1;
+export const GUIDE_VERSION = 2;
 
 export function guide(folder: string) {
   const name = folder.replace(/[*_`[\]]/g, '') || 'Untitled';
@@ -13,7 +13,7 @@ export function guide(folder: string) {
 
 This folder is linked to the folder **"${name}"** in Inkove, the owner's app for typed pages and handwriting. Inkove keeps the two the same, both ways: a file you change here changes the note in Inkove within a few seconds, and it reaches the owner's iPad through sync. What the owner writes in Inkove shows up here.
 
-The owner usually writes by hand, with a pen on an iPad. You can't see or change their pen strokes directly: you see them as pictures, and you answer with typed text.
+The owner usually writes by hand, with a pen on an iPad. You can't see or change their pen strokes directly: you see them as pictures. You answer with typed text, and on notebook pages you can also draw, with ink of your own.
 
 ## What is in this folder
 
@@ -21,7 +21,7 @@ The owner usually writes by hand, with a pen on an iPad. You can't see or change
 |---|---|---|
 | \`Name.md\` | A typed page. Its first line, \`# Name\`, is the page's name. | Yes |
 | \`Name/\` next to \`Name.md\` | What belongs to the page "Name": its pictures, the pages inside it, and the notebook beside it | Add pages, notebooks and pictures in it. The pictures of handwriting are read-only. |
-| \`Name.notebook.md\` | A notebook: paper the owner writes on by hand. This file lists its pages and the typed text on them. | Yes: add typed text, pages and pictures |
+| \`Name.notebook.md\` | A notebook: paper the owner writes on by hand. This file lists its pages and the typed text on them. | Yes: add typed text, drawings, pages and pictures |
 | \`Name.notebook/page-1.png\`, \`page-2.png\`… | How each page of that notebook looks now, with the handwriting | No, read-only |
 | \`Name.database.md\` | A database, as a table | No, read-only |
 | Any other folder | A folder in Inkove | Yes |
@@ -69,18 +69,18 @@ A notebook is paper that the owner writes on with a pen. Its file looks like thi
 # Practice
 
 ## Page 1
-<!-- page id=3f2a91 size=A4 paper=lined -->
+<!-- page id=3f2a91 size=A4 paper=lined pixels=1191x1685 -->
 ![Page 1](Practice.notebook/page-1.png)
 
 <!-- text id=9c1d07 x=8% y=12% w=84% -->
 **Problem 1.** A gambler starts with $i$ coins.
 
 ## Page 2
-<!-- page id=77ab12 size=A4 paper=grid -->
+<!-- page id=77ab12 size=A4 paper=grid pixels=1191x1685 -->
 ![Page 2](Practice.notebook/page-2.png)
 \`\`\`
 
-- Each page starts with a \`<!-- page … -->\` line. The picture under it shows how the page looks.
+- Each page starts with a \`<!-- page … -->\` line. The picture under it shows how the page looks, and \`pixels\` says how big that picture is.
 - Typed text on a page starts with a \`<!-- text … -->\` line, and the text follows in Markdown (formulas work too). It belongs to the page above it. \`x\` and \`y\` are where its top left corner is, and \`w\` is how wide it is, in percent of the page's width and height.
 - **To write on a page:** add a line \`<!-- text x=10% y=40% w=80% -->\` and your text under it, in that page's part. Look at the page picture first and choose empty space, so that you don't write over the owner's handwriting. Leave out \`y\` (or all three) to put the text under everything that is already on the page. On lined paper the text sits on the lines.
 - **To change or remove typed text:** edit it, or delete it together with its \`<!-- text … -->\` line. Keep the \`id\` of text you change.
@@ -89,6 +89,28 @@ A notebook is paper that the owner writes on with a pen. Its file looks like thi
 - You can't delete pages or change the handwriting from here. The owner can move or erase anything you add.
 - **New notebook:** make a new \`Name.notebook.md\` file with at least one page line. Or add a PDF file: each of its pages becomes a page to write on, and Inkove writes its \`Name.notebook.md\`. The PDF file itself is left as it is, and later changes to it are not used.
 - **Rename a notebook:** change its first line, \`# Name\`.
+
+### Drawing on a notebook page
+
+You can draw on a page with ink of your own: underline, circle or tick the owner's work, point at something with an arrow, or sketch a graph or a diagram. Put a line \`<!-- ink -->\` in that page's part, and an SVG drawing under it:
+
+\`\`\`\`
+<!-- ink -->
+\`\`\`svg
+<svg viewBox="0 0 1191 1685">
+  <ellipse cx="420" cy="610" rx="90" ry="40"/>
+  <line x1="600" y1="700" x2="515" y2="635" marker-end="arrow"/>
+  <path d="M 300 905 Q 410 870 520 905"/>
+</svg>
+\`\`\`
+\`\`\`\`
+
+- **Where it goes.** Without a place, the drawing covers the whole page: its viewBox is stretched across the page's width, keeping its shape. Give it the size from the page line, \`viewBox="0 0 1191 1685"\` for \`pixels=1191x1685\`. That is the size of the page picture, so you draw where you see things in the picture.
+- **In empty space,** for a graph or a diagram: \`<!-- ink x=10% y=55% w=40% -->\` puts the drawing's top left corner there and makes it 40% of the page wide; its height follows from its viewBox. Leave out \`y\` to put it under what is on the page.
+- **What draws:** \`line\`, \`polyline\`, \`polygon\`, \`rect\`, \`circle\`, \`ellipse\`, \`path\` (curves and arcs too) and \`text\`, also inside \`g\` with a \`transform\`. Lines, rectangles, polygons, circles and ellipses become neat shapes that the owner can reshape. \`marker-end\` or \`marker-start\` on a line or a path gives it an arrowhead, without defining a marker. \`text\` becomes typed text that starts at its \`x\` and stands on its \`y\`. Nothing else in the SVG is used: no pictures, gradients, filters or links.
+- **Colour and thickness.** Without \`stroke\`, your ink is magenta (\`#c026d3\`), a colour the owner's pens don't use, so they can tell your marks from their own. Give a \`stroke\` only when the owner asks for a colour or a drawing needs several. \`stroke-width\` is in viewBox units; without it, the line is as thick as a fine pen. Shapes are outlines unless you give them a \`fill\`; \`fill-opacity\` below 1 makes it a see-through tint. A line with \`stroke-opacity\` below 1 is drawn with the highlighter: see-through, under the writing, and yellow unless you give another colour.
+- **Draw to help, not to replace.** Keep marks few and small, next to or around the owner's work. Don't draw over handwriting to hide it, and don't draw letters: write words as typed text.
+- Once Inkove has drawn it, the drawing is gone from the file and shows in the page picture. It is ink on the page then: you can't change or remove it from here, and the owner can move, reshape or erase it.
 
 ## The notebook beside a page
 
@@ -101,6 +123,7 @@ In Inkove a typed page can have a notebook beside it, shown next to the text. It
 
 - Read their handwriting in the pictures first.
 - Don't rewrite what they wrote. Put your feedback after it: in a \`## Feedback\` section at the end of a typed page, or as typed text on the notebook page next to their work (or on a new page after it).
+- On a notebook page you can also mark their work with ink: circle or underline a mistake, tick what is right, and point an arrow from a remark to the line it is about.
 - Say clearly which line or step each remark is about.
 
 ## Good to know

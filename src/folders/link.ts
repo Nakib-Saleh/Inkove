@@ -8,6 +8,7 @@ import { inkPng, windowPng } from '../text/ink-export';
 import { HandleDisk } from './disk';
 import { Mirror, undoChange, type Tools } from './mirror';
 import { kindOf } from './names';
+import { PICTURE_RES } from './notebook-file';
 import { allLinks, changesOf, dropLink, getLink, newLink, type Change, type Link } from './state';
 import { markLinked, setStatus } from './status';
 
@@ -17,7 +18,7 @@ const tools: Tools = {
   window: async win => { const data = await windowPng(win); return data && png(data); },
   page: async (page, jpeg) => {
     // A little smaller than for export: sharp enough to read handwriting, and lighter for AI tools to look at.
-    const { pictureOfPage } = await import('../ink/page-picture'), canvas = await pictureOfPage(page, undefined, 1.5, false);
+    const { pictureOfPage } = await import('../ink/page-picture'), canvas = await pictureOfPage(page, undefined, PICTURE_RES, false);
     const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, jpeg ? 'image/jpeg' : 'image/png', 0.85));
     canvas.width = canvas.height = 0;
     if (!blob) throw new Error('A picture of the page could not be made');

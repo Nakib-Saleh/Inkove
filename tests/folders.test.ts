@@ -7,6 +7,7 @@ import { addNotebook, allItems, childrenOf, create, DEFAULT_PAPER, getItem, load
 import { ownBook } from '../src/data/own-notebook';
 import { newId, type BoxRec, type DocJson, type Jot, type PageRec, type StrokeRec } from '../src/data/types';
 import { MemoryDisk } from '../src/folders/disk';
+import { AI_INK } from '../src/folders/drawing';
 import { guide, withGuide } from '../src/folders/guide';
 import { Mirror, undoChange, type Tools } from '../src/folders/mirror';
 import { kindOf, plan, relative, safeName } from '../src/folders/names';
@@ -98,6 +99,7 @@ describe('the guide', () => {
     expect(once.startsWith(mine.trimEnd())).toBe(true);
     expect(twice).toBe(once);
     expect(guide('Probability')).toContain('Name.notebook.md');
+    expect(guide('Probability')).toContain('<!-- ink -->');
   });
 });
 
@@ -110,6 +112,17 @@ describe('notebook files', () => {
     expect(back.pages.map(p => [p.id, p.texts.map(t => [t.id, t.md])])).toEqual([['aaaaaaaa', [['bbbbbbbb', 'Problem 1'], [undefined, 'My **answer**.']]], [undefined, [[undefined, 'Free text on a new page.']]]]);
     expect(back.pages[0].texts[0].line).toBe(texts['bbbbbbbb-2222'].line);
     expect(back.pages[0].texts[1]).toMatchObject({ x: { v: 10, pct: true }, y: { v: 50, pct: true } });
+  });
+
+  it('reads drawings, with or without a code block around them, and leaves out one that never ends', () => {
+    const back = readNotebook('# Lab\n\n## Page 1\n<!-- page id=aaaaaaaa -->\n\n<!-- ink x=10% w=50% -->\n```svg\n<svg viewBox="0 0 10 10">\n  <line x1="0" y1="0" x2="10" y2="10"/>\n</svg>\n```\n\nText after it.\n\n<!-- ink -->\n<svg viewBox="0 0 5 5"><circle cx="2" cy="2" r="1"/></svg>\n\n## Page 2\n<!-- ink -->\n<svg viewBox="0 0 5 5">\n<!-- text -->\nNot a drawing.\n');
+    expect(back.pages[0].drawings).toEqual([
+      { x: { v: 10, pct: true }, w: { v: 50, pct: true }, svg: '<svg viewBox="0 0 10 10">\n  <line x1="0" y1="0" x2="10" y2="10"/>\n</svg>' },
+      { svg: '<svg viewBox="0 0 5 5"><circle cx="2" cy="2" r="1"/></svg>' },
+    ]);
+    expect(back.pages[0].texts.map(t => t.md)).toEqual(['Text after it.']);
+    expect(back.pages[1].drawings).toBeUndefined();
+    expect(back.pages[1].texts.map(t => t.md)).toEqual(['Not a drawing.']);
   });
 });
 
@@ -145,7 +158,7 @@ describe('a linked folder', () => {
     expect(text).toMatch(/^# Week 3\n/);
     expect(text).toContain('![Handwriting](Week%203/drawing-');
     expect(text).toContain('Week%203/note-');
-    expect(await disk.text('Practice.notebook.md')).toMatch(/<!-- page id=\w+ size=A4 paper=lined -->\n!\[Page 1\]\(Practice\.notebook\/page-1\.png\)\n\n<!-- text id=\w+ x=10\.1% y=8\.9% w=75\.6% -->\nProblem 1/);
+    expect(await disk.text('Practice.notebook.md')).toMatch(/<!-- page id=\w+ size=A4 paper=lined pixels=1191x1685 -->\n!\[Page 1\]\(Practice\.notebook\/page-1\.png\)\n\n<!-- text id=\w+ x=10\.1% y=8\.9% w=75\.6% -->\nProblem 1/);
     expect(await disk.text('AGENTS.md')).toBe(await disk.text('CLAUDE.md'));
     expect(inner.title).toBe('Inner');
   });
@@ -218,7 +231,7 @@ describe('a linked folder', () => {
     expect((await boxesOf(pages[1].id)).map(b => b.text)).toEqual(['Second page.']);
     // Both are written back the way Inkove writes them; the picture stays where it was.
     expect(await disk.text('Week 4.md')).toContain('](Week%204/graph.png)');
-    expect(await disk.text('Lab.notebook.md')).toMatch(/<!-- page id=\w+ size=A4 paper=grid -->/);
+    expect(await disk.text('Lab.notebook.md')).toMatch(/<!-- page id=\w+ size=A4 paper=grid pixels=1191x1685 -->/);
   });
 
   it('writes on notebook pages: new text under what is there, changed text, removed text, and a new page', async () => {
@@ -242,6 +255,49 @@ describe('a linked folder', () => {
     await ai('Practice.notebook.md', file.replace(/<!-- text id=\w+[^\n]*\nThe answer is \$1\/2\$\.\n/, ''));
     await run(false);
     expect((await boxesOf(first.id)).map(b => b.text)).toEqual(['Problem 1 (from the book)']);
+  });
+
+  it('draws what an AI draws on a notebook page, leaves the owner\'s ink as it is, draws it once, and takes it back with Undo', async () => {
+    const { folder, run, ai, disk } = await linked();
+    const book = create('notebook', folder.id, { title: 'Practice' }), [first] = await Notebook(book.id);
+    const mine: StrokeRec = { ...stroke(), page: first.id, pts: Float32Array.from([50, 300, 2, 300, 420, 2]) };
+    await save(['strokes'], tx => { void tx.objectStore('strokes').put(mine); });
+    await run();
+    const file = await disk.text('Practice.notebook.md');
+    const drawing = '<!-- ink -->\n```svg\n<svg viewBox="0 0 1191 1685">\n  <ellipse cx="300" cy="540" rx="120" ry="60"/>\n  <path d="M 75 660 L 465 660" stroke="red"/>\n  <text x="600" y="555">Check this step</text>\n</svg>\n```\n';
+    await ai('Practice.notebook.md', `${file}\n${drawing}`);
+    await run(false);
+    const ink = await strokesOf(first.id), theirs = ink.filter(s => s.id !== mine.id).sort((a, b) => a.order - b.order);
+    expect(ink.find(s => s.id === mine.id)).toEqual(mine);
+    expect(theirs.map(s => [s.shape, s.color, s.pen])).toEqual([['ellipse', AI_INK, 'ball'], ['line', '#d92d20', 'ball']]);
+    expect(Array.from(theirs[0].pts.slice(0, 2))).toEqual([120, 320]);   // two thirds of where it is in the page's picture
+    expect((await boxesOf(first.id)).map(b => [b.text, b.x, b.y])).toEqual([['Check this step', 398, 352]]);
+    // The drawing is gone from the file, and its text is typed text there now.
+    const after = await disk.text('Practice.notebook.md');
+    expect(after).not.toContain('<svg');
+    expect(after).toMatch(/<!-- text id=\w+ [^\n]*-->\nCheck this step/);
+    const changes = await changesOf(folder.id);
+    expect(changes[0].title).toBe('Drew in "Practice"');
+    // Saved again with the drawing still in it, as before Inkove wrote the file back: it is not drawn a second time.
+    await ai('Practice.notebook.md', `${file}\n${drawing}`);
+    await run(false);
+    expect(await strokesOf(first.id)).toHaveLength(3);
+    // Undo takes the drawing back, and the owner's stroke stays.
+    await undoChange(changes[0]); await saved();
+    expect((await strokesOf(first.id)).map(s => s.id)).toEqual([mine.id]);
+  });
+
+  it('makes a new notebook with a drawing in empty space, under what is written there', async () => {
+    const { folder, run, ai } = await linked();
+    await run();
+    await ai('Sketch.notebook.md', '# Sketch\n\n<!-- page paper=blank -->\n<!-- text x=10% y=5% w=80% -->\nThe walk:\n\n<!-- ink x=10% w=50% -->\n<svg viewBox="0 0 100 50"><path d="M0 50 C 30 0 70 0 100 50" stroke-width="2"/><circle cx="50" cy="25" r="5" fill="#2563eb" stroke="none"/></svg>\n');
+    await run(false);
+    const book = childrenOf(allItems(), folder.id).find(i => i.title === 'Sketch')!, [page] = await pagesOf(book.id);
+    const ink = (await strokesOf(page.id)).sort((a, b) => a.order - b.order), [text] = await boxesOf(page.id);
+    // 50% of the page is 397 units for the drawing's 100: its lines get that much wider too.
+    expect(ink.map(s => [s.shape ?? 'pen', s.fill ?? '', s.size])).toEqual([['pen', '', 7.94], ['ellipse', '#2563eb', 0.5]]);
+    expect(Math.min(...ink.flatMap(s => Array.from(s.pts).filter((_, i) => i % 3 === 0)))).toBeCloseTo(79.4, 1);
+    expect(Math.min(...ink.flatMap(s => Array.from(s.pts).filter((_, i) => i % 3 === 1)))).toBeGreaterThan(text.y + text.h);
   });
 
   it('makes the notebook beside a page from a file or a PDF in its folder', async () => {

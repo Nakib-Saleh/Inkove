@@ -70,6 +70,26 @@ await c.until(`[...document.querySelectorAll('.ai-changes li')].find(li => li.te
 await c.js(`window.doc = null; location.hash = '#/notebook/${book}'`); await c.until('window.doc', 'the notebook'); await sleep(600);
 t.ok('undone, the typed text is gone again', await c.js(`doc.typed('${firstPage}').length`) === 0);
 
+// An AI tool draws on the notebook page as if it looked at its picture: a ring around the curve, an arrow to it and a label.
+notebook = await c.js(`${F}.read('${DIR}', 'Practice.notebook.md')`);
+t.ok('the page line says how big the picture of the page is', /<!-- page id=\w+ size=A4 paper=\w+ pixels=1191x1685 -->/.test(notebook), notebook);
+const curve = await c.js(`(() => { const p = doc.ink('${firstPage}').flatMap(i => [...i.rec.pts]), xs = p.filter((_, k) => k % 3 === 0), ys = p.filter((_, k) => k % 3 === 1); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; })()`);
+const [x0, y0, x1, y1] = curve.map(v => v * 1.5), cx = Math.round((x0 + x1) / 2), cy = Math.round((y0 + y1) / 2), rx = Math.round((x1 - x0) / 2 + 30), ry = Math.round((y1 - y0) / 2 + 30);
+const drawing = `<!-- ink -->\n\`\`\`svg\n<svg viewBox="0 0 1191 1685">\n  <ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"/>\n  <line x1="${cx}" y1="${cy + ry + 140}" x2="${cx}" y2="${cy + ry + 12}" marker-end="arrow"/>\n  <text x="${cx}" y="${cy + ry + 185}" text-anchor="middle">Label the axes</text>\n</svg>\n\`\`\`\n`;
+await c.js(`${F}.write('${DIR}', 'Practice.notebook.md', ${JSON.stringify(`${notebook}\n${drawing}`)})`);
+await sleep(1700); await c.js(`${F}.run('${folder}')`);
+await c.js(`window.doc = null; location.hash = '#/folder/${folder}'`); await sleep(300);
+await c.js(`location.hash = '#/notebook/${book}'`); await c.until('window.doc', 'the notebook');
+await c.until(`doc.ink('${firstPage}').length === 3`, 'the drawing on the notebook page', 8000); await sleep(600);
+const drawn = await c.js(`doc.ink('${firstPage}').filter(i => i.rec.color === '#c026d3' && i.rec.pen === 'ball').map(i => i.rec.shape).sort()`);
+t.ok('the drawing is ink on the page in the AI\'s own colour, next to the owner\'s', JSON.stringify(drawn) === '["arrow","ellipse"]', JSON.stringify(drawn));
+t.ok('the text of the drawing is typed text, under the arrow', await c.js(`doc.typed('${firstPage}').some(i => i.rec.typed.text === 'Label the axes' && i.rec.typed.y > ${(cy + ry + 140) / 1.5})`));
+const magenta = await c.js(`(() => { const v = surface.views[0], d = v.canvas.getContext('2d').getImageData(0, 0, v.canvas.width, v.canvas.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 100 && d[i + 2] > 150) n++; return n; })()`);
+t.ok('the drawing shows on the page', magenta > 200, magenta);
+await c.shot('62-ai-drawing.png');
+notebook = await c.js(`${F}.read('${DIR}', 'Practice.notebook.md')`);
+t.ok('the drawing has left the file, and its label is typed text there', !notebook.includes('<svg') && /<!-- text id=\w+[^\n]*-->\nLabel the axes/.test(notebook), notebook);
+
 // Hidden from AI: its files leave the folder.
 await c.js(`location.hash = '#/folder/${folder}'`); await sleep(300);
 await c.js(`[...document.querySelectorAll('.shelf-grid .caption')].find(b => b.textContent.includes('Practice')).click()`); await c.click('Hide from AI');

@@ -15,9 +15,10 @@ import { tellRemote } from '../sync/events';
 import { keyOf, mergePage, type PageVersion } from '../sync/merge';
 import type { Applied } from '../sync/store';
 import type { Disk, Entry, Listing } from './disk';
+import { drawSvg, frameOf } from './drawing';
 import { GUIDE_VERSION, withGuide } from './guide';
 import { dirOf, GUIDES, kindOf, plan, relative, safeName, stemOf, type Kind, type Planned } from './names';
-import { readNotebook, short, textDoc, tidy, writeNotebook, type PagePart, type PicturePart, type Pos } from './notebook-file';
+import { readNotebook, short, textDoc, tidy, writeNotebook, type InkPart, type PagePart, type PicturePart, type Pos } from './notebook-file';
 import { fileTitle, fileToPage, hashOf, keptIn, pageToFile, resolvePath } from './page-file';
 import { addChange, keyFor, knownFiles, markUndone, putFiles, putLink, type BookWritten, type Change, type Known, type Link, type Undo } from './state';
 
@@ -134,6 +135,11 @@ export class Mirror {
   /** Where each note was written in the last pass, with its name: what links to it is written again when that changes. */
   private lastPlan = new Map<string, string>();
   private running: Promise<void> | null = null;
+  /**
+   * The drawings each notebook got from its file lately, by what they say. A file saved again before Inkove wrote it
+   * back still has them: they are not drawn a second time.
+   */
+  private drew = new Map<string, string[]>();
   private again = false;
   private full = true;
   private cached: { items: Item[]; version: number; p: Pass | null; plan: Plan } | null = null;
@@ -430,13 +436,42 @@ export class Mirror {
     const h = w * got.h / Math.max(1, got.w), at = units(pic.y, page.h), y = at !== undefined ? at : (await below()) + 16;
     return { rec: got.rec, stroke: { id: newId(), page: page.id, order, pen: 'ball', color: '#000000', size: 0, src: got.rec.id, pts: Float32Array.from([x, y, 0, x + w, y + h, 0]) } };
   }
+  /**
+   * A drawing from the file made into ink on a notebook page, and its text into typed text. Without a place it covers
+   * the whole page; with one, it goes there, as wide as `w`, and under what is written when it has no `y`.
+   * Null when this notebook got the same drawing lately. `key` is noted with `made` once it is saved.
+   */
+  private async drawn(book: string, page: PageRec, d: InkPart, order: () => number, below: () => Promise<number>) {
+    const key = hashOf(`${page.id}|${d.x?.v}${d.x?.pct}|${d.y?.v}${d.y?.pct}|${d.w?.v}${d.w?.pct}|${tidy(d.svg)}`);
+    if (this.drew.get(book)?.includes(key)) return null;
+    const frame = frameOf(d.svg), placed = !!(d.x || d.y || d.w);
+    const x = placed ? Math.max(0, Math.min(page.w - 20, units(d.x, page.w) ?? page.w * 0.08)) : 0;
+    const w = placed ? Math.max(20, Math.min(page.w - x, units(d.w, page.w) ?? page.w * 0.92 - x)) : page.w;
+    const at = units(d.y, page.h), y = !placed ? 0 : at !== undefined ? Math.max(0, Math.min(page.h - 20, at)) : (await below()) + 16;
+    const got = drawSvg(d.svg, { x, y, k: frame ? w / frame.vw : 1, vx: frame?.vx ?? 0, vy: frame?.vy ?? 0 }, page);
+    const strokes: StrokeRec[] = got.strokes.map(s => ({ id: newId(), page: page.id, order: order(), ...s }));
+    const boxes: BoxRec[] = got.labels.map(l => {
+      // The line of text starts where the drawing says, or ends or is centred there, with its baseline on the place.
+      const wide = l.text.length * 8.6, from = l.anchor === 'middle' ? l.x - wide / 2 : l.anchor === 'end' ? l.x - wide : l.x;
+      const bx = Math.max(0, Math.min(page.w - 40, from - 2)), bw = Math.max(40, Math.min(page.w - bx, wide + 14)), by = Math.max(0, Math.min(page.h - 20, l.y - 18));
+      // A label that looks like the start of a list or a heading stays plain text.
+      const doc = /^\s*([-*+>#]|\d+[.)])\s/.test(l.text) ? { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: l.text }] }] } : textDoc(l.text);
+      return { id: newId(), page: page.id, order: order(), x: Math.round(bx * 10) / 10, y: Math.round(by * 10) / 10, w: Math.round(bw * 10) / 10, h: tallness(l.text, bw, page.paper), doc, text: wordsOf(doc) };
+    });
+    let bottom = 0;
+    for (const s of strokes) for (let i = 1; i < s.pts.length; i += 3) bottom = Math.max(bottom, s.pts[i] + s.size);
+    for (const b of boxes) bottom = Math.max(bottom, b.y + b.h);
+    return { strokes, boxes, bottom, key };
+  }
+  /** Notes drawings as made in a notebook, so that the same ones are not drawn there again. */
+  private made(book: string, keys: string[]) { if (keys.length) this.drew.set(book, [...this.drew.get(book) ?? [], ...keys].slice(-40)); }
 
   private async newBook(p: Pass, f: Entry, text: string) {
     const parent = await this.parentFor(p, dirOf(f.path));
     if (parent === null) { this.keep({ role: 'left', path: f.path, size: f.size, time: f.time }); return; }
     const parsed = readNotebook(text), paper = plainPaper(lastPaper()), parts: PagePart[] = parsed.pages.length ? [...parsed.pages] : [{ texts: [], pictures: [] }];
-    parts[0] = { ...parts[0], texts: [...parsed.before.texts, ...parts[0].texts], pictures: [...parsed.before.pictures, ...parts[0].pictures] };
-    const pages: PageRec[] = [], boxes: BoxRec[] = [], strokes: StrokeRec[] = [], recs: FileRec[] = [];
+    parts[0] = { ...parts[0], texts: [...parsed.before.texts, ...parts[0].texts], pictures: [...parsed.before.pictures, ...parts[0].pictures], drawings: [...parsed.before.drawings ?? [], ...parts[0].drawings ?? []] };
+    const pages: PageRec[] = [], boxes: BoxRec[] = [], strokes: StrokeRec[] = [], recs: FileRec[] = [], bookId = newId(), keys: string[] = [];
     let order = Date.now();
     for (const part of parts) {
       const prev = pages.at(-1), size = part.size ?? (prev ? { w: prev.w, h: prev.h } : A4);
@@ -455,14 +490,19 @@ export class Mirror {
         const got = await this.placed(p, f.path, page, pic, order++, async () => bottom);
         if (got) { strokes.push(got.stroke); recs.push(got.rec); bottom = Math.max(bottom, got.stroke.pts[4]); }
       }
+      for (const d of part.drawings ?? []) {
+        const got = await this.drawn(bookId, page, d, () => order++, async () => bottom);
+        if (got) { strokes.push(...got.strokes); boxes.push(...got.boxes); keys.push(got.key); bottom = Math.max(bottom, got.bottom); }
+      }
     }
     if (recs.length) await save(['files'], tx => { for (const r of recs) void tx.objectStore('files').put(r); });
     const title = parsed.title || stemOf(f.path), item = await addNotebook(title, parent, paper, (tx, book) => {
       for (const pg of pages) void tx.objectStore('pages').put({ ...pg, notebook: book });
       for (const b of boxes) void tx.objectStore('boxes').put(b);
       for (const s of strokes) void tx.objectStore('strokes').put(s);
-    });
+    }, bookId);
     if (!item) return;
+    this.made(item.id, keys);
     this.keep({ role: 'note', path: f.path, size: f.size, time: f.time, hash: hashOf(text), text, item: item.id, kind: 'notebook', book: null });
     p.parts.push({ kind: 'made', items: [item.id] }); p.titles.push(`Added the notebook "${title}"`);
     this.redo.add(item.id);
@@ -473,8 +513,8 @@ export class Mirror {
     const list = await pagesOf(item.id), boxes = await boxesOn(list.map(x => x.id));
     const pageBy = new Map(list.map(x => [short(x.id), x])), boxBy = new Map(boxes.map(b => [short(b.id), b]));
     const putPages: PageRec[] = [], putBoxes: BoxRec[] = [], goneBoxes: BoxRec[] = [], strokes: StrokeRec[] = [], recs: FileRec[] = [], before: BoxRec[] = [];
-    const seen = new Set<string>(), sections = new Set<string>();
-    let order = Date.now();
+    const seen = new Set<string>(), sections = new Set<string>(), keys: string[] = [];
+    let order = Date.now(), drew = 0;
     // A page after `prev` in the notebook, made now.
     const pageAfter = (prev: PageRec | null, part?: PagePart) => {
       const at = prev ? list.indexOf(prev) : -1, a = list[at]?.order, b = list[at + 1]?.order;
@@ -484,7 +524,7 @@ export class Mirror {
       return page;
     };
     const parts = [...parsed.pages];
-    if (parsed.before.texts.length || parsed.before.pictures.length) parts.unshift({ ...(parts[0]?.id ? { id: parts[0].id } : list[0] && { id: short(list[0].id) }), texts: parsed.before.texts, pictures: parsed.before.pictures });
+    if (parsed.before.texts.length || parsed.before.pictures.length || parsed.before.drawings?.length) parts.unshift({ ...(parts[0]?.id ? { id: parts[0].id } : list[0] && { id: short(list[0].id) }), texts: parsed.before.texts, pictures: parsed.before.pictures, drawings: parsed.before.drawings });
     const resolved: { page: PageRec; part: PagePart }[] = [];
     let prev: PageRec | null = null;
     for (const part of parts) {
@@ -518,6 +558,12 @@ export class Mirror {
         const got = await this.placed(p, e.f.path, page, pic, order++, below(page));
         if (got) { strokes.push(got.stroke); recs.push(got.rec); bottoms.set(page.id, Math.max(bottoms.get(page.id) ?? 0, got.stroke.pts[4])); }
       }
+      for (const d of r.part.drawings ?? []) {
+        const got = await this.drawn(item.id, page, d, () => order++, below(page));
+        if (!got) continue;
+        strokes.push(...got.strokes); putBoxes.push(...got.boxes); keys.push(got.key); drew += got.strokes.length + got.boxes.length;
+        bottoms.set(page.id, Math.max(await below(page)(), got.bottom));
+      }
     }
     // Text that the file no longer has, on a page that it still has, was removed. Not when it was changed in Inkove since.
     for (const [id, was] of Object.entries(written?.boxes ?? {})) {
@@ -537,7 +583,10 @@ export class Mirror {
         tellRemote({ ...none(), pages: putPages, boxes: putBoxes, boxesGone: goneBoxes.map(b => ({ id: b.id, page: b.page })), strokes });
         if (putBoxes.length || goneBoxes.length) p.parts.push({ kind: 'boxes', book: item.id, before, after: putBoxes });
         if (putPages.length || strokes.length) p.parts.push({ kind: 'pages', book: item.id, pages: putPages, strokes });
-        p.titles.push(`Wrote in "${item.title || 'Untitled'}"`);
+        this.made(item.id, keys);
+        // Only drew: nothing else of what was saved came from text, pictures or pages.
+        const wrote = putPages.length + putBoxes.length + goneBoxes.length + strokes.length - drew > 0;
+        p.titles.push(`${wrote ? 'Wrote in' : 'Drew in'} "${item.title || 'Untitled'}"`);
       }
     }
     if (parsed.title && parsed.title !== (written?.title ?? item.title) && parsed.title !== item.title) {
@@ -575,7 +624,7 @@ export class Mirror {
     const fps = await prints([...[...bookPages.values()].flat().map(pg => pg.id), ...windows]);
     const winKey = (k: Known | undefined) => (k?.windows ?? []).map(id => fps.get(id) ?? '').join();
     const stampOf = (x: Planned, k?: Known) => x.kind === 'page' ? `${stamps.get(x.item.id)}|${x.item.title}|${winKey(k)}`
-      : x.kind === 'notebook' ? hashOf(JSON.stringify([x.item.title, (bookPages.get(x.item.id) ?? []).map(pg => `${pg.id}:${fps.get(pg.id)}`)]))
+      : x.kind === 'notebook' ? bookStamp(x.item.title, (bookPages.get(x.item.id) ?? []).map(pg => `${pg.id}:${fps.get(pg.id)}`))
         : hashOf(JSON.stringify([x.item, childrenOf(allItems(), x.item.id)]));
     for (const x of plan.list) {
       if (x.kind === 'folder') { if (!p.dirs.has(low(x.dir))) { await this.disk.folder(x.dir); p.dirs.add(low(x.dir)); } continue; }
@@ -693,7 +742,7 @@ export class Mirror {
     if (!e) return false;
     const book: BookWritten = { title: x.item.title, pages: list.map(pg => ({ id: pg.id, short: short(pg.id) })), boxes: {} };
     for (const b of boxes) { const t = out.texts[b.id]; if (t) book.boxes[b.id] = { short: short(b.id), page: b.page, line: t.line, md: t.md, doc: b.doc }; }
-    this.keep({ role: 'note', path: e.path, size: e.size, time: e.time, hash: hashOf(out.text), text: out.text, item: id, kind: 'notebook', book, stamp: more ? '' : hashOf(JSON.stringify([x.item.title, list.map(pg => `${pg.id}:${fps.get(pg.id)}`)])) });
+    this.keep({ role: 'note', path: e.path, size: e.size, time: e.time, hash: hashOf(out.text), text: out.text, item: id, kind: 'notebook', book, stamp: more ? '' : bookStamp(x.item.title, list.map(pg => `${pg.id}:${fps.get(pg.id)}`)) });
     if (more) { this.again = true; return false; }
     return true;
   }
@@ -744,6 +793,8 @@ function keepAll(next: PageVersion, mine: PageVersion): PageVersion {
   return lost.length ? { ...next, doc: { ...next.doc, content: [...next.doc.content ?? [], ...lost] } } : next;
 }
 const fileBlob = (rec: FileRec | undefined) => rec ? new Blob([rec.data], { type: rec.type }) : null;
+/** What a notebook's file is written from: when it changes, the file is written again. The number goes up when the way notebook files are written changes (2: page lines say how big their pictures are). */
+const bookStamp = (title: string, pages: string[]) => hashOf(JSON.stringify([2, title, pages]));
 async function pageStamp(id: string) { return (await docStamps([id])).get(id) ?? ''; }
 function summary(titles: string[]) {
   // Each part starts with what was done ("Changed", "Added"): after the first, in small letters.
