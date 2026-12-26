@@ -4,7 +4,13 @@ const c = await open(process.argv[2]), t = checks('library');
 const seen = text => c.js(`document.querySelector('#root').innerText.includes(${JSON.stringify(text)})`);
 t.ok('no Home Screen note outside Safari', !await seen('Add Inkove to your Home Screen'));
 await c.shot('7-empty.png');
-await c.click('New folder'); await c.type('Physics'); await c.key('Enter'); await sleep(150);
+await c.click('New folder'); await c.until(`document.querySelector('dialog[open] input')`, 'the question'); await sleep(200);
+// Every kind of box to type in has the app's own look: one that the styles leave out is small and grey, with the browser's ring.
+const boxes = await c.js(`(() => { const form = document.querySelector('dialog form'), first = form.querySelector('input'), look = e => { const s = getComputedStyle(e); return [e.offsetWidth === form.clientWidth, s.height, s.borderRadius, s.backgroundColor, s.outlineStyle, s.appearance].join(); };
+  return [look(first), ...['', 'text', 'password', 'search'].map(kind => { const e = document.createElement('input'); if (kind) e.type = kind; form.append(e); const l = look(e); e.remove(); return l; })]; })()`);
+t.ok('the box in a question has the look of the app, for a password too', new Set(boxes).size === 1 && boxes[0].startsWith('true,42px,8px,') && boxes[0].endsWith('none,none'), boxes.join(' | '));
+await c.shot('7-new-folder.png');
+await c.type('Physics'); await c.key('Enter'); await sleep(150);
 t.ok('a folder can be made', await seen('Physics'));
 await c.js(`document.querySelector('.shelf-grid .is-folder a').click()`); await sleep(150);
 t.ok('the folder opens', await c.js(`document.querySelector('h1').textContent`) === 'Physics');

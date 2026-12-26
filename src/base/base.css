@@ -112,6 +112,8 @@
 .base-pop input.find, .base-pop input.type-box { height: 40px; padding: 0 10px; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--bg); outline: none; }
 .base-pop input.find:focus, .base-pop input.type-box:focus { border-color: var(--blue); outline: none; }
 .base-pop input[type=date] { width: 100%; appearance: none; -webkit-user-select: text; user-select: text; }
+/* The month is already below it, so the browser's own calendar is not needed too. */
+.day-pop input[type=date]::-webkit-calendar-picker-indicator { display: none; }
 .base-pop .pop-list { max-height: min(56dvh, 420px); overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; }
 .base-pop .line { min-height: 40px; padding: 0 10px; }
 .base-pop .line > .grow { min-width: 0; }
@@ -143,7 +145,6 @@
 .day-quick button { flex: 1 0 auto; min-height: 40px; padding: 0 7px; border-radius: 7px; font-size: 14px; color: var(--soft); }
 .rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 4px 3px 6px; }
 .rule > select, .rule > input.find { flex: 1 1 96px; min-width: 0; width: 0; height: 40px; }
-.base-pop select { padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 15px; }
 @media (hover: hover) { .pick > button:first-child:hover, .pick.make:hover, .colors button:hover, .days button:not([aria-pressed=true]):hover, .day-quick button:not(:disabled):hover { background: var(--hover); } }
 
 /* board */
