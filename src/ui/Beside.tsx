@@ -20,7 +20,7 @@ export function Beside({ page, book }: { page: string; book: string }) {
   }, []);
   // The bars fold up by the width of their own side, as they do by the width of the screen.
   useEffect(() => {
-    const watch = new ResizeObserver(all => { for (const { target, contentRect: { width } } of all) { target.classList.toggle('snug', width < 1000); target.classList.toggle('tight', width < 700); } });
+    const watch = new ResizeObserver(all => { for (const { target, contentRect: { width } } of all) { target.classList.toggle('snug', width < 1000); target.classList.toggle('close', width < 860); target.classList.toggle('tight', width < 700); target.classList.toggle('thin', width < 480); } });
     for (const pane of box.current!.parentElement!.querySelectorAll(':scope > .pane')) watch.observe(pane);
     return () => watch.disconnect();
   }, []);

@@ -132,4 +132,29 @@ await c.js('location.reload()'); await sleep(1500);
 await c.until(`document.querySelector('.book-pane .surface canvas') && window.page?.view`, 'both after a reload', 10000);
 t.ok('after a reload both are there', await c.js(`location.hash.split('/')[4]`) === book);
 
+/* ---------- the bars at every width ---------- */
+// Each side has its own width, so its bar has to fold by that and not by the width of the window.
+/** Buttons in a bar that cover each other or the name, or stick out of their side. What scrolls away inside the favourites doesn't count. */
+const crowded = () => c.js(`[...document.querySelectorAll('.pane')].flatMap(pane => {
+  const side = pane.getBoundingClientRect(), bar = pane.querySelector('.topbar'), all = [...bar.querySelectorAll('button:not(.fav), .favs, .crumbs')].filter(e => { const q = e.closest('.quick'); return !q || e.getBoundingClientRect().top < q.getBoundingClientRect().bottom - 2; }).filter(e => e.offsetParent).map(e => ({ n: e.getAttribute('aria-label') ?? e.className, r: e.getBoundingClientRect() }));
+  return all.flatMap((a, i) => [...(a.r.left < side.left - 1 || a.r.right > side.right + 1 ? [a.n + ' sticks out'] : []),
+    ...all.slice(i + 1).filter(b => Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left) > 8 && Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 4).map(b => a.n + ' over ' + b.n)]);
+})`);
+for (const full of [false, true]) {
+  if (full) {
+    await c.js(`(() => { const k = JSON.parse(localStorage.getItem('tools') ?? '{}'); k.favourites = ['#1f1f1f', '#2563eb', '#d92d20', '#15803d'].map(color => ({ pen: 'ball', color, size: 1.8 })); localStorage.setItem('tools', JSON.stringify(k)); location.reload(); })()`);
+    await sleep(1200); await c.until(`document.querySelector('.book-pane .surface canvas') && document.querySelector('.book-pane .favs')`, 'the favourites in the bar', 10000);
+  }
+  for (const touch of [true, false]) {
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: touch ? 5 : 1 }); const bad = [];
+    for (const share of [50, 66, 40]) for (let width = 1000; width <= 1760; width += 40) {
+      await c.js(`document.querySelector('main').style.setProperty('--split', '${share}%')`);
+      await c.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false }); await sleep(45);
+      const found = await crowded(); if (found.length) bad.push(`${width} at ${share}%: ${found.join(', ')}`);
+      if (share === 50 && [1160, 1440, 1760].includes(width)) await c.shot(`beside-bar-${width}-${touch ? 'touch' : 'mouse'}${full ? '-full' : ''}.png`);
+    }
+    t.ok(`no buttons cover each other at any width, ${touch ? 'touch' : 'mouse'}${full ? ', with favourites' : ''}`, !bad.length, bad.join(' | '));
+  }
+}
+
 t.done(c.errors); await c.close();

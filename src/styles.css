@@ -66,7 +66,12 @@ main.pair > .page-pane.drop-here { box-shadow: inset 0 0 0 2px var(--blue); }
 .pane.snug .topbar:has(.tools) .desk-button { display: none; }
 .pane.snug .favs { min-width: 35px; }
 .pane.snug .page { padding: 60px 24px 80px; }
-.pane.tight .topbar { flex-wrap: wrap; }
+.pane.tight .topbar, .pane.close .topbar.three { flex-wrap: wrap; }
+/* The notebook's bar on two lines: its name and the pens, then the rest. The name keeps its room beside the pens. */
+.pane.close .three > .middle { max-width: calc(100% - 110px); }
+.pane.thin .three > .left { min-width: 44px; }
+.pane.thin .three > .middle { max-width: none; }
+.pane.thin .quick { display: none; }
 .pane.tight .topbar .crumbs { flex-basis: 50%; }
 .pane.tight .tools .bar, .pane.tight .favs { display: none; }
 @keyframes slide-over { from { transform: translateX(100%); } }
@@ -258,6 +263,7 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .topbar.three { gap: 0; }
 .three > .left, .three > .right { display: flex; align-items: center; gap: 1px; flex: 1 1 0; }
 .three > .left { min-width: 0; }
+@media (min-width: 701px) { .three > .left { min-width: 110px; } }
 .three > .right { justify-content: flex-end; min-width: max-content; }
 .three > .middle { display: flex; align-self: stretch; align-items: center; flex: 0 30 auto; min-width: 0; padding: 0 8px; }
 .three .middle .tools { align-self: stretch; }
@@ -281,7 +287,10 @@ small { font-size: 13px; font-weight: 400; color: var(--faint); }
 .tool.pen:active { background: none; }
 @media (hover: hover) { .tool.pen:not([aria-pressed=true]):hover svg { transform: translateY(-3px); } .tool.pen:hover { background: none; } }
 [data-theme=dark] .tool.pen svg { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)) brightness(.92); }
-.quick { display: flex; align-items: center; flex: none; gap: 0; }
+/* Without room for all of it, the sizes and then the colours go to a second line, which doesn't show. */
+.quick { display: flex; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; height: 40px; overflow: hidden; }
+.quick::before { content: ''; height: 40px; }   /* keeps the first line, so that the colours can leave it too */
+.quick .set { display: flex; align-items: center; flex: none; height: 40px; }
 .quick .dot, .quick .size { display: grid; place-items: center; flex: none; width: 30px; height: 40px; border-radius: 8px; }
 .quick .dot::before { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .35); }
 .quick .dot[aria-pressed=true]::before { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--c); }

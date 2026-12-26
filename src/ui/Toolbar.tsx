@@ -91,10 +91,10 @@ export function Toolbar({ slides, lasso = true, tape = {}, onStickers }: { slide
   const dim = onPen ? '' : ' dim';
   const setSize = (z: number) => { setMore(null); setOpen(null); if (erasing) setTools({ eraser: { ...t.eraser, size: z } }); else setPen(pen, { size: z }); };
   const quick = <div className="quick" role="group" aria-label={erasing ? 'Eraser sizes' : 'Quick colours and sizes'}>
-    {QUICK[kindOf(pen)].map(c => <button key={c} className={`dot${dim}`} aria-label={`Quick colour ${c}`} aria-pressed={sameColor(look.color, c)} style={{ '--c': c } as React.CSSProperties}
-      onClick={() => { setMore(null); setOpen(null); setPen(pen, { color: c }); }} />)}
-    <span className={`bar${dim}`} />
-    {sizes.map((z, i) => <button key={`${erasing}${z}`} className={`size${erasing ? '' : dim}`} aria-label={`${THICK[i]} ${erasing ? 'eraser' : 'line'}`} aria-pressed={size === z} onClick={() => setSize(z)}><i style={{ width: 4 + i * 4, height: 4 + i * 4 }} /></button>)}
+    <span className="set">{QUICK[kindOf(pen)].map(c => <button key={c} className={`dot${dim}`} aria-label={`Quick colour ${c}`} aria-pressed={sameColor(look.color, c)} style={{ '--c': c } as React.CSSProperties}
+      onClick={() => { setMore(null); setOpen(null); setPen(pen, { color: c }); }} />)}</span>
+    <span className="set"><span className={`bar${dim}`} />
+    {sizes.map((z, i) => <button key={`${erasing}${z}`} className={`size${erasing ? '' : dim}`} aria-label={`${THICK[i]} ${erasing ? 'eraser' : 'line'}`} aria-pressed={size === z} onClick={() => setSize(z)}><i style={{ width: 4 + i * 4, height: 4 + i * 4 }} /></button>)}</span>
   </div>;
   return (
     <div className="tools" role="toolbar" aria-label="Pens and tools">
