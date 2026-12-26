@@ -1,0 +1,17 @@
+# Publishes a release on GitHub when a version tag such as v1.0.0 is pushed. Its text is in docs/releases.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: gh release create "$TAG" --verify-tag --title "Inkove ${TAG#v}" --notes-file "docs/releases/$TAG.md"
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
