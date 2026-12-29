@@ -3,11 +3,12 @@
 // When two devices connect, they compare short summaries of everything they have and swap only what
 // differs. After that, every change is sent the moment it is saved. Only one tab per device syncs;
 // the others tell it what they changed.
-import { getFiles, tellComing } from '../data/coming';
+import { checkSpace, comingNow, setWork, tellComing, tellMoved } from '../data/coming';
 import { onLocalChange } from '../data/db';
-import { saveWith, storedFile } from '../data/files';
+import { noteUsed, saveWith, storedFile } from '../data/files';
+import { getItem } from '../data/library';
+import { keptHere, roomHere } from '../data/room';
 import { penPause } from '../ink/pen';
-import { picturesArrived } from '../ink/pictures';
 import { device, deviceName } from './clock';
 import { watchUse } from '../ui/in-use';
 import { CloudSync } from './cloud';
@@ -19,7 +20,7 @@ import { cloudKind, googleConfig, setGoogleConfig, signedIn, SignInAgain } from 
 import { Link } from './link';
 import { live, liveNow } from './live';
 import { fastSyncOn, setSyncStatus, syncStatus } from './status';
-import { allMeta, apply, breathe, bucketOf, collect, compare, digest, missingFiles, noteSent, nothing, sharedVersion, STEP, versionsOf, type Applied, type Rec } from './store';
+import { allMeta, apply, breathe, bucketOf, collect, compare, digest, noteSent, sharedVersion, STEP, versionsOf, type Applied, type Rec } from './store';
 
 /** Devices with a different number cannot sync with each other, and say so. */
 const VERSION = 1;
@@ -54,22 +55,29 @@ async function take(recs: Rec[], from: Peer | null): Promise<Applied> {
   const applied = await apply(recs, from ? merges(from.device) : true, liveNow);
   shown(applied);
   if (applied.made.length) void push(applied.made);
-  if (from && !from.near && applied.missing.length) void from.link.send({ t: 'want', f: applied.missing }).catch(() => {});
+  if (from && !from.near && applied.missing.length && !roomHere()) void from.link.send({ t: 'want', f: applied.missing }).catch(() => {});
   return applied;
 }
 /** Pictures and PDFs that are not on this device: a connected device goes first, since it is quicker and works without internet. */
-const files = new Fetcher(() => [...[...peers.values()].flatMap(p => p.live && p.near ? p.near : []), ...(cloud ? [cloud] : [])], id => { cloud?.send(id); arrived(id); }, tellComing);
-function arrived(id: string) { const a = nothing(); a.files = [id]; shown(a); }
-/** Something on the screen shows these. When one is here after all, the tab that asked is told so. */
-async function needed(ids: string[]) {
+const files = new Fetcher(() => [...[...peers.values()].flatMap(p => p.live && p.near ? p.near : []), ...(cloud ? [cloud] : [])], id => { cloud?.send(id); tellMoved([id]); tidySoon(files.left ? 1200 : 200); }, tellComing);
+/** Something that is open shows these, or a backup needs them for a moment. When one is here after all, whoever asked reads it again. */
+async function needed(ids: string[], lend: boolean) {
   const away: string[] = [];
-  for (const id of ids) if (await storedFile(id)) arrived(id); else away.push(id);
+  for (const id of ids) if (await storedFile(id)) tellMoved([id]); else away.push(id);
+  if (!away.length) return;
+  for (const id of away) if (!comingNow(id)) tellComing(id, { state: 'coming', got: 0, size: 0 });   // at once: with a bad connection it takes a while to hear how big it is
   files.want(away, true);
+  if (!lend) await noteUsed(away, true);
+}
+let space: typeof import('./space') | null = null, tidying = 0, since = 0;
+/** Works out again which pictures and PDFs this device should hold, once it has been quiet for a moment. */
+function tidySoon(ms = 1200) {
+  since ||= Date.now(); clearTimeout(tidying);
+  tidying = window.setTimeout(() => { since = 0; void (async () => { space ??= await import('./space'); await space.tidy(cloud, files); })().catch(console.error); }, Math.max(0, Math.min(ms, since + 10_000 - Date.now())));
 }
 function shown(a: Applied) {
-  if (a.missing.length) files.want(a.missing);
-  if (a.files.length) picturesArrived(a.files);
-  const any = a.items.length + a.itemsGone.length + a.pages.length + a.pagesGone.length + a.strokes.length + a.strokesGone.length + a.docs.length + a.docsGone.length + a.files.length
+  if (a.missing.length || (keptHere().size && a.items.some(i => getItem(i.id)?.parent !== i.parent))) tidySoon();   // files to get, or something went into a folder that keeps them
+  const any = a.items.length + a.itemsGone.length + a.pages.length + a.pagesGone.length + a.strokes.length + a.strokesGone.length + a.docs.length + a.docsGone.length
     + a.boxes.length + a.boxesGone.length + a.stickers.length + a.stickersGone.length;
   if (any) tellRemote(a);
 }
@@ -169,7 +177,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
       return;
     case 'file':
       if (file && !await storedFile(String(msg.id)) && await saveWith([{ id: String(msg.id), name: String(msg.name || 'File'), data: file, ...(msg.type ? { type: String(msg.type) } : {}), ...(msg.password ? { password: String(msg.password) } : {}) }])) {
-        files.drop([String(msg.id)]); arrived(String(msg.id));
+        files.drop([String(msg.id)]); cloud?.send(String(msg.id));
       }
       return;
     case 'get': await give(peer, msg); return;
@@ -300,7 +308,8 @@ export function cloudNow(): Promise<void> {
       setSyncStatus({ cloud: 'busy' });
       try {
         await cloud.round().finally(() => files.again());   // what was not in Drive before may be there now
-        setSyncStatus({ cloud: 'idle', cloudAt: Date.now(), problem: '' });
+        if (!space || space.unsettled) tidySoon(300);
+        setSyncStatus({ cloud: 'idle', cloudAt: Date.now(), problem: '', everything: cloud.allElsewhere });
         try { localStorage.setItem('cloud-at', String(Date.now())); } catch { /* shown until the app closes */ }
       } catch (e) { cloudProblem(e); break; }
       lastRound = Date.now();
@@ -314,7 +323,7 @@ function cloudSoon() {
 }
 function useCloud() {
   cloud = signedIn() ? new CloudSync() : null;
-  if (!cloud) { setSyncStatus({ cloud: 'off', account: '' }); return; }
+  if (!cloud) { setSyncStatus({ cloud: 'off', account: '', everything: null }); return; }
   cloud.onApplied = shown;
   files.again();
   setSyncStatus({ cloud: 'idle', cloudAt: Number(localStorage.getItem('cloud-at')) || null, account: localStorage.getItem('drive-account') ?? (cloudKind() === 'trial' ? 'Test Drive on the laptop' : '') });
@@ -336,8 +345,8 @@ export function startSync() {
     useLive();
     leadDesk((to, msg) => { const p = peers.get(to); if (p?.live) void p.link.send(msg).catch(() => {}); });
     onLocalChange(changedHere);
-    getFiles(ids => void needed(ids).catch(console.error));
-    setTimeout(() => void missingFiles().then(ids => files.want(ids)).catch(console.error), 1000);
+    setWork({ get: (ids, lend) => void needed(ids, lend).catch(console.error), drop: ids => files.drop(ids), space: () => tidySoon() });
+    tidySoon();
     tabs?.addEventListener('message', (e: MessageEvent<string[]>) => changedHere(e.data));
     setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) void cloudNow(); }, 60_000);
     document.addEventListener('visibilitychange', () => {
@@ -351,6 +360,7 @@ export function startSync() {
   if (navigator.locks?.request) {
     // Other tabs pass on what they change, for the tab that syncs to send.
     onLocalChange(keys => { if (!leader) tabs?.postMessage(keys); });
+    setTimeout(() => { if (!leader) checkSpace(); }, 3000);   // and hear from it what is not on this device
     void navigator.locks.request('inkove-sync', () => { leader = true; begin(); return new Promise(() => {}); });
   } else { leader = true; begin(); }
 }
@@ -361,6 +371,7 @@ export function restartSync() {
   if (!leader) return;
   useCloud();
   useFinders();
+  tidySoon();
 }
 /**
  * Connect now, from a button: drops tries that are still waiting, asks the devices nearby to try again at once, looks very

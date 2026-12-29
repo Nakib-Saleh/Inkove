@@ -1,34 +1,43 @@
 // Pictures placed on pages like handwriting: on notebook pages and typed pages alike. A picture is
 // kept as a stroke with `src` set; its `pts` are its top left and bottom right corners, with width 0.
-import { pictureUrl } from '../data/docs';
+import { onMoved } from '../data/coming';
+import { pictureUrl, showing } from '../data/docs';
 import type { StrokeRec } from '../data/types';
 import type { Box } from './stroke';
 
 const loading = new Map<string, Promise<HTMLImageElement | null>>(), loaded = new Map<string, HTMLImageElement | null>();
-const listeners = new Set<(arrived?: string[]) => void>();
-/** Called when a picture that was asked for is there, so pages can be drawn again. `arrived` are pictures that have just come from another device. */
-export const onPictures = (f: (arrived?: string[]) => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+/** Those that are not on this device. When there is a small copy, it is loaded in their place. */
+const away = new Set<string>();
+const listeners = new Set<(moved?: string[]) => void>();
+/** Called when a picture that was asked for is there, so pages can be drawn again. `moved` are pictures that have just come to this device, or left it. */
+export const onPictures = (f: (moved?: string[]) => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 
-/** Loads a stored picture. Gives null when it is missing. */
+/** Loads a stored picture, or the small copy of one that is not on this device. Gives null when there is neither. */
 export function loadPicture(id: string) {
-  let p = loading.get(id);
-  if (!p) loading.set(id, p = pictureUrl(id).then(url => !url ? null : new Promise<HTMLImageElement | null>(done => {
-    const img = new Image();
-    img.onload = () => done(img); img.onerror = () => done(null);
-    img.src = url;
-  })).then(img => { loaded.set(id, img); listeners.forEach(f => f()); return img; }));
-  return p;
+  const now = loading.get(id);
+  if (now) return now;
+  const made = pictureUrl(id).then(async at => {
+    const img = at && await new Promise<HTMLImageElement | null>(done => { const i = new Image(); i.onload = () => done(i); i.onerror = () => done(null); i.src = at.url; });
+    if (loading.get(id) !== made) return img;   // it came or left meanwhile
+    if (!at || at.small) away.add(id); else away.delete(id);
+    loaded.set(id, img); listeners.forEach(f => f());
+    return img;
+  });
+  loading.set(id, made);
+  return made;
 }
-/** Pictures that were missing and have now come from another device. */
-export function picturesArrived(ids: string[]) {
-  let any = false;
-  for (const id of ids) if (loaded.get(id) === null) { loading.delete(id); loaded.delete(id); any = true; }
-  if (any) listeners.forEach(f => f(ids));
-}
+// What is shown now stays until it has been read again.
+onMoved(ids => { const mine = ids.filter(id => loading.delete(id)); if (mine.length) listeners.forEach(f => f(mine)); });
+
+let quiet = false;
+/** Draws a cover, or another small picture of a page. That doesn't open what is on it, so it doesn't ask for what is not on this device. */
+export function quietly(draw: () => void) { quiet = true; try { draw(); } finally { quiet = false; } }
 /** The picture if it is loaded: undefined while it is still loading, null when it is missing. */
 export function pictureOf(id: string) {
   if (!loading.has(id)) void loadPicture(id);
-  return loaded.get(id);
+  const img = loaded.get(id);
+  if (img !== undefined && !quiet) showing(id, !away.has(id));
+  return img;
 }
 /** Waits for the pictures among these strokes, before drawing them where nothing is drawn again. */
 export const ready = (strokes: StrokeRec[]) => Promise.all([...new Set(strokes.flatMap(s => s.src && !s.typed ? [s.src] : []))].map(loadPicture));

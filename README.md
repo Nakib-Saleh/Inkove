@@ -104,6 +104,7 @@ Link a folder in Inkove to a folder on your laptop. Tools that work with files, 
 | 📥 **Markdown** | Import `.md` files, or a `.zip` such as a Notion export, and export back to `.md` |
 | 🔍 **Search** | Across everything you typed, and in PDFs |
 | 🖐️ **Gestures** | Two-finger tap to undo, scribble to erase, pinch to zoom |
+| ☁️ **Space** | Set a limit for PDFs and pictures on a small iPad. What doesn't fit waits in your Drive and comes back when you open it |
 | 🌙 **Dark mode** | Follows your device |
 
 <picture>

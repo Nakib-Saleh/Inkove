@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Cloud, CloudOff, RefreshCw, Zap } from 'lucide-react';
+import { HERE } from '../data/room';
 import { deviceName, setDeviceName } from '../sync/clock';
 import { cloudKind, googleConfig, setGoogleConfig, signIn, signOut, useTrialCloud } from '../sync/google';
 import { fastSyncOn, setSyncStatus, useSyncStatus } from '../sync/status';
-import { notify } from './bits';
+import { count, either, notify } from './bits';
+import { size } from './files';
 import { ago, connectNow, engine, nearText } from './sync-line';
 
 const restart = () => void engine().then(e => e.restartSync());
@@ -15,7 +17,15 @@ export function SyncSettings() {
   // Google does not take addresses made of numbers, such as the laptop's Wi-Fi address on the trial.
   const numbers = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname), named = `https://${location.hostname.replace(/\./g, '-')}.nip.io${location.port ? `:${location.port}` : ''}/`;
   const connect = () => { void signIn().catch((e: Error) => notify(e.message)); };
-  const disconnect = async () => { await signOut(); setSyncStatus({ cloud: 'off', account: '', cloudAt: null }); restart(); notify('Google Drive is no longer connected. Your notes stay on this device.'); };
+  const disconnect = async () => {
+    // What is only in Drive can't come back without it.
+    const space = await import('../sync/space'), away = await space.awayNow();
+    if (away.files) {
+      const get = await either('Get your files first?', `${away.bytes ? size(away.bytes) : count(away.files, 'file')} of your PDFs and pictures ${away.bytes || away.files > 1 ? 'are' : 'is'} not on ${HERE}. Without Google Drive they can only come from another device that has them.`, 'Get them first', 'Disconnect anyway');
+      if (get === null) return;
+      if (get) { await space.bringAll(); notify(`Getting everything. Disconnect once it is on ${HERE}.`); return; }
+    }
+    await signOut(); setSyncStatus({ cloud: 'off', account: '', cloudAt: null }); restart(); notify('Google Drive is no longer connected. Your notes stay on this device.'); };
   const live = s.peers.map(p => p.name).join(', ');
   return (
     <section className="sync">

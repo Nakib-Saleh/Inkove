@@ -89,7 +89,7 @@ export async function accessToken(fresh = false): Promise<string> {
     .catch((e: Error & { code?: string }) => { if (e.code === 'invalid_grant' || e.code === 'unauthorized_client' || e.code === 'invalid_client') { set('google-refresh', null); throw new SignInAgain('Sign in to Google again.'); } throw e; })
     .finally(() => { refreshing = null; });
 }
-export const signedIn = () => cloudKind() === 'trial' || (cloudKind() === 'google' && !!get('google-refresh'));
+export { driveOn as signedIn } from './status';
 
 export async function signOut() {
   const refresh = get('google-refresh');

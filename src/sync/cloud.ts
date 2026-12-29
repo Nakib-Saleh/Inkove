@@ -6,9 +6,10 @@
 import { gunzip, gzip, strFromU8, strToU8 } from 'fflate';
 import { device } from './clock';
 import { coverFile, filesOfPage, filesOfStrokes } from '../data/db';
-import { storedFile, usedFiles } from '../data/files';
+import { storedFile, usedFiles, type Stored } from '../data/files';
 import type { About } from '../data/keeper';
-import type { BoxRec, PageRec, StickerRec } from '../data/types';
+import { smallOf } from '../data/small';
+import type { BoxRec, PageRec, StickerRec, ThumbRec } from '../data/types';
 import { Drive, type DriveFile } from './drive';
 import type { Place } from './files';
 import { wire } from './link';
@@ -20,7 +21,7 @@ const zip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gzip(dat
 const unzip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gunzip(data, (e, out) => e ? fail(e) : ok(out)));
 /** A time in file names that sorts in order. */
 const stamp = () => Date.now().toString(36).padStart(9, '0');
-const LOG = 'log-', SNAP = 'snap-', FILE = 'file-';
+const LOG = 'log-', SNAP = 'snap-', FILE = 'file-', HOLD = 'hold-', DAY = 864e5;
 const MOST = 2_000_000;   // characters of changes in one file, before it is packed
 /** Changes written at once from a file. A device nearby sends this many at a time too. */
 const PART = 300;
@@ -36,8 +37,17 @@ function known() {
 }
 
 interface Batch { device: string; recs: Rec[] }
-/** Pictures and PDFs are stored in Drive under their id, with their name and type in a small file beside them. */
-interface FileAbout { name: string; type?: string; password?: string }
+/**
+ * Pictures and PDFs are stored in Drive under their id, with their name and type in a small file beside them. `small` is a
+ * small copy of a picture that is w by h itself, or of the first page of a PDF. It shows on devices that don't have the file.
+ */
+interface FileAbout { name: string; type?: string; password?: string; w?: number; h?: number; small?: string }
+/** One with a small copy in it is bigger than this. */
+const WITH_COPY = 1500;
+const describe = async (f: Stored) => {
+  const c = await smallOf(f.id).catch(() => null), about: FileAbout = { name: f.name, ...(f.type && { type: f.type }), ...(f.password && { password: f.password }), ...(c && { w: c.w, h: c.h, small: btoa(Array.from(new Uint8Array(c.data), b => String.fromCharCode(b)).join('')) }) };
+  return strToU8(JSON.stringify(about));
+};
 
 export class CloudSync implements Place {
   private drive = new Drive();
@@ -69,15 +79,57 @@ export class CloudSync implements Place {
     if (!this.names.has(name) && now) for (const f of await this.drive.list('', [name, `${name}.json`])) this.names.set(f.name, f);   // it may have come a moment ago
     const f = this.names.get(name), small = this.names.get(`${name}.json`);
     if (!f) return null;
-    const info = small ? JSON.parse(new TextDecoder().decode(await this.drive.read(small.id))) as FileAbout : { name: 'File' };
-    return { ...info, size: Number(f.size), sum: f.sha256Checksum };
+    const { name: title, type, password } = small ? await this.aboutIn(small) : { name: 'File' } as FileAbout;
+    return { name: title, ...(type && { type }), ...(password && { password }), size: Number(f.size), sum: f.sha256Checksum };
   }
+  private aboutIn = async (f: DriveFile) => JSON.parse(new TextDecoder().decode(await this.drive.read(f.id))) as FileAbout;
   async read(id: string, from: number, to: number) {
     const f = this.names.get(`${FILE}${id}`);
     if (!f) throw new Error('It is not in Drive any more');
     return this.drive.part(f.id, from, to);
   }
   async account() { return this.drive.account(); }
+
+  /* ---------- what can leave a device ---------- */
+  /** Whether it has been looked at. Before that, nothing counts as safe there. */
+  get known() { return this.names.size > 0; }
+  /** How big a file is that Drive had at the last look, or 0. */
+  sizeOf(id: string) { return Number(this.names.get(`${FILE}${id}`)?.size) || 0; }
+  /** Whether it had the same file, complete. Ids are the start of the SHA-256 of what is in a file, and Drive works that out from what it has. */
+  safe(id: string, size: number) { const f = this.names.get(`${FILE}${id}`); return !!f && Number(f.size) === size && !!f.sha256Checksum?.startsWith(id); }
+  /** Which of these it has now, the same and complete. */
+  async holds(files: { id: string; size: number }[]): Promise<Set<string>> {
+    for (let i = 0; i < files.length; i += 40) {
+      const part = files.slice(i, i + 40), there = await this.drive.list('', part.map(f => `${FILE}${f.id}`));
+      for (const f of part) this.names.delete(`${FILE}${f.id}`);
+      for (const f of there) this.names.set(f.name, f);
+    }
+    return new Set(files.flatMap(f => this.safe(f.id, f.size) ? f.id : []));
+  }
+  /** Whether Drive has a small copy of a file. */
+  hasCopy(id: string) { return Number(this.names.get(`${FILE}${id}.json`)?.size) > WITH_COPY; }
+  /** The small copy that Drive has of a file, or null. */
+  async copyOf(id: string): Promise<ThumbRec | null> {
+    const f = this.names.get(`${FILE}${id}.json`), a = f && await this.aboutIn(f);
+    return a?.small ? { id: a.type ? id : `${id}:1`, data: Uint8Array.from(atob(a.small), c => c.charCodeAt(0)).buffer, w: a.w, h: a.h } : null;
+  }
+  /** Adds a small copy where Drive has none. True when it did. */
+  async addCopy(id: string): Promise<boolean> {
+    const name = `${FILE}${id}.json`, f = this.names.get(name), here = f && !this.hasCopy(id) ? await storedFile(id) : null, about = here && await describe(here);
+    if (!f || !about || about.length <= WITH_COPY) return false;
+    this.names.set(name, await this.drive.write(f.id, about));
+    return true;
+  }
+  /** Says how much of the pictures and PDFs this device keeps, by the name of a small file: 'all', or something else. Said again every week, because a device can be gone for good. */
+  async sayRoom(room: string) {
+    if (!this.known) return;
+    const start = `${HOLD}${device}-`, name = `${start}${room}`, mine = [...this.names.values()].filter(f => f.name.startsWith(start));
+    if (mine.length === 1 && mine[0].name === name && Date.now() - Date.parse(mine[0].modifiedTime) < 7 * DAY) return;
+    this.names.set(name, await this.drive.create(name, strToU8('{}'), 'application/json'));
+    for (const f of mine) { if (f.name !== name) this.names.delete(f.name); await this.drive.remove(f.id); }
+  }
+  /** Whether another device keeps all of them, and said so in the last two months. */
+  get allElsewhere() { return [...this.names.values()].some(f => f.name.startsWith(HOLD) && f.name.endsWith('-all') && !f.name.startsWith(`${HOLD}${device}-`) && Date.now() - Date.parse(f.modifiedTime) < 60 * DAY); }
 
   private async download(files: DriveFile[]): Promise<DriveFile[]> {
     // The newest summary from each device makes its older logs unnecessary.
@@ -126,8 +178,7 @@ export class CloudSync implements Place {
     for (const id of send) try {
       const name = `${FILE}${id}`, f = this.names.has(name) ? null : await storedFile(id);
       if (f) {
-        const about: FileAbout = { name: f.name, ...(f.type && { type: f.type }), ...(f.password && { password: f.password }) };
-        if (!this.names.has(`${name}.json`)) await this.drive.create(`${name}.json`, strToU8(JSON.stringify(about)), 'application/json');
+        if (!this.names.has(`${name}.json`)) this.names.set(`${name}.json`, await this.drive.create(`${name}.json`, await describe(f), 'application/json'));
         const made = await this.drive.create(name, f.size > AT_ONCE ? f.blob() : await f.bytes(), f.type || 'application/octet-stream');
         this.names.set(name, made);
       }

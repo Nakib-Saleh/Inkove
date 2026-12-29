@@ -81,13 +81,17 @@ export type NewFile = Omit<FileRec, 'data'> & { data: ArrayBuffer | Blob };
 /** What this device knows about a picture or a PDF. Small, so that all of them can be read at once. Ones from before version 7 of the database don't have it yet. */
 export interface StoredRec {
   id: string; name: string; type?: string; password?: string; size: number;
-  /** Where its contents are: a file of its own, or the database. */
-  at: 'own' | 'db';
-  /** When it came to this device. */
+  /** Where its contents are: a file of its own, or the database. `away`: not on this device. */
+  at: 'own' | 'db' | 'away';
+  /** When it came to this device, or left it. */
   came: number;
+  /** When something that was open here last showed it. */
+  shown?: number;
+  /** Someone took it off this device. It comes back when something that shows it is opened. */
+  off?: true;
 }
-/** A small JPEG of a slide. It can always be made again. */
-export interface ThumbRec { id: string; data: ArrayBuffer }
+/** A small JPEG of a slide, or of a picture: then w and h are how big the picture itself is. They are shown while the file is not on this device. */
+export interface ThumbRec { id: string; data: ArrayBuffer; w?: number; h?: number }
 
 /** What is on a typed page, in the shape that `src/text/schema.ts` describes. `files` lists the pictures in it, and `jots` the handwriting that is not in the text itself. */
 export interface DocRec { id: string; doc: DocJson; files: string[]; jots?: Jot[] }

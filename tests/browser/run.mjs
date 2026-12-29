@@ -17,14 +17,14 @@ const pool = async (list, limit) => {
 };
 // The slow ones are first, so that they don't start last.
 const all = ['databases', 'databases-pages', 'handwriting', 'text', 'figures', 'export', 'pdf', 'pictures', 'lasso', 'slidetext', 'writing', 'moving', 'library', 'backup', 'offline', 'replaced', 'newcomer', 'upgrade', 'pages', 'reading', 'toggles', 'links', 'links-databases', 'templates', 'pens', 'pen-settings', 'papers', 'sideways', 'shapes', 'erasing', 'touching', 'study', 'finding', 'typing', 'typing-shown', 'typing-tape', 'windows', 'windows-made', 'windows-more', 'large', 'beside', 'page-ink', 'opening', 'outline', 'choosing', 'diagrams', 'folders'], timed = ['crowded', 'long', 'slides', 'marks'];
-// Two devices each, with their own server: they also time how fast changes cross, so they run on their own.
-const pairs = ['sync', 'cloud', 'databases-sync', 'linksync', 'study-sync', 'typing-sync', 'desk', 'windows-sync', 'sending', 'storage', 'storage-near'];
+// Two devices each, with their own server: they also time how fast changes cross, so they run after the others.
+const pairs = ['sync', 'cloud', 'databases-sync', 'linksync', 'study-sync', 'typing-sync', 'desk', 'windows-sync', 'sending', 'storage', 'storage-near', 'space', 'space-safe', 'space-pictures'];
 // Both devices editing one page at once, for a while: on its own, as it keeps both busy.
 const busy = ['together'];
 const names = only.length ? only : [...all, ...pairs, ...busy, ...timed];
 // The ones that measure speed run after the others, so that they do not measure each other's work.
 let failed = await pool(names.filter(n => !timed.includes(n) && !pairs.includes(n) && !busy.includes(n)), Number(process.env.AT_ONCE) || 8);
-failed = (await Promise.all(names.filter(n => pairs.includes(n)).map(run))).some(Boolean) || failed;
+failed = await pool(names.filter(n => pairs.includes(n)), Number(process.env.AT_ONCE) || 6) || failed;
 for (const name of names.filter(n => busy.includes(n))) failed = await run(name) || failed;
 await new Promise(r => setTimeout(r, 3000));   // let the Chromes from before close
 for (const name of names.filter(n => timed.includes(n))) failed = await run(name) || failed;

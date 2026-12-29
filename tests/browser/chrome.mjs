@@ -14,9 +14,9 @@ const SIDE = ['Settings and backup', 'Trash', 'Search', 'New', ...NEW];
 const OVER = ['Settings and backup', 'Search'];
 export const shots = process.env.SHOTS ?? join(tmpdir(), 'inkove-shots');
 
-/** Each test browser has a folder of its own, about 25 MB. Takes away the ones that were left behind by tests that stopped halfway. */
+/** Each test browser has a folder of its own, about 25 MB, and so do the PDFs that a test makes. Takes away the ones that were left behind. */
 export function tidy() {
-  for (const f of readdirSync(tmpdir())) if (/^inkove-test-\w{6}$/.test(f)) {
+  for (const f of readdirSync(tmpdir())) if (/^inkove-(test|decks)-\w{6}$/.test(f)) {
     const folder = join(tmpdir(), f);
     try { if (Date.now() - statSync(folder).mtimeMs > 20 * 60_000) rmSync(folder, { recursive: true, force: true }); } catch { /* in use */ }
   }
@@ -138,7 +138,7 @@ export const stored = x => x.js(`(async () => {
   const db = await new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => r(q.result); }), get = (s, how) => new Promise(r => { db.transaction(s).objectStore(s)[how]().onsuccess = e => r(e.target.result); });
   const all = await get('stored', 'getAll'), inside = await get('files', 'getAllKeys'), own = {};
   db.close();
-  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) own[name] = (await file.getFile()).size;
+  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) await file.getFile().then(f => { own[name] = f.size; }, () => {});   // one may leave meanwhile
   return { all, inside, own };
 })()`);
 
@@ -147,9 +147,9 @@ export const kept = x => x.js(`(async () => {
   const db = await new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => r(q.result); }), get = s => new Promise(r => { db.transaction(s).objectStore(s).getAll().onsuccess = e => r(e.target.result); });
   const recs = await get('stored'), old = new Map((await get('files')).map(f => [f.id, f])), own = new Map(), out = [];
   db.close();
-  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) own.set(name, await file.getFile());
+  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) await file.getFile().then(f => own.set(name, f), () => {});
   for (const { id, name, type } of [...recs, ...[...old.values()].filter(f => !recs.some(r => r.id === f.id))]) {
-    const data = await own.get(id)?.arrayBuffer() ?? old.get(id)?.data;
+    const data = await own.get(id)?.arrayBuffer().catch(() => null) ?? old.get(id)?.data;   // one can change or leave meanwhile
     own.delete(id);
     out.push([id, name, type ?? '', data?.byteLength ?? -1, data ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('') : '']);
   }

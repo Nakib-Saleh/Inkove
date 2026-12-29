@@ -334,7 +334,7 @@ function PageHead({ item, reading }: { item: Item; reading: boolean }) {
 
 /** The cover across the top of the page. */
 function Band({ item, reading }: { item: Item; reading: boolean }) {
-  const url = usePictureUrl(item.cover), [picking, setPicking] = useState<Anchor | null>(null);
+  const url = usePictureUrl(item.cover, true), [picking, setPicking] = useState<Anchor | null>(null);
   return <div className="page-cover" style={coverStyle(item.cover, url)}>
     {!reading && <button className="plain" onClick={e => setPicking(picking ? null : anchorOf(e.currentTarget))}>Change cover</button>}
     {picking && <Suspense fallback={null}><CoverPicker item={item} anchor={picking} onClose={() => setPicking(null)} /></Suspense>}

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { boxesOf, pagesOf, strokesOf } from '../data/db';
+import { onMoved } from '../data/coming';
+import { boxesOf, filesOfPage, filesOfStrokes, pagesOf, strokesOf } from '../data/db';
 import { startOf } from '../data/docs';
 import { useRowsIn } from '../data/library';
 import type { Notebook } from '../data/notebook';
 import type { Item, PageRec, StrokeRec } from '../data/types';
 import { drawInk, drawThumb, layered, PAPER, thumbHeight } from '../ink/draw';
-import { loadPicture, onPictures, ready } from '../ink/pictures';
+import { loadPicture, onPictures, pictureOf, quietly, ready } from '../ink/pictures';
 import { Ink } from '../ink/ink';
 import { typedInk } from '../ink/typed';
 import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
-import { onRemote } from '../sync/events';
 
 /** Calls `draw` when the element first comes near the screen. */
 function whenSeen(el: Element, draw: () => void) {
@@ -30,13 +30,14 @@ export function Cover({ notebook, changed, onPages }: { notebook: string; change
   const ref = useRef<HTMLCanvasElement>(null), told = useRef(onPages);
   told.current = onPages;
   useEffect(() => {
-    let gone = false, own: string | undefined;
+    let gone = false, own: string[] = [];
     const draw = async () => {
       const pages = await pagesOf(notebook), [page] = pages;
       if (!gone) told.current?.(pages.length);
       if (!page) return;
-      own = page.slide?.file ?? page.paper.file;
-      const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
+      const recs = await strokesOf(page.id);
+      own = [...filesOfPage(page), ...filesOfStrokes(recs)];
+      const inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
       await allReady(page, recs);
       const typed = await typedOn(page, (await boxesOf(page.id)).map(typedInk));
       const c = ref.current;
@@ -46,7 +47,7 @@ export function Cover({ notebook, changed, onPages }: { notebook: string; change
       }
       picture?.close();
     };
-    const stop = whenSeen(ref.current!, () => void draw()), stopFiles = onRemote(a => { if (own && a.files.includes(own)) void draw(); });   // its PDF, or the picture of its paper, came from another device
+    const stop = whenSeen(ref.current!, () => void draw()), stopFiles = onMoved(ids => { if (own.some(f => ids.includes(f))) void draw(); });   // its PDF or a picture on it came, or a small copy of one
     return () => { gone = true; stop(); stopFiles(); };
   }, [notebook, changed]);
   // The size of an A4 page until it is drawn, so that the shelf does not jump.
@@ -79,17 +80,17 @@ export function PageCover({ item }: { item: Item }) {
   </div>;
 }
 
-/** An address for a stored picture given as "file:…", once it has been read. */
-export function usePictureUrl(src: string | null | undefined) {
+/** An address for a stored picture given as "file:…", once it has been read. `open`: what shows it is open, so that it is asked for when it is not on this device. */
+export function usePictureUrl(src: string | null | undefined, open = false) {
   const [url, setUrl] = useState<string | null>(null), id = src?.startsWith('file:') ? src.slice(5) : null;
   useEffect(() => {
     if (!id) { setUrl(null); return; }
     let gone = false;
-    const read = () => void loadPicture(id).then(img => { if (!gone) setUrl(img?.src ?? null); });
+    const read = () => void loadPicture(id).then(img => { if (gone) return; setUrl(img?.src ?? null); if (open) pictureOf(id); });
     read();
-    const stop = onPictures(ids => { if (ids?.includes(id)) read(); });   // it may arrive from another device
+    const stop = onPictures(ids => { if (ids?.includes(id)) read(); });
     return () => { gone = true; stop(); };
-  }, [id]);
+  }, [id, open]);
   return url;
 }
 
@@ -108,7 +109,7 @@ function InkCover({ strokes }: { strokes: StrokeRec[] }) {
       const w = Math.max(1, (b.x1 - b.x0) * k), h = Math.max(1, Math.min(230, (b.y1 - b.y0) * k)), res = k * dpr, ctx = c.getContext('2d')!;
       c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr); c.style.width = `${w}px`; c.style.height = `${h}px`;
       ctx.setTransform(res, 0, 0, res, -b.x0 * res, -b.y0 * res);
-      for (const ink of layered(inks)) drawInk({ ctx, res, x: 0, y: 0 }, ink, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'white');
+      quietly(() => { for (const ink of layered(inks)) drawInk({ ctx, res, x: 0, y: 0 }, ink, document.documentElement.dataset.theme === 'dark' ? 'dark' : 'white'); });
     };
     let gone = false;
     void ready(strokes).then(() => { if (!gone) draw(); });
@@ -138,7 +139,7 @@ export function PageThumb({ doc, page }: { doc: Notebook; page: PageRec }) {
     const changed = (c: { page: string }) => { if (c.page === page.id && seen) { clearTimeout(timer); timer = window.setTimeout(() => void draw(), 300); } };
     const text = (pages: Set<string>) => { if (pages.has(page.id)) changed({ page: page.id }); };
     doc.onInk.add(changed); doc.onTyped.add(text);
-    const stopFiles = onRemote(a => { if (seen && a.files.includes(page.slide?.file ?? page.paper.file ?? '')) void draw(); });
+    const stopFiles = onMoved(ids => { if (seen && filesOfPage(page).some(f => ids.includes(f))) void draw(); });
     return () => { gone = true; clearTimeout(timer); stop(); stopFiles(); doc.onInk.delete(changed); doc.onTyped.delete(text); };
   }, [doc, page]);
   return <canvas ref={ref} aria-hidden="true" style={{ background: PAPER[page.paper.color].page, aspectRatio: `${page.w} / ${thumbHeight(page)}` }} />;

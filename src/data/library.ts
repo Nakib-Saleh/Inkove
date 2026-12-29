@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { database, pagesOf, save, SYNCED, type Tx } from './db';
 import { cleared, forgetFile, saveWith, usedFiles } from './files';
+import { checkSpace } from './coming';
 import { onRemote } from '../sync/events';
 import { keep } from './keep';
 import { A4, newId, type DocRec, type InkStyle, type Item, type NewFile, type PageRec, type Paper, type TextRec, type ThumbRec } from './types';
@@ -160,6 +161,7 @@ export const update = (id: string, changes: Partial<Item>) => updateAll([[id, ch
 export function updateAll(all: [string, Partial<Item>][]) {
   const here = all.filter(([id]) => items.has(id));
   if (!here.length) return;
+  if (here.some(([, c]) => 'parent' in c || 'trashed' in c)) checkSpace();   // a folder can keep the pictures and PDFs of what is in it
   for (const [id, changes] of here) { items.set(id, { ...items.get(id)!, ...changes }); unsaved.set(id, [...unsaved.get(id) ?? [], changes]); }
   changed();
   const full = new Map(here.map(([id]) => [id, items.get(id)!]));
@@ -217,17 +219,17 @@ export async function destroy(ids: string[]) {
     void usedFiles(tx).then(async used => {
       const here = new Set([...await tx.objectStore('stored').getAllKeys(), ...await tx.objectStore('files').getAllKeys()]);
       unused = [...here].filter(id => !used.has(id));
-      for (const id of unused) { forgetFile(tx, id); void tx.objectStore('thumbs').delete(IDBKeyRange.bound(`${id}:`, `${id};`)); }
+      for (const id of unused) { forgetFile(tx, id); void tx.objectStore('thumbs').delete(IDBKeyRange.bound(id, `${id};`)); }
     }).catch(() => {});   // `save` reports it
   });
   if (!ok) return;
   void cleared(unused);
   for (const id of gone) items.delete(id);
-  changed();
+  changed(); checkSpace();
 }
 
 /** Shows items that were just saved. */
-export function show(made: Item[]) { for (const i of made) items.set(i.id, i); changed(); }
+export function show(made: Item[]) { for (const i of made) items.set(i.id, i); changed(); checkSpace(); }
 /** Copies a notebook with all its pages, a typed page with what is inside it, or a database with its rows. */
 export async function duplicate(id: string) {
   const source = getItem(id);

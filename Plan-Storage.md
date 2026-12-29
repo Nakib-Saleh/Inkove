@@ -2,7 +2,7 @@
 
 How Inkove can hold a large library without filling the iPad.
 
-**Status (30 December 2026):** being built on the branch `storage`. Nothing of it is online yet.
+**Status (30 December 2026):** steps 1 and 2 are built on the branch `storage`. Nothing of it is online yet.
 
 ## The problem
 
@@ -106,12 +106,21 @@ Half of this works already. A notebook whose PDF is not on the device opens at t
 
 ### Step 2: the limit, Keep and Remove
 
-- [ ] The storage part in Settings
-- [ ] The limit, Always keep, Remove, and the cloud on the shelf
-- [ ] A typed page keeps the place of a picture that is away, so that the text doesn't jump
-- [ ] All the safety rules, also in the help texts and on the privacy page
+- [x] The storage part in Settings
+- [x] The limit, Always keep, Remove, and the cloud on the shelf
+- [x] A typed page keeps the place of a picture that is away, so that the text doesn't jump
+- [x] All the safety rules, also in the help texts and on the privacy page
 
 **Done when:** a device with a limit of 1 GB opens, writes in and syncs a library of 3 GB, and nothing is lost when the connection or the app is cut off at any moment.
+
+**Built on 30 December, on the branch.** Tried in Chrome on the laptop, with a library of 3.1 GB (30 PDFs of 105 MB) and a limit of 1 GB:
+
+- The second device filled up to 944 MB, and downloaded no more than that.
+- 16 notebooks were opened and written in, while the app was killed 10 times and the connection was cut 4 times. No PDF was ever half there, the ones on the device were unchanged, and all the handwriting reached both devices.
+- A PDF that was away came back in about a second, but from the same laptop. Over the internet it takes as long as the download.
+- The pen is as fast as before.
+
+The same with small libraries is in `tests/browser/space.mjs`, `space-safe.mjs` and `space-pictures.mjs`. A few things work a little differently from the plan above: files under 100 KB always stay, and what was open in the last ten minutes stays too, so a device can be over its limit for a while.
 
 ### Step 3: sync that stays light
 

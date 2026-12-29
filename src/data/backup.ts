@@ -1,11 +1,12 @@
 // Backup files. A backup is a normal .zip with readable JSON inside, so the notes are never
 // locked into this app.
 import { inflateSync, strFromU8, strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { borrow, type Borrowing } from './borrow';
 import { boxesOf, coverFile, database, filesOfStrokes, pagesOf, save, saved, strokesOf } from './db';
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
 import { movedStrokes, relink } from './links';
-import { saveWith, storedFile } from './files';
+import { saveWith, storedFile, usedFiles } from './files';
 import { newId, type BoxRec, type DocRec, type FileRec, type Item, type PageRec, type StickerRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
@@ -20,6 +21,12 @@ const plain = ({ page: _, pts, ...rest }: StrokeRec): PlainStroke => ({ ...rest,
 const PIECE = 4 << 20;
 const placeOf = (id: string, picture: boolean) => picture ? `pictures/${id}` : `pdf/${id}.pdf`;
 
+/** A backup of everything, also of the pictures and PDFs that are not on this device: they come first. `without` are those that could not be had now. */
+export async function wholeBackup(tell?: (b: Borrowing | null) => void): Promise<{ file: Blob; without: string[] }> {
+  await saved();
+  return borrow(await usedFiles(), async without => ({ file: await makeBackup(), without: [...without] }), tell);
+}
+/** A backup of everything that is on this device. */
 export async function makeBackup(): Promise<Blob> {
   await saved();
   const items = allItems(), pages = (await Promise.all(items.filter(i => i.kind === 'notebook').map(i => pagesOf(i.id)))).flat();

@@ -62,8 +62,20 @@ While fast sync connects your devices, a small button at the top of every page, 
 
 Both only work over fast sync. Through Google Drive alone, the other device isn't reachable at that moment.
 
+## When a device runs short of space
+
+What you type and write by hand is always on every device. PDFs and pictures take the most space, so you can limit how much of that a device holds. In **Settings and backup**, under **Space on this iPad**, choose for example 2 GB. Devices without a limit keep everything, as before.
+
+- **When the limit is reached**, the notes you haven't opened for the longest time give up their PDFs and pictures. Your handwriting stays, and so does a small picture of each file.
+- **A small cloud** on a note means that some of its files are not on this device. Open the note and they come, from another device on the same Wi-Fi or from Google Drive. You can write while they are on their way.
+- **Always keep on this iPad**, in the ⋯ menu of a notebook, a page or a folder, gets its files now and never removes them by itself. A folder includes what you put in it later. Before a trip without internet, do this and leave Inkove open until everything is there. Settings shows how much is still to come.
+- **Remove from this iPad**, in the same menu, frees the space at once.
+
+A file only leaves a device after Google Drive has said that it holds the same file, complete. So a limit needs Google Drive. Leave one device without a limit, such as your laptop. Then there are always two full copies of everything: that device and Google Drive.
+
 ## When something seems stuck
 
 - **The sidebar says "Sign in to Google again".** Google has ended the sign-in, for example after you changed your password. Open Settings and press **Sign in to Google**. Nothing written meanwhile is lost: it syncs once you're signed in.
 - **Fast sync doesn't connect.** Both devices need Inkove open and on screen, on the same Wi-Fi, and connected to the same Google Drive. Finding each other takes a few seconds. An iPad stops fast sync when Inkove is in the background, and reconnects when you come back.
-- **Turning sync off.** In Settings, **Disconnect** stops Google Drive sync on that device. Your notes stay on the device.
+- **Turning sync off.** In Settings, **Disconnect** stops Google Drive sync on that device. Your notes stay on the device. If some of your PDFs and pictures are only in Google Drive, Inkove asks first and can get them back.
+- **A PDF or picture doesn't come.** Without internet, it comes when you're online again. If the page says that it isn't in Google Drive yet, open Inkove on the device where you added it and leave it open for a moment.

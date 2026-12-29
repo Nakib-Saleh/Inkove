@@ -59,6 +59,16 @@ export async function heavier(path, name, mb) {
   writeFileSync(to, await doc.save());
   return to;
 }
+/** A photo, as a PNG that doesn't get small: about 2 bytes for each pixel. */
+export function photo(name, w, h) {
+  const rows = Buffer.alloc((w * 3 + 1) * h), noise = randomBytes(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * (w * 3 + 1) + 1 + x * 3, n = noise[y * w + x] & 31; rows[i] = 200 * x / w + n; rows[i + 1] = 90 + n; rows[i + 2] = 200 * y / h + n; }
+  const path = join(folder, name);
+  writeFileSync(path, png(w, h, rows));
+  return path;
+}
+/** Any other file, in the same folder. */
+export const file = (name, contents) => { const path = join(folder, name); writeFileSync(path, contents); return path; };
 function png(w, h, rows) {
   const part = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4); return out; };
   const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;

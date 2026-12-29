@@ -3,10 +3,10 @@ import katex from 'katex';
 import type { Node } from 'prosemirror-model';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
-import { pictureUrl } from '../data/docs';
+import { onMoved } from '../data/coming';
+import { pictureUrl, showing } from '../data/docs';
 import { getItem, inTrash, onLibrary } from '../data/library';
 import { windowOf } from '../data/window-id';
-import { onRemote } from '../sync/events';
 import { DiagramView, isDiagram } from './diagram-view';
 import { schema } from './schema';
 import { WindowNode, type Windows } from './window-node';
@@ -150,20 +150,36 @@ class Code implements NodeView {
 class Picture implements NodeView {
   dom = el('span', 'picture');
   private img = el('img');
+  private turn = 0;
   constructor(private node: Node) { this.img.addEventListener('error', () => this.missing()); this.img.draggable = false; this.show(); }
-  private stop = onRemote(a => { if (a.files.length && !this.img.isConnected && a.files.includes((this.node.attrs.src as string).slice(5))) this.show(); });   // it came from another device
+  private stop = onMoved(ids => { if (ids.includes((this.node.attrs.src as string).slice(5))) this.show(); });
   private missing() {
     const { src, alt } = this.node.attrs as { src: string; alt: string };
     this.dom.replaceChildren(el('span', 'gone', src.startsWith('file:') ? `${alt ? `${alt}: this` : 'This'} picture is not on this device yet.` : `Picture not found: ${alt || src}`));
   }
-  destroy() { this.stop(); }
+  destroy() { this.stop(); this.turn++; }
   private show() {
     const src = this.node.attrs.src as string;
+    this.turn++;
     this.img.alt = this.node.attrs.alt as string;
+    if (src.startsWith('file:')) { void this.stored(src); return; }
     this.dom.replaceChildren(this.img);
-    if (src.startsWith('file:')) void pictureUrl(src.slice(5)).then(url => { if (this.node.attrs.src !== src) return; if (url) this.img.src = url; else this.missing(); });
-    else if (/^(https?|data:image)/i.test(src)) this.img.src = src;
+    if (/^(https?|data:image)/i.test(src)) this.img.src = src;
     else this.missing();
+  }
+  /** While the picture is not on this device, its small copy takes just as much room, so that the text doesn't move when it comes. */
+  private async stored(src: string) {
+    const turn = ++this.turn, id = src.slice(5), at = await pictureUrl(id), small = at?.small;
+    if (this.turn !== turn) return;
+    showing(id, !!at && !small);
+    if (!at) { this.missing(); return; }
+    if (this.dom.classList.contains('away')) {   // its small copy stays until the picture is ready
+      const next = new Image();
+      next.src = at.url; await next.decode().catch(() => {});
+      if (this.turn !== turn) return;
+    }
+    this.img.src = at.url; this.img.style.cssText = small?.w ? `width: min(${small.w}px, 100%, ${80 * small.w / small.h}vh); aspect-ratio: ${small.w} / ${small.h}` : '';
+    this.dom.classList.toggle('away', !!small); this.dom.replaceChildren(this.img);
   }
   update(n: Node) { if (n.type !== this.node.type) return false; const changed = n.attrs.src !== this.node.attrs.src; this.node = n; if (changed) this.show(); return true; }
   ignoreMutation() { return true; }

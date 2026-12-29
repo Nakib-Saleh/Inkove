@@ -1,11 +1,10 @@
 // Opens stored PDFs, and gives their pages as pictures.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
-import { needFiles } from '../data/coming';
+import { needFiles, onMoved } from '../data/coming';
 import { database, Replaced } from '../data/db';
-import { storedFile } from '../data/files';
+import { storedFile, used } from '../data/files';
 import type { Slide } from '../data/types';
 import { penIsDown, setPenDown, sinceLifted } from '../ink/pen';
-import { onRemote } from '../sync/events';
 import type { Reading } from './engine';
 
 let loading: Promise<typeof import('./engine')> | undefined;
@@ -18,6 +17,7 @@ export const engine = () => loading ??= import('./engine').catch((error: unknown
 /* ---------- open documents ---------- */
 interface Open { reading: Promise<Reading>; users: number; timer: number }
 const opened = new Map<string, Open>();
+onMoved(ids => ids.forEach(id => opened.delete(id)));   // whoever still uses one closes it
 /** A PDF that is not on this device, for example because it is still coming from another device. */
 export class MissingPdf extends Error {}
 /** A failure the page explains already, so nothing is wrong with the app. */
@@ -69,10 +69,6 @@ export interface Want { slide: Slide; res: number; crop?: Crop; later?: boolean 
 const keyOf = ({ slide, res, crop }: Want) => `${slide.file}:${slide.page}@${res.toFixed(5)}${crop ? `[${crop.x},${crop.y},${crop.w},${crop.h}]` : ''}`;
 const free = (c: HTMLCanvasElement) => { c.width = c.height = 0; };
 
-/** Asks for a PDF that a page on the screen shows, but not all the time. */
-const askedFor = new Map<string, number>();
-function askFor(file: string) { if (Date.now() - (askedFor.get(file) ?? 0) > 10_000) { askedFor.set(file, Date.now()); needFiles([file]); } }
-
 /** Draws the slides that the surface asks for, one at a time, most wanted first. */
 export class Slides {
   private pictures = new Map<string, HTMLCanvasElement>();
@@ -86,9 +82,8 @@ export class Slides {
   private stop: () => void;
 
   constructor(private ready: () => void, private came: (want: Want) => void = () => {}) {
-    this.stop = onRemote(a => {
-      if (!a.files.length || !this.away.size) return;
-      this.redo = [...this.away.values()].filter(w => a.files.includes(w.slide.file));
+    this.stop = onMoved(ids => {
+      this.redo = [...this.away.values()].filter(w => ids.includes(w.slide.file));
       this.next();
     });
   }
@@ -96,6 +91,7 @@ export class Slides {
 
   /** Says what is needed now. Anything else that was still being drawn is dropped. */
   want(list: Want[]) {
+    for (const w of list) used(w.slide.file);
     this.wants = list.filter(w => !this.pictures.has(keyOf(w)));
     if (this.active && ![...this.wants, ...this.redo].some(w => keyOf(w) === this.active!.key)) this.active.stop();
     this.next();
@@ -146,7 +142,7 @@ export class Slides {
       if (stopped) return;
       if (!expected(error)) console.error(error);   // show that something is wrong, but keep the page usable
       missing = error instanceof MissingPdf;
-      if (missing) askFor(slide.file);
+      if (missing) needFiles([slide.file]);
       if (!missing || !await small(canvas, want)) sorry(canvas, canvas.width / (crop ? slide.w : slide.w * res), error);
     }).then(() => {
       this.active = null;

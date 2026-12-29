@@ -19,13 +19,17 @@ export interface SyncStatus {
   near: string[];
   /** Connecting to them failed a few times in a row. */
   stuck: boolean;
+  /** Whether another device keeps every picture and PDF. Null when that is not known. */
+  everything: boolean | null;
 }
-let status: SyncStatus = { cloud: 'off', account: '', cloudAt: null, problem: '', peers: [], looking: false, near: [], stuck: false };
+let status: SyncStatus = { cloud: 'off', account: '', cloudAt: null, problem: '', peers: [], looking: false, near: [], stuck: false, everything: null };
 const listeners = new Set<() => void>();
 export const syncStatus = () => status;
 export function setSyncStatus(change: Partial<SyncStatus>) { status = { ...status, ...change }; listeners.forEach(f => f()); }
 export const onSyncStatus = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useSyncStatus = () => useSyncExternalStore(onSyncStatus, syncStatus);
 
+/** Whether this device is connected to Google Drive, or to the one for tests on the laptop. */
+export const driveOn = () => { try { const kind = localStorage.getItem('cloud'); return kind === 'trial' || (kind === 'google' && !!localStorage.getItem('google-refresh')); } catch { return false; } };
 /** Whether to connect directly to other devices. On unless turned off. */
 export const fastSyncOn = () => { try { return localStorage.getItem('sync-fast') !== 'off'; } catch { return true; } };

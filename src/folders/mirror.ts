@@ -49,7 +49,7 @@ const EMPTY: DocJson = { type: 'doc', content: [{ type: 'paragraph' }] };
 const low = (s: string) => s.toLowerCase();
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const depth = (path: string) => path.split('/').length;
-const none = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] });
+const none = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [] });
 /** Lets the screen be drawn between pictures. */
 const breathe = () => new Promise(r => setTimeout(r, 0));
 

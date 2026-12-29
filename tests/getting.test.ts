@@ -80,6 +80,20 @@ describe('a picture or PDF that is not here', () => {
     g.get.want([a.id]); await until(() => g.said.some(([, is]) => is === null)); await new Promise(r => setTimeout(r, 40));
     expect(g.here).toEqual([]); expect(shelf.reads.length).toBe(1);
   });
+  it('comes only when this device should hold it, the most wanted first, or when someone waits for it', async () => {
+    const [a, b, c, d] = await Promise.all([12, 13, 14, 15].map(n => file(3000, n))), shelf = new Shelf(new Map()), g = getting([shelf]), nowhere = () => new Set(g.said.flatMap(([id, is]) => is?.state === 'nowhere' ? id : [])).size;
+    g.get.want([a.id, b.id]); g.get.want([d.id], true); await until(() => nowhere() === 3);
+    g.get.only([c.id, b.id]); expect(g.said).toContainEqual([a.id, null]); expect(g.get.left).toBe(3); await until(() => nowhere() === 4);
+    for (const f of [a, b, c, d]) shelf.files.set(f.id, f.data);
+    g.get.again(); await until(() => !g.get.left); expect(g.here).toEqual([d.id, c.id, b.id]);
+  });
+  it('is not asked for all the time when there is no room for it', async () => {
+    const a = await file(2 * MB, 16), shelf = new Shelf(new Map([[a.id, a.data]])), g = getting([shelf]);
+    let full = true; shelf.fail = () => { if (full) throw new DOMException('There is no room left', 'QuotaExceededError'); };
+    g.get.want([a.id]); await until(() => g.said.some(([, is]) => is?.state === 'full'));
+    const n = shelf.reads.length; g.get.again(); await new Promise(r => setTimeout(r, 40)); expect(shelf.reads.length).toBe(n);
+    full = false; g.get.want([a.id], true); await until(() => g.here.length === 1); expect(await same(a.id, a.data)).toBe(true);
+  });
 });
 
 describe('a connected device', () => {

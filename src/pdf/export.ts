@@ -2,7 +2,7 @@
 // be selected and searched, and ink is written as shapes, so it stays sharp at any zoom.
 import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { pagesOf, strokesOf } from '../data/db';
+import { database, pagesOf, strokesOf } from '../data/db';
 import { storedFile } from '../data/files';
 import { getItem } from '../data/library';
 import { sheetOf, type PageRec, type Paper, type StrokeRec } from '../data/types';
@@ -13,7 +13,7 @@ import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import { cutsOf } from './cuts';
 import { addGrain, pencilShape } from './pencil';
-import { engine, scaleOf, withPdf } from './pdf';
+import { engine, expected, scaleOf, thumbId, withPdf } from './pdf';
 import { linesOf as textLines, TypedPages, typedOn, type Placed } from './typed';
 
 type Matrix = [number, number, number, number, number, number];
@@ -217,7 +217,10 @@ function picture({ slide }: PageRec) {
     const jpeg = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.88));
     canvas.width = canvas.height = 0;
     return jpeg?.arrayBuffer() ?? null;
-  }).catch((error: unknown) => { console.error(error); return null; });
+  }).catch(async (error: unknown) => {
+    if (!expected(error)) console.error(error);
+    return (await (await database()).get('thumbs', thumbId(slide!)))?.data ?? null;   // better than an empty page
+  });
 }
 
 /** Unlocking a few unusual files gives empty pages and no error, so the result is compared with the original. */

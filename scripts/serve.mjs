@@ -69,10 +69,11 @@ async function signal(req, res, path) {
 // A stand-in for the few Google Drive calls that Inkove makes, kept in memory, so the slow way of
 // syncing can be tried without a Google account.
 const drive = new Map(), uploads = new Map();
-const about = f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: String(f.data.length), sha256Checksum: f.sum ??= createHash('sha256').update(f.data).digest('hex') });
+const about = f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: String(f.data.length), ...(!knobs?.nosum && { sha256Checksum: f.sum ??= createHash('sha256').update(f.data).digest('hex') }) });
 // For tests: PDFs and pictures go up slowly (`hold`, in milliseconds), the next downloads break off half way (`cut`), every
-// piece takes a while (`slow`), nothing answers (`off`), or parts of files are not given (`whole`). `log` is what was asked.
-const knobs = process.env.KNOBS === 'on' ? { hold: 0, cut: 0, slow: 0, off: 0, whole: 0 } : null, log = [], big = name => /^file-[^.]+$/.test(name);
+// piece takes a while (`slow`), nothing answers (`off`), parts of files are not given (`whole`), or it doesn't say what the
+// SHA-256 of a file is (`nosum`). `log` is what was asked.
+const knobs = process.env.KNOBS === 'on' ? { hold: 0, cut: 0, slow: 0, off: 0, whole: 0, nosum: 0 } : null, log = [], big = name => /^file-[^.]+$/.test(name);
 const later = ms => new Promise(r => setTimeout(r, ms));
 async function give(req, res, f) {
   const [, a, b] = req.headers.range?.match(/^bytes=(\d+)-(\d+)$/) ?? [], part = a && !knobs?.whole ? f.data.subarray(+a, +b + 1) : f.data;

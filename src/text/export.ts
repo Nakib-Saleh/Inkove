@@ -43,11 +43,11 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     if (page.kind === 'base') { out[path] = strToU8(`# ${page.title.trim() || 'Untitled'}\n\n${tableOf(page, childrenOf(allItems(), page.id), r => paths.has(r.id) ? encodeURI('../'.repeat(path.split('/').length - 1) + paths.get(r.id)!) : null)}`); continue; }
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
     for (const id of rec ? filesOf(rec.doc) : []) if (!pictures.has(id)) {   // pictures placed like handwriting are in its pictures
-      const f = await storedFile(id);
-      if (!f) continue;
-      const at = free(`images/${fileName(f.name.replace(/\.\w+$/, ''))}`, `.${endingFor(f.type)}`);
+      const f = await storedFile(id), small = f ? undefined : (await db.get('thumbs', id))?.data;   // a small copy is better than nothing
+      if (!f && !small) continue;
+      const at = free(`images/${fileName((f?.name ?? 'Picture').replace(/\.\w+$/, ''))}`, `.${f ? endingFor(f.type) : 'jpg'}`);
       pictures.set(id, at);
-      out[at] = [new Uint8Array(await f.bytes()), { level: 0 }];
+      out[at] = [new Uint8Array(f ? await f.bytes() : small!), { level: 0 }];
     }
     const link = (id: string) => { const to = paths.get(id); return to ? encodeURI(up + to) : null; };
     const page0 = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());

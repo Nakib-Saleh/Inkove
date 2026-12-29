@@ -76,7 +76,7 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
 /** `busy` stays until the next message, `problem` stays until it is closed. */
 type Kind = 'busy' | 'problem';
 interface Note { id: number; text: string; action?: { label: string; run: () => void }; kind?: Kind }
-interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; inputType?: string; no?: string; done: (answer: string | null) => void }
+interface Ask { title: string; body?: string; action: string; danger?: boolean; input?: string; inputType?: string; no?: string; /** Another answer, besides `action` and not doing anything. */ or?: string; done: (answer: string | null) => void }
 let shown: { note: Note | null; ask: Ask | null } = { note: null, ask: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<typeof shown>) => { shown = { ...shown, ...next }; listeners.forEach(f => f()); };
@@ -95,6 +95,8 @@ const ask = (a: Omit<Ask, 'done'>) => new Promise<string | null>(done => set({ a
 export const confirm = async (title: string, body: string, action: string) => (await ask({ title, body, action, danger: true })) !== null;
 /** Asks which of two things to do: true for `yes`, false for `no`. */
 export const choose = async (title: string, body: string, yes: string, no: string) => (await ask({ title, body, action: yes, no })) !== null;
+/** Asks which of two things to do, or neither: then null. */
+export const either = async (title: string, body: string, yes: string, or: string) => { const a = await ask({ title, body, action: yes, or }); return a === null ? null : a !== 'or'; };
 /** Asks for a line of text. Gives null when cancelled. */
 export const prompt = (title: string, value: string, action = 'Save', inputType = 'text') => ask({ title, action, input: value, inputType });
 
@@ -113,11 +115,12 @@ export function Overlays() {
 function Question({ ask: a }: { ask: Ask }) {
   const [value, setValue] = useState(a.input ?? '');
   return (
-    <Dialog title={a.title} onClose={() => a.done(null)} className="small">
+    <Dialog title={a.title} onClose={() => a.done(null)} className={a.or ? '' : 'small'}>
       <form onSubmit={e => { e.preventDefault(); a.done(value); }}>
         {a.body && <p>{a.body}</p>}
         {a.input !== undefined && <input autoFocus type={a.inputType} autoComplete="off" value={value} placeholder={a.inputType === 'password' ? 'Password' : 'Untitled'} aria-label={a.title} onFocus={e => e.target.select()} onChange={e => setValue(e.target.value)} />}
         <div className="row end">
+          {a.or && <button type="button" className="plain danger other" onClick={() => a.done('or')}>{a.or}</button>}
           <button type="button" className="plain" onClick={() => a.done(null)}>{a.no ?? 'Cancel'}</button>
           <button type="submit" className={a.danger ? 'danger solid' : 'solid'}>{a.action}</button>
         </div>
@@ -161,7 +164,7 @@ export function when(time: number) {
   return days === 0 ? 'Today' : days === 1 ? 'Yesterday'
     : new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(days > 300 && { year: 'numeric' }) });
 }
-export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const count = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 /** How long ago, in a few words: "just now", "5 min ago", "3 hours ago", "yesterday", "12 Dec". */
 export function ago(time: number) {
   const m = Math.floor((Date.now() - time) / 6e4);

@@ -1,7 +1,7 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
-import { needFiles } from './coming';
+import { needFiles, onMoved } from './coming';
 import { database, queued, reading, save, stamps } from './db';
-import { saveWith, storedFile } from './files';
+import { saveWith, storedFile, used } from './files';
 import { getItem, update } from './library';
 import { linksOf } from './links';
 import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
@@ -155,10 +155,21 @@ export async function addPicture(file: File): Promise<string | null> {
   const rec = await pictureRec(file, file.name);
   return rec && await saveWith([rec]) ? `file:${rec.id}` : null;
 }
-const shown = new Map<string, Promise<string | null>>();
-/** An address the browser can show for a stored picture. Null when it is not on this device: then it is asked for. */
-export function pictureUrl(id: string): Promise<string | null> {
-  let url = shown.get(id);
-  if (!url) shown.set(id, url = storedFile(id).then(f => f && URL.createObjectURL(f.blob())).then(u => { if (!u) { shown.delete(id); needFiles([id]); } return u; }, () => { shown.delete(id); return null; }));
-  return url;
+/** An address that the browser can show. `small`: only a small copy of the picture is on this device, and the picture itself is this big. */
+export interface Address { url: string; small?: { w: number; h: number } }
+const shown = new Map<string, Promise<Address | null>>();
+/** Where a stored picture can be read. Null when neither the picture nor a small copy of it is on this device. */
+export function pictureUrl(id: string): Promise<Address | null> {
+  let at = shown.get(id);
+  if (!at) shown.set(id, at = read(id).then(a => { if (!a) shown.delete(id); return a; }, () => { shown.delete(id); return null; }));
+  return at;
 }
+async function read(id: string): Promise<Address | null> {
+  const f = await storedFile(id);
+  if (f) return { url: URL.createObjectURL(f.blob()) };
+  const s = await (await database()).get('thumbs', id);
+  return s ? { url: URL.createObjectURL(new Blob([s.data], { type: 'image/jpeg' })), small: { w: s.w ?? 0, h: s.h ?? 0 } } : null;
+}
+/** Something that is open shows this picture: it is noted, and asked for when it is not here. */
+export const showing = (id: string, here: boolean) => { if (here) used(id); else needFiles([id]); };
+onMoved(ids => ids.forEach(id => shown.delete(id)));

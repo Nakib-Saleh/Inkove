@@ -66,12 +66,18 @@ async function run(job: Job): Promise<unknown> {
     case 'add': {
       const sum = await begun(job.id);
       if (sum.size !== job.at) throw new Error('Not the next piece');
-      try { await inPlace(job.id, async h => { write(h, job.data, job.at); }); } catch (error) { await drop(job.id); throw error; }
+      try {
+        await inPlace(job.id, async h => {
+          if (await h.getSize() !== job.at) throw new Error('What was here of it has changed');
+          write(h, job.data, job.at);
+        });
+      } catch (error) { await drop(job.id); throw error; }
       return sum.add(new Uint8Array(job.data)).size;
     }
     case 'end': {
       const sum = await begun(job.id);
       coming.delete(job.id);
+      if ((await read(job.id))?.size !== sum.size) { await drop(job.id); throw new Error('Not all of it is there'); }
       return sum.end();
     }
     case 'drop': return drop(job.id);

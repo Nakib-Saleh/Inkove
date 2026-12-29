@@ -14,15 +14,15 @@ export interface Place {
   /** A part of its contents. It may give fewer bytes, or the whole file. */
   read(id: string, from: number, to: number): Promise<ArrayBuffer>;
 }
-type Outcome = 'here' | 'nowhere' | 'broken' | 'wrong' | 'passed' | 'unwanted';
+type Outcome = 'here' | 'nowhere' | 'broken' | 'wrong' | 'full' | 'passed' | 'unwanted';
 
 const KB = 1 << 10, SMALL = 256 * KB, LARGE = 8192 * KB;
-/** How long to wait before trying a file again, by how often it went wrong. When all of it came and it was not right, the next try is much later: it may be big. */
-const WAITS = [3000, 10_000, 30_000, 60_000, 180_000], WRONG = 15 * 60_000;
+/** How long to wait before trying a file again, by how often it went wrong. When all of it came and it was not right, or there was no room for it, the next try is much later: it may be big. */
+const WAITS = [3000, 10_000, 30_000, 60_000, 180_000], LONG = 15 * 60_000;
 
 export class Fetcher {
-  /** `now`: something on the screen shows it, higher is more recent. `at`: not before this time. `wrong`: not even when something changed. */
-  private wanted = new Map<string, { now: number; failed: number; at: number; wrong?: boolean }>();
+  /** `now`: someone waits for it, higher is more recent. `at`: not before this time. `later`: not even when something changed. */
+  private wanted = new Map<string, { now: number; failed: number; at: number; later?: boolean }>();
   private running: string | null = null;
   private timer = 0;
   /** How much to ask for at once: more on a fast connection, so that each piece takes a few seconds at most. */
@@ -39,10 +39,17 @@ export class Fetcher {
     }
     this.go();
   }
+  /** Besides what someone is waiting for, get these and no others, in this order. */
+  only(ids: string[]) {
+    const all = new Set(ids);
+    this.drop([...this.wanted].flatMap(([id, w]) => w.now || all.has(id) ? [] : id));
+    for (const id of all) { const w = this.wanted.get(id); if (!w?.now) { this.wanted.delete(id); this.wanted.set(id, w ?? { now: 0, failed: 0, at: 0 }); } }
+    this.go();
+  }
   /** No longer needed. What is here of one stays, in case it is wanted again. */
   drop(ids: Iterable<string>) { for (const id of ids) if (this.wanted.delete(id)) this.tell(id, null); }
   /** Something changed that may help: a device connected, the internet is back, or there was a new look at Drive. */
-  again() { for (const w of this.wanted.values()) if (!w.wrong) { w.at = 0; w.failed = Math.min(w.failed, 1); } this.go(); }
+  again() { for (const w of this.wanted.values()) if (!w.later) { w.at = 0; w.failed = Math.min(w.failed, 1); } this.go(); }
   get left() { return this.wanted.size; }
 
   private next(): string | null {
@@ -60,11 +67,11 @@ export class Fetcher {
       return;
     }
     this.running = id;
-    void this.get(id).catch((error: unknown): Outcome => { console.warn('A file did not come:', error); return 'broken'; }).then(out => {
+    void this.get(id).catch((error: unknown): Outcome => { console.warn('A file did not come:', error); return /Quota/.test(String(error)) ? 'full' : 'broken'; }).then(out => {
       this.running = null;
       const w = this.wanted.get(id);
       if (out === 'here') { this.wanted.delete(id); this.tell(id, null); this.arrived(id); }
-      else if (w && out !== 'passed') { w.wrong = out === 'wrong'; w.at = Date.now() + (w.wrong ? WRONG : WAITS[Math.min(w.failed++, WAITS.length - 1)]); this.tell(id, { ...this.seen(id), state: out === 'nowhere' ? 'nowhere' : 'later' }); }
+      else if (w && out !== 'passed') { w.later = out === 'wrong' || out === 'full'; w.at = Date.now() + (w.later ? LONG : WAITS[Math.min(w.failed++, WAITS.length - 1)]); this.tell(id, { ...this.seen(id), state: out === 'nowhere' || out === 'full' ? out : 'later' }); }
       this.go();
     });
   }

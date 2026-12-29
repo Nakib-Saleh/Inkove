@@ -6,6 +6,7 @@ import type { Item } from '../data/types';
 import { beside, go, routeNow, type Route } from '../route';
 import { confirm, Dialog, Menu, notify, part, prompt, type Anchor } from './bits';
 import { useDeskItems } from './Desk';
+import { spaceItems } from './space-menu';
 import { InkDialog } from './InkStyles';
 import { ExportDialog, pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
@@ -95,6 +96,7 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
       ...(item.kind === 'folder' && !item.template && (item.linked || canLink()) ? [{ label: item.linked ? 'Linked folder…' : 'Link to a folder on this computer…', icon: FolderSync, run: () => item.linked ? onLinked() : void linkIt(item) }] : []),
       ...(!item.template && trail(item).some(f => f.linked) ? [{ label: item.noAi ? 'Show to AI' : 'Hide from AI', icon: item.noAi ? Eye : EyeOff, run: () => hideFromAi(item) }] : []),
       ...desk,
+      ...(item.template ? [] : spaceItems(item)),
       null,
       { label: 'Move to trash', icon: Trash2, danger: true, run: () => toTrash(item, openId) },
     ]} />

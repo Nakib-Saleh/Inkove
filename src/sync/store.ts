@@ -5,7 +5,7 @@
 // each other are merged, so that what was written on both is kept.
 import { coverFile, database, filesOfPage, filesOfStrokes, save, SYNCED, reading, type Base, type Fields, type Meta, type Store, type Synced, type Tx, type Versions } from '../data/db';
 import { docWithInk, jotsWithInk, recordFor, textFor } from '../data/docs';
-import { filesHere, usedFiles } from '../data/files';
+import { filesHere } from '../data/files';
 import type { BoxRec, DocJson, Item, Jot, PageRec, StickerRec, StrokeRec } from '../data/types';
 import { device, see, tick } from './clock';
 import { mergePage, type PageVersion } from './merge';
@@ -127,10 +127,8 @@ export interface Applied {
   held: string[];
   /** Pictures and PDFs that pages here now show but that are not on this device yet. */
   missing: string[];
-  /** Pictures and PDFs that have just come. */
-  files: string[];
 }
-export const nothing = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] });
+export const nothing = (): Applied => ({ items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [] });
 const inked = (s: StrokeRec): StrokeRec => ({ ...s, pts: Float32Array.from(s.pts) });
 const pageOf = (v: unknown): PageVersion => { const p = v as PageVersion; return { doc: docWithInk(p.doc), jots: jotsWithInk(p.jots ?? []) }; };
 
@@ -253,6 +251,3 @@ function putDoc(tx: Tx, id: string, v: PageVersion, w: string, out: Applied, fil
   for (const f of rec.files) files.add(f);
   out.docs = out.docs.filter(d => d.id !== id).concat({ id, doc: v.doc, jots: v.jots, w });
 }
-
-/** Pictures and PDFs that something here shows, but that are not on this device. */
-export async function missingFiles(): Promise<string[]> { const [used, here] = await Promise.all([usedFiles(), filesHere()]); return [...used].filter(id => !here.has(id)); }

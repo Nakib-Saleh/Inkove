@@ -2,7 +2,7 @@
 import { sheetOf, type PageRec, type Paper, type PaperColor, type Pattern, type Slide, type StrokeRec } from '../data/types';
 import { isFill, type Ink } from './ink';
 import { fill, type Grain } from './pencil';
-import { pictureBox, pictureOf } from './pictures';
+import { pictureBox, pictureOf, quietly } from './pictures';
 import { edgeOf, isClosed } from './shapes';
 import { painter } from './typed';
 import { hits, type Box, type Path } from './stroke';
@@ -217,11 +217,11 @@ export function drawThumb(canvas: HTMLCanvasElement, page: PageRec, inks: Ink[],
   }
   canvas.width = Math.round(page.w * res); canvas.height = Math.round(thumbHeight(page) * res);
   const t = targetOf(canvas, res, base);
-  allCovered(() => {
+  quietly(() => allCovered(() => {
     paint(t, page, inks);
     if (!typed) return;
     t.ctx.setTransform(res, 0, 0, res, 0, 0); typed(t.ctx);
     drawTapes(t.ctx, inks, page.paper.color);
-  });
+  }));
   if (base) base.width = base.height = 0;
 }

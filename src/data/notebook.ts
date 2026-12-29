@@ -37,7 +37,7 @@ interface Step { undo(): void; redo(): void; at?: Place; key?: string; longer?: 
  */
 interface Shared { doc: Promise<Notebook>; ready?: Notebook; uses: number }
 const shared = new Map<string, Shared>(), IDLE = 3;
-const NOTHING: Applied = { items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [], files: [] };
+const NOTHING: Applied = { items: [], itemsGone: [], pages: [], pagesGone: [], strokes: [], strokesGone: [], boxes: [], boxesGone: [], stickers: [], stickersGone: [], docs: [], docsGone: [], made: [], held: [], missing: [] };
 const tellOpen = (a: Applied) => { for (const s of shared.values()) if (s.ready) s.ready.remote(a); else void s.doc.then(d => d.remote(a), () => {}); };
 onRemote(a => { if (a.pages.length || a.pagesGone.length || a.strokes.length || a.strokesGone.length || a.boxes.length || a.boxesGone.length) tellOpen(a); });
 onLibrary(() => { for (const [id, s] of shared) if (!s.uses && !getItem(id)) shared.delete(id); });

@@ -1,0 +1,23 @@
+/* the space that notes take, in Settings */
+.space-bar { display: flex; gap: 2px; height: 10px; margin: 2px 0 10px; border-radius: 5px; overflow: hidden; background: var(--hover); }
+.space-bar i { min-width: 3px; }
+.of-files { background: var(--blue); }
+.of-ink { background: #e2a336; }
+.of-text { background: var(--faint); }
+.space-parts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 12px; font-size: 14px; color: var(--soft); }
+.space-parts li { display: flex; align-items: center; gap: 6px; }
+.space-parts i { width: 9px; height: 9px; border-radius: 3px; }
+.space-parts b { color: var(--text); font-weight: 500; }
+.dialog-body .space-away { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; font-size: 14px; }
+.space-away svg { flex: none; margin-top: 3px; }
+.space-limit { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 8px; font-weight: 500; }
+.space-limit select { height: 40px; min-width: 132px; }
+.space-limit select:disabled { opacity: .5; }
+.dialog-body .space-warn { padding: 10px 12px; border-radius: 8px; background: var(--hover); color: var(--text); font-size: 14px; }
+.space-list li { display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--line); }
+.space-list a { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; align-self: stretch; }
+.space-list a > svg { flex: none; color: var(--soft); }
+.space-list a > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-list a small { margin-left: 8px; }
+.space-list li > small { flex: none; font-variant-numeric: tabular-nums; }
+.space-list .plain { flex: none; min-height: 34px; padding: 0 12px; border-radius: 7px; font-size: 14px; }

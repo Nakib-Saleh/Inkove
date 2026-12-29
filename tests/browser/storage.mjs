@@ -41,8 +41,7 @@ void syncNow(a).catch(() => {});
 for (let i = 0; i < 12 && !await c.js(has('Lecture')); i++) { await syncNow(c); await sleep(200); }
 t.ok('the notebook is there before its PDF', await c.js(has('Lecture')) && !(await stored(c)).all.length);
 await go(c, 'Lecture');
-await c.until(`document.querySelector('.coming')`, 'what it says about the PDF', 8000);
-t.ok('it says that Drive does not have it yet', /not in Google Drive yet/.test(await bar(c)), await bar(c));
+t.ok('it says that Drive does not have it yet', await waitFor(async () => /not in Google Drive yet/.test(await bar(c)), 8000), await bar(c));
 await c.shot('storage-away.png');
 await c.js('window.before = window.surface');
 await c.draw(c.line(420, 330, 640, 380), 220); await sleep(250);
@@ -71,7 +70,7 @@ await add(a, third, 'Third'); await syncNow(a);
 await waitFor(async () => (await knobs()).files.some(f => +f.size === thirdSize));
 await knobs({ slow: 900 });
 await syncNow(c);
-const partial = async () => { const { all, own } = await stored(c); return Object.entries(own).find(([k, s]) => s > 0 && !all.some(f => f.id === k)); };
+const partial = async () => { const { all, own } = await stored(c); return Object.entries(own).find(([k, s]) => s > 0 && !all.some(f => f.id === k && f.at !== 'away')); };
 let part; await waitFor(async () => part = await partial(), 8000);
 t.ok('a part of it is on the device', part?.[1] > 0 && part[1] < thirdSize, JSON.stringify(part));
 await again(c); await knobs({ slow: 0 });

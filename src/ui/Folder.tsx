@@ -1,8 +1,10 @@
 import { Suspense, useState } from 'react';
-import { ArrowDownUp, ChevronDown, Ellipsis, Folder as FolderIcon, FolderSync, LayoutGrid, LayoutTemplate, List, NotebookPen, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-react';
+import { ArrowDownUp, ChevronDown, Cloud, Ellipsis, Folder as FolderIcon, FolderSync, LayoutGrid, LayoutTemplate, List, NotebookPen, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-react';
 import { baseOf, childrenOf, destroy, getItem, inTrash, restore, trail, useItems, useRowsIn, useShelf, withContents } from '../data/library';
 import type { Item } from '../data/types';
+import { useHeld } from '../data/coming';
 import { keep } from '../data/keep';
+import { HERE } from '../data/room';
 import { go, link } from '../route';
 import { ago, anchorOf, confirm, count, IconButton, Menu, notify, part, when, type Anchor } from './bits';
 import { holdMenu } from './hold';
@@ -94,6 +96,11 @@ function useSize(item: Item, all: Item[]) {
   return [size, setPages] as const;
 }
 
+/** A small cloud on what is not on this device as a whole. */
+function Away({ item }: { item: Item }) {
+  return useHeld(item.id)?.[1] ? <Cloud className="is-away" size={14} strokeWidth={2} role="img" aria-label={`Not all of it is on ${HERE}`} /> : null;
+}
+
 function Card({ item, all, onMenu }: { item: Item; all: Item[]; onMenu: (item: Item, at: Anchor) => void }) {
   const [size, setPages] = useSize(item, all), name = nameOf(item);
   return (
@@ -104,7 +111,7 @@ function Card({ item, all, onMenu }: { item: Item; all: Item[]; onMenu: (item: I
           : bookColor(item) ? <BookCover item={item} onPages={setPages} /> : <Cover notebook={item.id} changed={item.updated} onPages={setPages} />}
       </a>
       <button className="caption" aria-label={`Actions for ${name}`} onClick={e => onMenu(item, anchorOf(e.currentTarget))}><strong>{name}</strong><ChevronDown size={14} strokeWidth={2} /></button>
-      <small className="about">{item.kind === 'folder' ? size : `${when(item.updated)}${size ? ` · ${size}` : ''}`}</small>
+      <small className="about">{item.kind === 'folder' ? size : `${when(item.updated)}${size ? ` · ${size}` : ''}`}<Away item={item} /></small>
     </li>
   );
 }
@@ -113,7 +120,7 @@ function Row({ item, all, onMenu }: { item: Item; all: Item[]; onMenu: (item: It
   const [size] = useSize(item, all), name = nameOf(item);
   return (
     <li {...holdMenu(at => onMenu(item, at))}>
-      <a href={link(routeOf(item))}><ItemIcon item={item} size={18} /><span>{name}</span></a>
+      <a href={link(routeOf(item))}><ItemIcon item={item} size={18} /><span>{name}</span><Away item={item} /></a>
       <small>{size}</small><small>{item.kind === 'folder' ? '' : when(item.updated)}</small>
       <IconButton icon={Ellipsis} size={17} label={`Actions for ${name}`} className="more" onClick={e => onMenu(item, anchorOf(e.currentTarget))} />
     </li>
