@@ -80,7 +80,7 @@ await c.js(`${F}.write('${DIR}', 'Practice.notebook.md', ${JSON.stringify(`${not
 await sleep(1700); await c.js(`${F}.run('${folder}')`);
 await c.js(`window.doc = null; location.hash = '#/folder/${folder}'`); await sleep(300);
 await c.js(`location.hash = '#/notebook/${book}'`); await c.until('window.doc', 'the notebook');
-await c.until(`doc.ink('${firstPage}').length === 3`, 'the drawing on the notebook page', 8000); await sleep(600);
+await c.until(`doc.ink('${firstPage}')?.length === 3`, 'the drawing on the notebook page', 8000); await sleep(600);
 const drawn = await c.js(`doc.ink('${firstPage}').filter(i => i.rec.color === '#c026d3' && i.rec.pen === 'ball').map(i => i.rec.shape).sort()`);
 t.ok('the drawing is ink on the page in the AI\'s own colour, next to the owner\'s', JSON.stringify(drawn) === '["arrow","ellipse"]', JSON.stringify(drawn));
 t.ok('the text of the drawing is typed text, under the arrow', await c.js(`doc.typed('${firstPage}').some(i => i.rec.typed.text === 'Label the axes' && i.rec.typed.y > ${(cy + ry + 140) / 1.5})`));

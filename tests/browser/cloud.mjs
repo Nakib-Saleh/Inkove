@@ -32,7 +32,7 @@ t.ok('a device that joins gets the whole library', true);
 const book = await a.js(`[...document.querySelectorAll('.tree a')].find(x => x.textContent.includes('Chemistry')).getAttribute('href')`);
 await c.js(`location.hash = ${JSON.stringify(book)}`); await c.until(`window.doc && doc.ink(doc.pages[0].id)?.length === 2`, 'the notebook with its ink', 5000);
 const src = await c.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
-for (const end = Date.now() + 6000; Date.now() < end && !(await kept(c)).some(f => f[0] === src);) await sleep(60);   // it follows a moment after the notebook
+for (const end = Date.now() + 6000; Date.now() < end && !(await kept(c)).some(f => f[0] === src && f[3]);) await sleep(60);   // it follows a moment after the notebook
 t.ok('with its ink and the pasted picture', JSON.stringify(await kept(c)) === JSON.stringify(await kept(a)), JSON.stringify(await kept(c)));
 await c.js(`location.hash = '#/page/${pageId}'`); await c.until(`window.page?.id === '${pageId}'`, 'the page');
 t.ok('and its typed pages', await c.js('page.view.state.doc.textContent') === 'Acids and bases.Salts.');
@@ -45,6 +45,22 @@ await syncNow(a); await syncNow(c); await syncNow(a);
 await sleep(500);
 const text = x => x.js('page.view.state.doc.textContent');
 t.ok('changes to the same page on both devices are merged', await text(a) === 'Acids and bases. Laptop edit.Salts. iPad edit.' && await text(c) === await text(a), `${await text(a)} | ${await text(c)}`);
+
+/* ---------- many small changes in a big library ---------- */
+const log = () => a.js(`fetch('/fake-drive/knobs?clear').then(r => r.json())`), logsOf = async x => { const id = await x.js(`localStorage.getItem('device-id')`); return (await log()).files.filter(f => f.name.startsWith(`log-${id}-`)); };
+await a.js(`location.hash = ${JSON.stringify(book)}`); await a.until(`window.surface && window.doc && doc.ink(doc.pages[0].id)?.length`, 'the notebook');
+// Four pages full of handwriting, and then single strokes, each in a round of its own.
+await a.js(`(async () => { const { constructor: Ink, rec } = doc.ink(doc.pages[0].id).find(i => i.rec.pts.length > 30), all = [];
+  for (let i = 0; i < 4000; i++) all.push(new Ink({ ...rec, id: crypto.randomUUID(), order: doc.nextOrder() + i, pts: rec.pts.map(v => v + Math.random() * 3) }));
+  doc.change([], all); await new Promise(r => setTimeout(r, 1500)); await syncTest.round(); })()`);
+const full = (await logsOf(a)).reduce((n, f) => n + Number(f.size), 0);
+await a.js(`(async () => { const { constructor: Ink, rec } = doc.ink(doc.pages[0].id)[0]; for (let i = 0; i < 45; i++) { doc.change([], [new Ink({ ...rec, id: crypto.randomUUID(), order: doc.nextOrder() })]); await new Promise(r => setTimeout(r, 60)); await syncTest.round(); } })()`);
+const went = (await log()).log.filter(x => x[0] === 'up').reduce((n, x) => n + x[2], 0), logs = await logsOf(a);
+t.ok('45 strokes in a big library send less than 0.1 MB', full > 1e6 && went > 5000 && went < 100_000, `${went} bytes, the library is ${full}`);
+t.ok('and their small files in Drive were joined', logs.length < 20 && logs.some(f => f.name.endsWith('-1')), logs.map(f => `${f.name.split('-').slice(2).join('-')} ${f.size}`).join(', '));
+const strokes = x => x.js(`(async () => { const db = await new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => r(q.result); }), all = await new Promise(r => { db.transaction('strokes').objectStore('strokes').getAllKeys().onsuccess = e => r(e.target.result); }); db.close(); return all.sort().join(); })()`);
+await syncNow(c); t.ok('the other device gets all of them', (await strokes(a)).split(',').length > 4040 && await strokes(c) === await strokes(a));
+await a.js(`location.hash = '#/page/${pageId}'`); await a.until(`window.page?.id === '${pageId}'`, 'the page');
 
 /* ---------- finding each other through Drive ---------- */
 const fastOn = async x => { await x.click('Settings and backup'); await x.js(`document.querySelector('label.check input').click()`); await sleep(100); await x.click('Done'); };

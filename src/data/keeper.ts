@@ -61,7 +61,7 @@ export async function arriving(id: string) {
       const is = mem ? mem.sum.end() : await ask<string>({ do: 'end', id });
       if (!is.startsWith(id) && is !== sum) { await this.restart(); return false; }
       const contents = mem && { id, ...about, data: await new Blob(mem.parts).arrayBuffer() };
-      const ok = await storing(tx => putFile(tx, { id, ...about, size, at: contents ? 'db' : 'own', came: Date.now() }, contents ?? null));
+      const ok = await storing(tx => putFile(tx, { id, ...about, size, at: contents ? 'db' : 'own', came: Date.now(), got: true }, contents ?? null));
       held.delete(id);
       return ok;
     },

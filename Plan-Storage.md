@@ -2,7 +2,7 @@
 
 How Inkove can hold a large library without filling the iPad.
 
-**Status (30 December 2026):** steps 1 and 2 are built on the branch `storage`. Nothing of it is online yet.
+**Status (30 December 2026):** steps 1, 2 and 3 are built on the branch `storage`, and nothing of it is online yet. Still to do before that: the test on the iPad (step 0), and trying it with the real Google Drive.
 
 ## The problem
 
@@ -124,10 +124,20 @@ The same with small libraries is in `tests/browser/space.mjs`, `space-safe.mjs` 
 
 ### Step 3: sync that stays light
 
-- [ ] A device joins only its small batches together, instead of sending everything again
-- [ ] PDFs that no note uses any more leave Drive after a long wait, in case a device that was offline still needs them
+- [x] A device joins only its small batches together, instead of sending everything again
+- [x] PDFs that no note uses any more leave Drive after a long wait, in case a device that was offline still needs them
 
 **Done when:** the 45 strokes in problem 3 send less than 0.1 MB instead of 3.9.
+
+**Built on 30 December, on the branch.** In the same library, 45 single strokes send 0.03 MB instead of 3.94, and 150 strokes send 0.14 MB. Whatever you write goes up three times at most, however big the library is. PDFs that no note uses leave Drive after 60 days. A few things came with it:
+
+- Sending everything again also repaired two cases by accident: connecting another Google account, and an emptied folder in Drive. Now a device notices both, and sends what is missing there. If the notes on a device are lost, they come back from Drive, also those that this device wrote itself.
+- A device asks Drive only for what is new. After a year of writing, the list of all files would have been more traffic than the notes.
+- Notes don't wait any more until all new PDFs have gone up.
+- When Drive is full, Inkove says so.
+- The version that is online and the new one work together on the same Drive (tried in both directions).
+
+Not solved: if the connection breaks while a big PDF goes up, that PDF starts again from the beginning. I could not check from here whether Google lets a web page continue an upload.
 
 ### Step 4: lighter handwriting, if it is needed
 

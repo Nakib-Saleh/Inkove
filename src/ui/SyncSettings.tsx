@@ -52,7 +52,7 @@ export function SyncSettings() {
         {s.cloud === 'off' && <button className="solid" disabled={!googleConfig() || numbers} onClick={connect}>Connect Google Drive</button>}
         {s.cloud === 'off' && trial && <button className="plain" onClick={() => { useTrialCloud(); restart(); }}>Use the test Drive on this laptop</button>}
         {s.cloud === 'signin' && <button className="solid" onClick={connect}>Sign in to Google</button>}
-        {s.cloud !== 'off' && s.cloud !== 'signin' && <button className="plain" disabled={s.cloud === 'busy'} onClick={() => void engine().then(e => e.cloudNow())}><RefreshCw size={16} strokeWidth={1.75} />Sync now</button>}
+        {s.cloud !== 'off' && s.cloud !== 'signin' && <button className="plain" disabled={s.cloud === 'busy'} onClick={() => void engine().then(e => e.cloudNow(true))}><RefreshCw size={16} strokeWidth={1.75} />Sync now</button>}
         {s.cloud !== 'off' && <button className="plain" onClick={() => void disconnect()}>Disconnect</button>}
       </div>
       {s.cloud === 'off' && numbers && <p className="quiet">Google doesn’t accept an address made of numbers. To use Google Drive here, open <a href={named}>{named}</a> instead.</p>}

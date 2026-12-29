@@ -94,7 +94,9 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     if (NEW.includes(label) && !await js(`!!${byLabel(label)}`) && await js(`!!${byLabel('New')}`)) { await click('New'); await until(byLabel(label), `"${label}" in the New menu`); }
     await until(byLabel(label), `"${label}" on screen`);
     await js(`${byLabel(label)}.scrollIntoView({ block: 'nearest' })`);   // a person would scroll to it
-    const [x, y] = await center(byLabel(label));
+    // Once it stands still: a click while the sidebar slides in would miss.
+    let [x, y] = await center(byLabel(label));
+    for (let i = 0; i < 30; i++) { await sleep(16); const [p, q] = await center(byLabel(label)) ?? [x, y]; if (p === x && q === y) break; [x, y] = [p, q]; }
     await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(60);
     if (shown && OVER.includes(label) && await js(`location.hash.startsWith('#/notebook') && !!document.querySelector('[aria-label="Hide sidebar"]')`)) { await js(`document.querySelector('[aria-label="Hide sidebar"]').click()`); await sleep(150); }
   };

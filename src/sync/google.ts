@@ -93,6 +93,6 @@ export { driveOn as signedIn } from './status';
 
 export async function signOut() {
   const refresh = get('google-refresh');
-  for (const k of ['google-refresh', 'google-access', 'cloud', 'drive-read', 'drive-account', 'drive-files']) set(k, null);
+  for (const k of ['google-refresh', 'google-access', 'cloud', 'drive-read', 'drive-again', 'drive-unused', 'drive-cleaned', 'drive-account', 'drive-files']) set(k, null);
   if (refresh) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refresh)}`, { method: 'POST' }).catch(() => {});
 }

@@ -76,8 +76,8 @@ export interface PageRec {
 
 /** An imported PDF or picture, exactly as it was. Its id is made from its contents, so the same file is stored only once. A PDF has no type. */
 export interface FileRec { id: string; name: string; data: ArrayBuffer; password?: string; type?: string }
-/** One that is about to be stored. A big one is only read where it is written. */
-export type NewFile = Omit<FileRec, 'data'> & { data: ArrayBuffer | Blob };
+/** One that is about to be stored. A big one is only read where it is written. `got`: another device gave it. */
+export type NewFile = Omit<FileRec, 'data'> & { data: ArrayBuffer | Blob; got?: true };
 /** What this device knows about a picture or a PDF. Small, so that all of them can be read at once. Ones from before version 7 of the database don't have it yet. */
 export interface StoredRec {
   id: string; name: string; type?: string; password?: string; size: number;
@@ -85,6 +85,8 @@ export interface StoredRec {
   at: 'own' | 'db' | 'away';
   /** When it came to this device, or left it. */
   came: number;
+  /** It came from another device or from Drive, and was not added here. */
+  got?: true;
   /** When something that was open here last showed it. */
   shown?: number;
   /** Someone took it off this device. It comes back when something that shows it is opened. */

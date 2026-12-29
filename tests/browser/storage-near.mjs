@@ -49,4 +49,14 @@ for (let i = 0; i < 6; i++) {
 t.ok('writing shows on the other device at once while a big PDF comes', times.filter(([, part]) => part > 0).length > 0 && times.every(([ms]) => ms < 900), JSON.stringify(times));
 for (let i = 0; i < 300 && !(done = (await size(large)).whole); i++) await sleep(100);
 t.ok('and the big PDF arrives too', done, JSON.stringify(await size(large)));
+
+/* ---------- both connect to Drive ---------- */
+// An upload takes a while. Meanwhile the iPad has the PDFs too, and looks at Drive, where they are not yet.
+const drive = set => a.js(`fetch('/fake-drive/knobs?set=${encodeURIComponent(JSON.stringify(set))}').then(r => r.json())`), pdfs = f => /^file-\w+$/.test(f);
+await drive({ hold: 4000 });
+await Promise.all([a, c].map(async x => { await x.js(`localStorage.setItem('cloud', 'trial'); location.reload()`); await sleep(300); await x.until('document.querySelector("#root > :not(.before-app)")', 'the app again', 15000); }));
+let k; for (let i = 0; i < 300 && (k = await drive({})).files.filter(f => pdfs(f.name)).length < 2; i++) await sleep(100);
+for (let i = 0; i < 4; i++) { await c.js('syncTest.round()'); await sleep(800); }
+k = await drive({ hold: 0 });
+t.ok('a PDF goes up only from the device where it was added', k.files.filter(f => pdfs(f.name)).map(f => Number(f.size)).sort((x, y) => x - y).join() === [whole, large].join() && k.log.filter(x => x[0] === 'up' && pdfs(x[1])).length === 2, JSON.stringify(k.log.filter(x => x[0] === 'up')));
 const failed = t.done([...a.errors, ...c.errors]); await stop(failed ? 1 : 0);

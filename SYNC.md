@@ -73,9 +73,18 @@ What you type and write by hand is always on every device. PDFs and pictures tak
 
 A file only leaves a device after Google Drive has said that it holds the same file, complete. So a limit needs Google Drive. Leave one device without a limit, such as your laptop. Then there are always two full copies of everything: that device and Google Drive.
 
+## What is in your Google Drive
+
+Inkove's folder there holds everything: your notes, and each PDF and picture once, however many notes use it. Syncing sends only what you changed, no matter how big your library is.
+
+When you delete a note for good, its PDFs and pictures leave Google Drive about two months later. They wait that long in case a device that was offline still needs them.
+
+If you connect a different Google account, or delete the folder while a device is still connected, that device puts everything it has into Drive again.
+
 ## When something seems stuck
 
 - **The sidebar says "Sign in to Google again".** Google has ended the sign-in, for example after you changed your password. Open Settings and press **Sign in to Google**. Nothing written meanwhile is lost: it syncs once you're signed in.
 - **Fast sync doesn't connect.** Both devices need Inkove open and on screen, on the same Wi-Fi, and connected to the same Google Drive. Finding each other takes a few seconds. An iPad stops fast sync when Inkove is in the background, and reconnects when you come back.
 - **Turning sync off.** In Settings, **Disconnect** stops Google Drive sync on that device. Your notes stay on the device. If some of your PDFs and pictures are only in Google Drive, Inkove asks first and can get them back.
+- **"Google Drive is full".** The free 15 GB are shared by Drive, Gmail and Google Photos. Make some room there, and syncing goes on by itself. Your notes stay on your devices meanwhile, and nothing leaves them.
 - **A PDF or picture doesn't come.** Without internet, it comes when you're online again. If the page says that it isn't in Google Drive yet, open Inkove on the device where you added it and leave it open for a moment.

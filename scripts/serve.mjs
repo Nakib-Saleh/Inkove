@@ -88,8 +88,10 @@ async function fakeDrive(req, res, path, url) {
   if (knobs && path === '/fake-drive/knobs') { Object.assign(knobs, JSON.parse(url.searchParams.get('set') ?? '{}')); return json(res, { ...knobs, files: [...drive.values()].map(about), log: url.searchParams.has('clear') ? log.splice(0) : log }); }
   if (knobs?.off) return res.writeHead(503).end();
   if (path === '/fake-drive/drive/v3/files' && req.method === 'GET') {
-    const q = url.searchParams.get('q') ?? '', has = q.match(/name contains '([^']*)'/)?.[1], names = [...q.matchAll(/name = '([^']*)'/g)].map(m => m[1]);
-    return json(res, { files: [...drive.values()].filter(f => names.length ? names.includes(f.name) : !has || f.name.includes(has)).map(about) });
+    const q = url.searchParams.get('q') ?? '', has = q.match(/name contains '([^']*)'/)?.[1], names = [...q.matchAll(/name = '([^']*)'/g)].map(m => m[1]), after = q.match(/modifiedTime > '([^']*)'/)?.[1];
+    const files = [...drive.values()].filter(f => names.length ? names.includes(f.name) : after ? f.modifiedTime > after : !has || f.name.includes(has)).map(about);
+    if (knobs) log.push(['list', q, files.length]);
+    return json(res, { files });
   }
   if (path === '/fake-drive/drive/v3/about') return json(res, { user: { emailAddress: 'Test Drive on the laptop' } });
   if (m && req.method === 'GET') { const f = drive.get(m[1]); return f ? give(req, res, f) : res.writeHead(404).end(); }

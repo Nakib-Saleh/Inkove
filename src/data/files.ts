@@ -20,7 +20,7 @@ async function own(id: string): Promise<File | null> {
   }
 }
 
-export interface Stored { id: string; name: string; type?: string; password?: string; size: number; at: 'own' | 'db'; blob: () => Blob; bytes: () => Promise<ArrayBuffer> }
+export interface Stored { id: string; name: string; type?: string; password?: string; size: number; at: 'own' | 'db'; /** When it came here, if another device gave it. */ got?: number; blob: () => Blob; bytes: () => Promise<ArrayBuffer> }
 /** Files that the database knows, but whose contents could not be read. They count as missing, so that they come again from another device. */
 const unreadable = new Set<string>();
 /** A stored picture or PDF. Null when it is not on this device. */
@@ -31,13 +31,13 @@ export async function storedFile(id: string): Promise<Stored | null> {
   });
   if (old) {
     const { data, ...about } = old;
-    return { ...about, size: data.byteLength, at: 'db', blob: () => new Blob([data], { type: old.type }), bytes: () => Promise.resolve(data) };
+    return { ...about, size: data.byteLength, at: 'db', got: rec?.got && rec.came, blob: () => new Blob([data], { type: old.type }), bytes: () => Promise.resolve(data) };
   }
   if (!rec || rec.at === 'away') return null;
   const f = await own(id);
   if (f?.size !== rec.size) { unreadable.add(id); return null; }
   unreadable.delete(id);
-  return { id, name: rec.name, type: rec.type, password: rec.password, size: rec.size, at: 'own', blob: () => f.slice(0, f.size, rec.type), bytes: () => f.arrayBuffer() };
+  return { id, name: rec.name, type: rec.type, password: rec.password, size: rec.size, at: 'own', got: rec.got && rec.came, blob: () => f.slice(0, f.size, rec.type), bytes: () => f.arrayBuffer() };
 }
 /** What is known about pictures and PDFs: those on this device, and those that are away. */
 export const knownFiles = () => reading(async db => {

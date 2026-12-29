@@ -115,7 +115,9 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
   peers.get(who.device)?.link.close();
   const peer: Peer = { device: who.device, name: who.name, link, live: false, desk: 0, near: null, offer, since: Date.now() };
   peers.set(who.device, peer);
-  link.onOpen = () => void hello(peer);
+  // When the connection drops in the middle of something, the next one starts with comparing again.
+  const wrong = (e: unknown) => { if (link.open) console.error(e); };
+  link.onOpen = () => void hello(peer).catch(wrong);
   link.onClose = () => {
     const s = seen.get(peer.device);
     if (s && !peer.live) s.failed++;   // never got through
@@ -124,7 +126,7 @@ function connect(link: Link, who: Seen, offer?: string): Peer {
     showPeers();
     finders.forEach(f => f.hurry());
   };
-  link.onMessage = (msg, file) => void heard(peer, msg, file).catch(console.error);
+  link.onMessage = (msg, file) => void heard(peer, msg, file).catch(wrong);
   setTimeout(() => { if (!link.open) link.close(); }, 30_000);
   return peer;
 }
@@ -143,7 +145,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
       files.again();
       // Share the Google project with a device that does not have it yet, so it can sign in too.
       const config = googleConfig();
-      if (config && !msg.google) void peer.link.send({ t: 'google', ...config });
+      if (config && !msg.google) void peer.link.send({ t: 'google', ...config }).catch(() => {});
       const metas = await allMeta(), mine = await digest(metas), theirs = msg.digest as number[], differ = new Set(mine.flatMap((h, b) => h === theirs[b] ? [] : [b])), m: unknown[] = [];
       if (differ.size) for (let i = 0; i < metas.length; i++) { const x = metas[i]; if (differ.has(bucketOf(x.k))) m.push([x.k, x.c, x.v ?? 0]); if (i % STEP === STEP - 1) await breathe(); }
       await peer.link.send({ t: 'list', b: [...differ], m });
@@ -176,7 +178,7 @@ async function heard(peer: Peer, msg: Record<string, unknown>, file?: ArrayBuffe
       }
       return;
     case 'file':
-      if (file && !await storedFile(String(msg.id)) && await saveWith([{ id: String(msg.id), name: String(msg.name || 'File'), data: file, ...(msg.type ? { type: String(msg.type) } : {}), ...(msg.password ? { password: String(msg.password) } : {}) }])) {
+      if (file && !await storedFile(String(msg.id)) && await saveWith([{ id: String(msg.id), name: String(msg.name || 'File'), data: file, got: true, ...(msg.type ? { type: String(msg.type) } : {}), ...(msg.password ? { password: String(msg.password) } : {}) }])) {
         files.drop([String(msg.id)]); cloud?.send(String(msg.id));
       }
       return;
@@ -299,8 +301,9 @@ function cloudProblem(e: unknown) {
   else { console.warn(e); setSyncStatus({ cloud: 'problem', problem: e instanceof Error ? e.message : String(e) }); }
 }
 /** Syncs with the cloud now, or right after the round that is running. */
-export function cloudNow(): Promise<void> {
+export function cloudNow(asked = false): Promise<void> {
   if (!cloud) return Promise.resolve();
+  if (asked) cloud.hurry();
   if (rounding) { again = true; return rounding; }
   return rounding = (async () => {
     do {
@@ -309,11 +312,11 @@ export function cloudNow(): Promise<void> {
       try {
         await cloud.round().finally(() => files.again());   // what was not in Drive before may be there now
         if (!space || space.unsettled) tidySoon(300);
-        setSyncStatus({ cloud: 'idle', cloudAt: Date.now(), problem: '', everything: cloud.allElsewhere });
+        setSyncStatus({ cloud: cloud.more ? 'busy' : 'idle', cloudAt: Date.now(), problem: '', everything: cloud.allElsewhere });
         try { localStorage.setItem('cloud-at', String(Date.now())); } catch { /* shown until the app closes */ }
       } catch (e) { cloudProblem(e); break; }
       lastRound = Date.now();
-    } while (again);
+    } while (cloud && (again || cloud.more));
   })().finally(() => { rounding = null; });
 }
 /** A few seconds after a change, but not more than every 20 seconds. */
@@ -338,8 +341,8 @@ export function startSync() {
   started = true;
   watchUse(); startDesk((from, wish, say) => void import('../ui/arrive').then(m => m.arrive(from, wish, say)).catch((e: unknown) => { console.error(e); say('cannot'); }));
   const begin = () => {
-    // For tests: drops the direct connections, as a Wi-Fi hiccup would.
-    if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()), Link } });
+    // For tests: drops the direct connections, as a Wi-Fi hiccup would, and does a round with the cloud.
+    if (import.meta.env.MODE !== 'production') Object.assign(window, { syncTest: { drop: () => [...peers.values()].forEach(p => p.link.close()), round: () => cloudNow(true), Link } });
     useCloud();
     useFinders();
     useLive();
@@ -354,7 +357,7 @@ export function startSync() {
       finders.forEach(f => f.hurry()); files.again();
       if (Date.now() - lastRound > 15_000) void cloudNow();
     });
-    addEventListener('online', () => { finders.forEach(f => f.hurry()); files.again(); void cloudNow(); });
+    addEventListener('online', () => { finders.forEach(f => f.hurry()); files.again(); void cloudNow(true); });
   };
   const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('inkove-sync-local');
   if (navigator.locks?.request) {
@@ -387,7 +390,7 @@ export function connectNow() {
   }
   finders.forEach(f => f.hurry(true));
   showPeers();
-  void cloudNow();
+  void cloudNow(true);
 }
 /** For tests: waits until nothing is waiting to be sent. */
 export async function settled() { for (let i = 0; i < 50 && (waiting.size || rounding); i++) await sleep(100); }

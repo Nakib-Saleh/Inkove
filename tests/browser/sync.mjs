@@ -63,7 +63,7 @@ await a.click('Undo'); t.ok('undo brings back the rough drawing on both', await 
 await a.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 300; cv.height = 200; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 300, 200); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'red.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
 await b.until(`doc.ink(doc.pages[0].id).some(i => i.rec.src)`, 'the picture on the other device', 6000);
 const src = await b.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
-for (const end = Date.now() + 6000; Date.now() < end && !(await kept(b)).some(f => f[0] === src);) await sleep(60);
+for (const end = Date.now() + 6000; Date.now() < end && !(await kept(b)).some(f => f[0] === src && f[3]);) await sleep(60);
 t.ok('a pasted picture comes across with its file', JSON.stringify(await kept(a)) === JSON.stringify(await kept(b)) && (await kept(b)).some(f => f[0] === src), JSON.stringify(await kept(b)));
 
 // Your own paper: plain until its picture has come

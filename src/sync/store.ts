@@ -66,6 +66,19 @@ export async function sent(recs: Rec[]) {
   }, true);
 }
 
+/** Marks everything here as maybe not in the cloud. What is found there after all is marked with `sent`. */
+export async function unsent() {
+  for (let from: IDBKeyRange | undefined, last: string | undefined; ; from = IDBKeyRange.lowerBound(last, true)) {
+    const ok = await save(['meta'], tx => {
+      const all = tx.objectStore('meta');
+      void all.getAll(from, STEP).then(part => { last = part.length < STEP ? undefined : part[part.length - 1].k; for (const m of part) if (!m.p) void all.put({ ...m, p: 1 }); });
+    }, true);
+    if (!ok) throw new Error('The storage of this device is full');
+    if (!last) return;
+    await breathe();
+  }
+}
+
 /** A short summary of everything here: devices compare it to find what differs. */
 export const BUCKETS = 64;
 const hash = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; };
