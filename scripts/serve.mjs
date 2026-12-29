@@ -126,6 +126,8 @@ const secure = createServer({ ...own, SNICallback: (servername, done) => {
     });
     return;
   }
+  // A page that tests how a device gives space back (step 0 of Plan-Storage.md). It is not part of the app.
+  if (req.method === 'GET' && path === '/space-test.html') return res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(readFileSync(join(home, 'scripts/space-test.html')));
   const file = resolve(app, `.${path === '/' ? '/index.html' : path}`), type = types[extname(file)];
   if (req.method !== 'GET' || !type || !file.startsWith(app + sep) || !existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' }).end(readFileSync(file));

@@ -21,6 +21,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | 8. Closer together | Notebook pages shown live in typed pages, side by side, full screen and back, typing in notebooks | Online, to try on the iPad: [Plan-Together.md](Plan-Together.md) |
 | Look and feel | One New button, a shelf of real covers, page icons and covers, a pen tray, paper on a desk, dark mode | Online, to try on the iPad: see below |
 | AI folders | Your AI tools (Claude Code, Antigravity and others) read, add and change notes in Inkove folders you link to folders on the laptop; free | Online, to try on the laptop: [AI folders](#ai-folders) |
+| Space on the iPad | All your notes are always there, while PDFs and pictures come when you need them and leave when space runs short | Being built on the branch `storage`: [Plan-Storage.md](Plan-Storage.md) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 
@@ -161,6 +162,8 @@ Two ways, used together. How to set it up is in [SYNC.md](SYNC.md).
 Every change is stored with a time, and typed pages also count their versions on each device. That tells whether one version already includes another, or whether both changed and need merging. On a direct connection only one of the two devices merges, so they always end up the same.
 
 **Known issue:** on the laptop, fast sync with the iPad connected in Chrome but not in Zen, on the same Wi-Fi. The reason isn't found yet. This Wi-Fi's router doesn't pass a connection back into its own network through the internet address, so the two devices must find each other directly, by local names that each browser makes up. Use Chrome or Edge on Windows for now.
+
+**Known issue:** when the first transfer of a PDF goes wrong, the other device never asks for it again, and the page says that its PDF is missing. The cause is known, and the fix is step 1 of [Plan-Storage.md](Plan-Storage.md).
 
 **Done when:** you can write on the iPad, continue on the laptop, edit on both while offline and lose nothing.
 

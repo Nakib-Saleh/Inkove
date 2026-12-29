@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- Step 0 of Plan-Storage.md: does the iPad get its space back when Inkove takes big files away?
+     Served by scripts/serve.mjs as /space-test.html. It is not part of the app and never goes online. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Space test</title>
+<style>
+  :root { color-scheme: light dark; --page: #fff; --ink: #2f2e2b; --quiet: #6f6c66; --edge: #e4e2dd; --soft: #f6f5f3; --go: #2272c8; }
+  @media (prefers-color-scheme: dark) { :root { --page: #1f1f1f; --ink: #e6e5e3; --quiet: #a09e99; --edge: #3a3937; --soft: #2a2a29; --go: #4b93dd; } }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: calc(40px + env(safe-area-inset-top)) 24px 60px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; }
+  .quiet { color: var(--quiet); font-size: 15px; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 22px; border: 0; border-radius: 9px; background: var(--go); color: #fff; }
+  button:disabled { opacity: .5; }
+  ul { list-style: none; margin: 22px 0; padding: 0; border-top: 1px solid var(--edge); }
+  li { display: flex; gap: 16px; justify-content: space-between; padding: 11px 2px; border-bottom: 1px solid var(--edge); }
+  li b { font-weight: 600; text-align: right; }
+  #done { background: var(--soft); border-radius: 10px; padding: 16px 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Space test</h1>
+  <p>This finds out whether your iPad gets its space back when Inkove takes big files away. It saves 200 MB of random data in a few ways, removes it again, and cleans up after itself. It takes about a minute.</p>
+  <p class="quiet">Your notes are not touched. Keep this page on the screen until it is done.</p>
+  <button id="start">Start the test</button>
+  <ul id="list" aria-live="polite"></ul>
+  <div id="done" hidden></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
+const PART = 25_000_000, PARTS = 8, ALL = PART * PARTS, mb = n => `${Math.round(n / 1e6)} MB`, now = () => performance.now();
+const line = (what, value = '…') => { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = value; li.append(what, b); $('list').append(li); return text => { b.textContent = text; }; };
+
+/** 25 MB of random data, made once: only its first bytes differ from one file to the next, so that making it doesn't count as waiting. */
+const data = new Uint8Array(PART);
+for (let at = 0; at < PART; at += 65_536) crypto.getRandomValues(data.subarray(at, Math.min(PART, at + 65_536)));
+const part = n => { data[0] = n; return data; };
+
+/* ---------- the notes database, as Inkove uses it ---------- */
+const openDb = name => new Promise((ok, fail) => { const q = indexedDB.open(name, 1); q.onupgradeneeded = () => { q.result.createObjectStore('files', { keyPath: 'id' }); q.result.createObjectStore('strokes', { keyPath: 'id' }); }; q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error); });
+const dropDb = name => new Promise(ok => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = () => ok(); q.onblocked = () => setTimeout(ok, 1500); });
+const write = (db, store, work) => new Promise((ok, fail) => { const tx = db.transaction(store, 'readwrite'); work(tx.objectStore(store)); tx.oncomplete = () => ok(); tx.onerror = tx.onabort = () => fail(tx.error); });
+
+/* ---------- files of their own, written away from the screen ---------- */
+const code = `
+const dir = navigator.storage.getDirectory().then(d => d.getDirectoryHandle('space-test', { create: true }));
+const file = async name => (await dir).getFileHandle(name, { create: true }), open = async name => (await file(name)).createSyncAccessHandle();
+const jobs = {
+  async add({ name, at, data, stream }) {
+    if (stream) { const w = await (await file(name)).createWritable({ keepExistingData: true }); await w.write({ type: 'write', position: at, data }); await w.close(); return data.byteLength; }
+    const h = await open(name); try { const n = h.write(new Uint8Array(data), { at }); await h.flush(); return n; } finally { await h.close(); }
+  },
+  async digest({ name }) { const f = await (await (await dir).getFileHandle(name)).getFile(); const t = performance.now(); const d = await crypto.subtle.digest('SHA-256', await f.arrayBuffer()); return { ms: performance.now() - t, first: new Uint8Array(d)[0] }; },
+  // Asking for far more than there is: Safari says no, and counts again what is really used.
+  async count() { const h = await open('count'); try { await h.truncate(2 ** 50); return 'taken'; } catch (e) { return e.name; } finally { await h.close(); await (await dir).removeEntry('count').catch(() => {}); } },
+};
+onmessage = async e => { try { postMessage({ n: e.data.n, out: await jobs[e.data.job](e.data) }); } catch (error) { postMessage({ n: e.data.n, error: String(error) }); } };`;
+let worker, asked = 0; const waiting = new Map();
+function ask(job, more = {}, move = []) {
+  if (!worker) { worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))); worker.onmessage = ({ data }) => { const w = waiting.get(data.n); waiting.delete(data.n); if (data.error) w.fail(new Error(data.error)); else w.ok(data.out); }; worker.onerror = e => { for (const w of waiting.values()) w.fail(new Error(e.message || 'The worker did not start')); waiting.clear(); }; }
+  return new Promise((ok, fail) => { waiting.set(++asked, { ok, fail }); worker.postMessage({ n: asked, job, ...more }, move); });
+}
+const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('space-test', { create: true });
+
+/** What this address really uses now. Safari's own number only goes up, until something makes it count again. */
+let how = '';
+async function used() {
+  const tried = [await ask('count').catch(e => String(e))];
+  try { const d = await folder(), f = await d.getFileHandle('count2', { create: true }), w = await f.createWritable(); try { await w.truncate(2 ** 50); await w.close(); tried.push('taken'); } catch (e) { tried.push(e.name); await w.abort().catch(() => {}); } await d.removeEntry('count2').catch(() => {}); } catch (e) { tried.push(String(e.name || e)); }
+  how = tried.join(', ');
+  return (await navigator.storage.estimate()).usage;
+}
+/** The space some seconds after something was removed: it can take a moment. */
+async function after(goal) { let u = await used(); for (let i = 0; i < 6 && u > goal + PART; i++) { await sleep(700); u = await used(); } return u; }
+
+/* ---------- small saves meanwhile, like the strokes of the pen ---------- */
+async function whileSaving(work) {
+  const db = await openDb('space-test-strokes'), waits = []; let on = true, n = 0;
+  const pen = (async () => { while (on) { const t = now(); await write(db, 'strokes', s => s.put({ id: `s${n++}`, pts: new Float32Array(150) })); waits.push(now() - t); await sleep(40); } })();
+  const t = now();
+  try { await work(); } finally { on = false; await pen; db.close(); await dropDb('space-test-strokes'); }
+  waits.sort((a, b) => a - b);
+  return { ms: Math.round(now() - t), saves: waits.length, typicalWait: Math.round(waits[waits.length >> 1] ?? 0), longestWait: Math.round(waits.at(-1) ?? 0) };
+}
+
+const ways = {
+  database: {
+    name: 'Inside the notes database, as now',
+    async save() { this.db = await openDb('space-test'); for (let i = 0; i < PARTS; i++) await write(this.db, 'files', s => s.put({ id: `f${i}`, data: part(i).buffer })); },
+    async remove() { for (let i = 0; i < PARTS; i++) await write(this.db, 'files', s => s.delete(`f${i}`)); },
+    async clean() { this.db?.close(); await dropDb('space-test'); },
+  },
+  own: {
+    name: 'As files of their own',
+    async save(stream = false) { for (let i = 0; i < PARTS; i++) for (let at = 0, p = part(i); at < PART; at += 5_000_000) { const data = p.slice(at, at + 5_000_000).buffer; await ask('add', { name: `f${i}`, at, data, stream }, [data]); } },
+    async remove() { const d = await folder(); for (let i = 0; i < PARTS; i++) await d.removeEntry(`f${i}`); },
+    async clean() { await (await navigator.storage.getDirectory()).removeEntry('space-test', { recursive: true }).catch(() => {}); worker?.terminate(); worker = null; },
+  },
+  stream: {
+    name: 'As files of their own, written the newer way',
+    save: () => ways.own.save(true), remove: () => ways.own.remove(), clean: () => ways.own.clean(),
+  },
+  cache: {
+    name: 'In the browser’s cache',
+    async save() { const c = await caches.open('space-test'); for (let i = 0; i < PARTS; i++) await c.put(`/space-test-${i}`, new Response(part(i).slice())); },
+    async remove() { const c = await caches.open('space-test'); for (let i = 0; i < PARTS; i++) await c.delete(`/space-test-${i}`); },
+    async clean() { await caches.delete('space-test'); },
+  },
+};
+
+/** Reads small pieces out of a big file, as the PDF reader will do, and checks that they are right. */
+async function pieces() {
+  const f = await (await (await folder()).getFileHandle('f2')).getFile(), p = part(2), times = []; let wrong = 0;
+  for (let i = 0; i < 40; i++) {
+    const at = Math.floor(Math.random() * (PART - 262_144)), t = now(), got = new Uint8Array(await f.slice(at, at + 262_144).arrayBuffer());
+    times.push(now() - t);
+    if (got.length !== 262_144 || got.some((v, k) => v !== p[at + k])) wrong++;
+  }
+  times.sort((a, b) => a - b);
+  return { size: f.size, typicalMs: Math.round(times[20] * 10) / 10, longestMs: Math.round(times[39] * 10) / 10, wrong, whole: await ask('digest', { name: 'f2' }) };
+}
+
+async function tell(report) {
+  try { const r = await fetch('/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) }); return r.ok; } catch { return false; }
+}
+const about = async () => ({
+  time: new Date().toISOString(), browser: navigator.userAgent, screen: `${innerWidth}x${innerHeight} @${devicePixelRatio}`, homeScreen: matchMedia('(display-mode: standalone)').matches,
+  protectedStorage: await navigator.storage?.persisted?.(), storage: await navigator.storage?.estimate?.().then(e => ({ used: e.usage, limit: e.quota, details: e.usageDetails })),
+});
+
+async function run() {
+  $('start').disabled = true; $('list').replaceChildren(); $('done').hidden = true;
+  let awake = null; try { awake = await navigator.wakeLock?.request('screen'); } catch { /* the screen may go dark */ }
+  const report = { test: 'space', ...await about(), ways: {}, errors: [] };
+  for (const w of Object.values(ways)) await w.clean().catch(() => {});
+  for (const [key, w] of Object.entries(ways)) {
+    const say = line(w.name), r = report.ways[key] = {};
+    try {
+      say('counting…'); r.before = await used();
+      say('saving 200 MB…'); r.saving = await whileSaving(() => w.save()); r.full = await used();
+      if (key === 'own' || key === 'stream') { say('reading…'); r.pieces = await pieces(); }
+      say('removing…'); const t = now(); await w.remove(); r.removedMs = Math.round(now() - t); r.removed = await after(r.before);
+      await w.clean(); r.cleaned = await after(r.before); r.counted = how;
+      r.gaveBack = Math.round((r.full - r.removed) / (r.full - r.before) * 100);
+      say(r.full - r.before < ALL / 2 ? 'could not be measured' : r.gaveBack > 80 ? 'gives the space back' : r.gaveBack < 20 ? 'keeps the space' : `gives ${r.gaveBack}% back`);
+    } catch (e) { r.error = String(e); report.errors.push(`${key}: ${e}`); say('did not work here'); await w.clean().catch(() => {}); }
+  }
+  try { awake?.release(); } catch { /* already */ }
+  try { localStorage.setItem('space-test', String(Date.now())); } catch { /* only for the check after reopening */ }
+  const sent = await tell(report), box = $('done');
+  box.hidden = false;
+  box.innerHTML = `<p><strong>Done.</strong> Everything the test saved is removed again.</p><p class="quiet" style="margin:0">${sent ? 'The result was sent to your laptop. You can close this page.' : 'The result could not be sent to your laptop. Please take a screenshot of this page.'}</p>`;
+  $('start').disabled = false; $('start').textContent = 'Run it again';
+  window.spaceTest = report;
+}
+$('start').onclick = () => void run().catch(e => { $('done').hidden = false; $('done').textContent = `The test stopped: ${e}`; $('start').disabled = false; });
+// Opened again after a test: a fresh start counts from the beginning, which checks the numbers above.
+if (localStorage.getItem('space-test')) { localStorage.removeItem('space-test'); void about().then(a => tell({ test: 'space, opened again', ...a })); }
+</script>
+</body>
+</html>
