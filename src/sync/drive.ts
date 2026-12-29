@@ -1,8 +1,9 @@
 // The few Google Drive calls that syncing needs, all inside Inkove's hidden folder.
 import { accessToken, cloudBase, SignInAgain } from './google';
 
-export interface DriveFile { id: string; name: string; modifiedTime: string; size?: string }
-const FIELDS = 'id,name,modifiedTime,size';
+/** `sha256Checksum` is made by Drive from what it has, so it tells whether a file there is right without downloading it. */
+export interface DriveFile { id: string; name: string; modifiedTime: string; size?: string; sha256Checksum?: string }
+const FIELDS = 'id,name,modifiedTime,size,sha256Checksum';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export class Drive {
@@ -21,12 +22,13 @@ export class Drive {
     }
   }
 
-  /** The files in Inkove's folder, or only those whose names start with `start`. */
-  async list(start = ''): Promise<DriveFile[]> {
+  /** The files in Inkove's folder, or only those whose names start with `start`, or those with exactly these names. */
+  async list(start = '', names: string[] = []): Promise<DriveFile[]> {
+    const find = names.length ? names.map(n => `name = '${n}'`).join(' or ') : start && `name contains '${start}'`;
     const out: DriveFile[] = [];
     let page = '';
     do {
-      const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '1000', fields: `nextPageToken,files(${FIELDS})`, ...(start && { q: `name contains '${start}'` }), ...(page && { pageToken: page }) });
+      const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '1000', fields: `nextPageToken,files(${FIELDS})`, ...(find && { q: find }), ...(page && { pageToken: page }) });
       const data = await (await this.call(`/drive/v3/files?${q}`)).json() as { files: DriveFile[]; nextPageToken?: string };
       out.push(...data.files);
       page = data.nextPageToken ?? '';
@@ -34,8 +36,12 @@ export class Drive {
     return out;
   }
   async read(id: string): Promise<ArrayBuffer> { return (await this.call(`/drive/v3/files/${id}?alt=media`)).arrayBuffer(); }
+  /** A part of a file. Gives all of it when Drive doesn't want to cut it. A part that takes minutes is given up: the connection is gone. */
+  async part(id: string, from: number, to: number): Promise<ArrayBuffer> {
+    return (await this.call(`/drive/v3/files/${id}?alt=media`, { headers: { Range: `bytes=${from}-${to - 1}` }, signal: AbortSignal.timeout(180_000) })).arrayBuffer();
+  }
   /** Adds a file. Large ones go up in one piece too, through Drive's way for big files. */
-  async create(name: string, data: Uint8Array | ArrayBuffer, type = 'application/octet-stream'): Promise<DriveFile> {
+  async create(name: string, data: Uint8Array | ArrayBuffer | Blob, type = 'application/octet-stream'): Promise<DriveFile> {
     const start = await this.call(`/upload/drive/v3/files?uploadType=resumable&fields=${FIELDS}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type },
       body: JSON.stringify({ name, parents: ['appDataFolder'], mimeType: type }),

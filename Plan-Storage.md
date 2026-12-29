@@ -95,12 +95,14 @@ Half of this works already. A notebook whose PDF is not on the device opens at t
 
 ### Step 1: big files you can count on
 
-- [ ] A device keeps asking until a file has arrived, goes on with a broken download, and shows how far it is
-- [ ] Big files move out of the notes database into files of their own, one at a time, and each new copy is checked before the old one goes
-- [ ] PDFs are read in pieces. In a trial with a 151 MB PDF, showing two of its pages took 41 MB instead of all 151, and the first page came after 0.26 s instead of 0.36 s
-- [ ] On the same Wi-Fi, a big PDF goes across in slices, so that live writing can pass it
+- [x] A device keeps asking until a file has arrived, goes on with a broken download, and shows how far it is
+- [x] New PDFs and pictures are files of their own, outside the notes database. Those already inside it stay there until they leave the device or are added again, because moving them all would take their space twice for a while
+- [x] PDFs are read in pieces. In a trial with a 151 MB PDF, showing two of its pages took 41 MB instead of all 151, and the first page came after 0.26 s instead of 0.36 s
+- [x] On the same Wi-Fi, a big PDF goes across in slices, so that live writing can pass it
 
 **Done when:** all three cases in problem 1 end with the PDF on both devices. This step is worth doing even without the others.
+
+**Built on 30 December, on the branch.** All three cases end with the PDF on both devices (`tests/browser/storage.mjs` and `storage-near.mjs`, in Chrome), also when the app is closed half way. While a PDF of 92 MB came over a direct connection, writing still showed on the other device within 0.9 seconds.
 
 ### Step 2: the limit, Keep and Remove
 

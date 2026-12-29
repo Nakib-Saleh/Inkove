@@ -4,7 +4,8 @@ import { makeBackup, restoreBackup } from '../src/data/backup';
 import { boxesOf, database, pagesOf, save, saved } from '../src/data/db';
 import { allItems, create, destroy, duplicate, loadLibrary } from '../src/data/library';
 import { newId, type BoxRec, type StickerRec } from '../src/data/types';
-import { apply, collect, usedFiles, type Rec } from '../src/sync/store';
+import { usedFiles } from '../src/data/files';
+import { apply, collect, type Rec } from '../src/sync/store';
 import { referenced } from '../src/sync/cloud';
 
 const box = (page: string): BoxRec => ({ id: newId(), page, order: 1, x: 40, y: 60, w: 300, h: 24, text: 'Heading', files: ['pic-box'], doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Heading' }] }] } });

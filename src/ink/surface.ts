@@ -146,7 +146,10 @@ export class Surface {
   private wheelTimer = 0;
   private selected: { page: string; inks: Ink[]; box: Box } | null = null;
   private lifted: Set<Ink> | null = null;          // selected ink while it is being dragged
-  private slides = new Slides(() => { this.quietSince = 0; this.schedule(); });
+  private slides = new Slides(() => { this.quietSince = 0; this.schedule(); }, ({ slide }) => {   // its PDF was not here before
+    for (const v of this.views) if (v.page.slide?.file === slide.file && v.page.slide.page === slide.page) v.version++;
+    this.detailDue = true;
+  });
   private wants: Want[] = [];                      // slide pictures still to be made
   private crops: Want[] = [];                      // the ones the sharp canvas is waiting for, ready or not
   private texts = new Map<string, PageText | 'reading'>();

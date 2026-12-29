@@ -6,6 +6,7 @@ import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view
 import { pictureUrl } from '../data/docs';
 import { getItem, inTrash, onLibrary } from '../data/library';
 import { windowOf } from '../data/window-id';
+import { onRemote } from '../sync/events';
 import { DiagramView, isDiagram } from './diagram-view';
 import { schema } from './schema';
 import { WindowNode, type Windows } from './window-node';
@@ -150,7 +151,12 @@ class Picture implements NodeView {
   dom = el('span', 'picture');
   private img = el('img');
   constructor(private node: Node) { this.img.addEventListener('error', () => this.missing()); this.img.draggable = false; this.show(); }
-  private missing() { this.dom.replaceChildren(el('span', 'gone', `Picture not found: ${(this.node.attrs.alt as string) || (this.node.attrs.src as string)}`)); }
+  private stop = onRemote(a => { if (a.files.length && !this.img.isConnected && a.files.includes((this.node.attrs.src as string).slice(5))) this.show(); });   // it came from another device
+  private missing() {
+    const { src, alt } = this.node.attrs as { src: string; alt: string };
+    this.dom.replaceChildren(el('span', 'gone', src.startsWith('file:') ? `${alt ? `${alt}: this` : 'This'} picture is not on this device yet.` : `Picture not found: ${alt || src}`));
+  }
+  destroy() { this.stop(); }
   private show() {
     const src = this.node.attrs.src as string;
     this.img.alt = this.node.attrs.alt as string;

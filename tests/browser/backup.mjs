@@ -1,5 +1,5 @@
 // Backup, trash and the dark theme.
-import { checks, open, sleep } from './chrome.mjs';
+import { checks, kept, open, sleep } from './chrome.mjs';
 import { deck } from './deck.mjs';
 const c = await open(process.argv[2]), t = checks('backup');
 const seen = text => c.js(`document.querySelector('#root').innerText.includes(${JSON.stringify(text)})`);
@@ -12,8 +12,7 @@ const ink = await c.js('doc.ink(doc.pages[0].id)[0].rec.id'); await c.js('doc.ad
 await c.js('history.back()'); await sleep(300);
 await c.pick('Import', [await deck('Lecture 3.pdf', 4)]); await c.until('window.doc?.pages[0].slide && surface.views[0].canvas', 'the slides', 15000); await sleep(300);
 await c.draw(u => [500 + 260 * u, 220 + 26 * Math.sin(u * 14)], 300); await c.js(`doc.setSpace([doc.pages[1].id], 'right')`); await sleep(400);
-const pdf = `new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('files').objectStore('files').getAll().onsuccess = async e => { q.result.close(); r(await Promise.all(e.target.result.map(async f => [f.id, f.name, f.data.byteLength, [...new Uint8Array(await crypto.subtle.digest('SHA-256', f.data))].join()].join('|')))); }; }; })`;
-const pdfBefore = JSON.stringify(await c.js(pdf));
+const filesBefore = JSON.stringify(await kept(c));
 
 // Backup, trash, restore from the file
 await c.click('Settings and backup'); await sleep(150); await c.shot('13-settings.png');
@@ -28,15 +27,15 @@ await c.click('Actions for Physics 2'); await c.click('Move to trash'); await sl
 t.ok('a folder goes to the trash', !await seen('Physics 2') || await c.js(`document.querySelectorAll('.shelf-grid .is-folder').length`) === 0);
 await c.click('Trash'); await sleep(150); await c.shot('14-trash.png');
 await c.click('Empty trash'); await sleep(100); await c.shot('15-confirm.png'); await c.click('Delete forever'); await sleep(400);
-const left = await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { const all = ['items','pages','strokes','files','thumbs','docs','texts'], x = q.result.transaction(all), o = []; for (const s of all) x.objectStore(s).count().onsuccess = e => o.push(e.target.result); x.oncomplete = () => { q.result.close(); r(o.join()); }; }; })`);
-t.ok('emptying the trash removes everything', left === '0,0,0,0,0,0,0', left);
+const left = await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { const all = ['items','pages','strokes','files','stored','thumbs','docs','texts'], x = q.result.transaction(all), o = []; for (const s of all) x.objectStore(s).count().onsuccess = e => o.push(e.target.result); x.oncomplete = () => { q.result.close(); r(o.join()); }; }; })`);
+t.ok('emptying the trash removes everything', left === '0,0,0,0,0,0,0,0' && !(await kept(c)).length, `${left} ${JSON.stringify(await kept(c))}`);
 await c.click('Settings and backup');
 await c.js(`(async () => { const b = await (await fetch(window.saved)).blob(), d = new DataTransfer(); d.items.add(new File([b], 'x.zip')); const i = document.querySelector('input[type=file]'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(900); await c.shot('18-restored.png');
 await c.click('All notes'); await sleep(200);
 t.ok('the backup brings the notes back', await seen('Physics 2'));
 await c.js(`document.querySelector('.shelf-grid .is-folder a').click()`); await sleep(500);
 t.ok('with their names', await seen('পদার্থবিজ্ঞান Week 1'));
-t.ok('the PDF is back, byte for byte', pdfBefore.length > 50 && JSON.stringify(await c.js(pdf)) === pdfBefore);
+t.ok('the PDF is back, byte for byte', filesBefore.length > 50 && JSON.stringify(await kept(c)) === filesBefore, `${filesBefore} ${JSON.stringify(await kept(c))}`);
 await c.until(`document.querySelectorAll('.shelf-grid li:not(.is-folder) a').length === 2`, 'both notebooks in the folder'); await c.js(`[...document.querySelectorAll('.shelf-grid li:not(.is-folder) a')].find(a => a.getAttribute('aria-label') === 'Lecture 3').click()`); await c.until(`document.querySelector('.surface') && window.doc?.pages[0].slide && surface.views[0].canvas`, 'the restored slides', 9000); await sleep(300);
 t.ok('its slides are drawn, with ink and room for notes', await c.js(`doc.pages.length === 4 && doc.ink(doc.pages[0].id).length === 1 && doc.pages[1].w === 1440 && !!surface.slides.get({ slide: doc.pages[0].slide, res: surface.views[0].res })`)); await c.shot('18-restored-slides.png');
 await c.js('history.back()'); await sleep(400);

@@ -1,5 +1,5 @@
 // Your own paper: makes a picture of a page of a PDF, or of a photo, to write on.
-import { save } from '../data/db';
+import { saveWith } from '../data/files';
 import type { Size } from '../data/notebook';
 import { A4, idFor } from '../data/types';
 import { engine } from './pdf';
@@ -16,7 +16,7 @@ async function keep(canvas: HTMLCanvasElement, name: string, size: Size): Promis
   canvas.width = canvas.height = 0;
   if (!best) throw new Error('The paper could not be made.');
   const data = await best.arrayBuffer(), id = await idFor(data);
-  if (!await save(['files'], tx => { void tx.objectStore('files').put({ id, name, data, type: best.type }); })) throw new Error('The paper could not be saved.');
+  if (!await saveWith([{ id, name, data, type: best.type }])) throw new Error('The paper could not be saved.');
   return { file: id, size };
 }
 // Between about A6 and A3, whatever the file says, so that pens feel the same on it.
@@ -42,16 +42,16 @@ export async function fromPicture(file: File): Promise<OwnPaper> {
 
 /** Opens a PDF to pick a page from. `askPassword` gives null when the person gives up. */
 export async function readSheets(file: File, askPassword: (wrong: boolean) => Promise<string | null>) {
-  const [data, { read, PasswordException }] = await Promise.all([file.arrayBuffer(), engine()]);
+  const { read, PasswordException } = await engine();
   let password: string | undefined;
   for (;;) {
     try {
-      const doc = await read(data.slice(0), password).promise;
-      const draw = async (number: number, long: number) => {
+      const { doc, during } = await read({ size: file.size, read: (from, to) => file.slice(from, to).arrayBuffer() }, password);
+      const draw = (number: number, long: number) => during((async () => {
         const page = await doc.getPage(number), unit = page.getViewport({ scale: 1 }), viewport = page.getViewport({ scale: long / Math.max(unit.width, unit.height) }), { canvas } = sheet(viewport.width, viewport.height);
         await page.render({ canvas, viewport }).promise;
         return { canvas, unit };
-      };
+      })());
       return {
         pages: doc.numPages,
         small: async (number: number) => (await draw(number, 360)).canvas,

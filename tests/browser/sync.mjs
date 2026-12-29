@@ -3,7 +3,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checks, open, serve, sleep } from './chrome.mjs';
+import { checks, kept, open, serve, sleep } from './chrome.mjs';
 const server = await serve(8466, { signal: true }), t = checks('sync');
 const a = await open(server.url), b = await open(server.url);
 const fail = async e => { console.log(e.stack); t.done([...a.errors, ...b.errors]); await Promise.all([a.close(), b.close()]); server.stop(); process.exit(1); };
@@ -63,8 +63,8 @@ await a.click('Undo'); t.ok('undo brings back the rough drawing on both', await 
 await a.js(`(async () => { const cv = document.createElement('canvas'); cv.width = 300; cv.height = 200; const x = cv.getContext('2d'); x.fillStyle = '#e00000'; x.fillRect(0, 0, 300, 200); const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'red.png', { type: 'image/png' }); const d = new DataTransfer(); d.items.add(f); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
 await b.until(`doc.ink(doc.pages[0].id).some(i => i.rec.src)`, 'the picture on the other device', 6000);
 const src = await b.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
-await b.until(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('files').objectStore('files').getKey(${JSON.stringify(src)}).onsuccess = e => { q.result.close(); r(!!e.target.result); }; }; })`, 'the picture file', 6000);
-t.ok('a pasted picture comes across with its file', true);
+for (const end = Date.now() + 6000; Date.now() < end && !(await kept(b)).some(f => f[0] === src);) await sleep(60);
+t.ok('a pasted picture comes across with its file', JSON.stringify(await kept(a)) === JSON.stringify(await kept(b)) && (await kept(b)).some(f => f[0] === src), JSON.stringify(await kept(b)));
 
 // Your own paper: plain until its picture has come
 const planner = join(mkdtempSync(join(tmpdir(), 'inkove-sync-')), 'planner.png');

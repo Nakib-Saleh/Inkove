@@ -1,7 +1,7 @@
 // Everything is stored on the device, one record per folder, page and stroke. Saving a stroke
 // writes only that stroke, so a full notebook saves as fast as an empty one.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
-import type { BoxRec, DocRec, FileRec, Item, PageRec, StickerRec, StrokeRec, TextRec, ThumbRec } from './types';
+import type { BoxRec, DocRec, FileRec, Item, PageRec, StickerRec, StoredRec, StrokeRec, TextRec, ThumbRec } from './types';
 import { device, tick } from '../sync/clock';
 
 /**
@@ -23,17 +23,19 @@ export interface Base { id: string; list: { v: Versions; doc: DocRec['doc']; jot
 interface Schema extends DBSchema {
   items: { key: string; value: Item };
   pages: { key: string; value: PageRec; indexes: { notebook: string } };
-  strokes: { key: string; value: StrokeRec; indexes: { page: string } };
+  strokes: { key: string; value: StrokeRec; indexes: { page: string; src: string } };
+  /** Pictures and PDFs whose contents are in the database. `files.ts` tells where the others are. */
   files: { key: string; value: FileRec };
+  stored: { key: string; value: StoredRec };
   thumbs: { key: string; value: ThumbRec };
-  docs: { key: string; value: DocRec };
+  docs: { key: string; value: DocRec; indexes: { files: string } };
   texts: { key: string; value: TextRec };
   meta: { key: string; value: Meta; indexes: { pending: number } };
   bases: { key: string; value: Base };
-  boxes: { key: string; value: BoxRec; indexes: { page: string } };
+  boxes: { key: string; value: BoxRec; indexes: { page: string; files: string } };
   stickers: { key: string; value: StickerRec };
 }
-export type Store = 'items' | 'pages' | 'strokes' | 'files' | 'thumbs' | 'docs' | 'texts' | 'meta' | 'bases' | 'boxes' | 'stickers';
+export type Store = 'items' | 'pages' | 'strokes' | 'files' | 'stored' | 'thumbs' | 'docs' | 'texts' | 'meta' | 'bases' | 'boxes' | 'stickers';
 export type Tx = IDBPTransaction<Schema, Store[], 'readwrite'>;
 /** The kinds of records that are synced, and the short names used for them. */
 export const SYNCED = { items: 'i', pages: 'p', strokes: 's', docs: 'd', boxes: 'b', stickers: 'k' } as const;
@@ -48,7 +50,7 @@ export const otherTab = { mustClose: () => {}, isNewer: () => {} };
 /** A newer version of the app in another tab has the notes now. This tab can neither read nor save until it is reloaded. */
 export class Replaced extends Error {}
 let replaced: Replaced | undefined;
-export const database = () => replaced ? Promise.reject(replaced) : opened ??= openDB<Schema>(NAME, 6, {
+export const database = () => replaced ? Promise.reject(replaced) : opened ??= openDB<Schema>(NAME, 7, {
   async upgrade(db, old, _, tx) {
     if (old < 1) {
       db.createObjectStore('items', { keyPath: 'id' });
@@ -67,6 +69,12 @@ export const database = () => replaced ? Promise.reject(replaced) : opened ??= o
     if (old < 6) {   // typed text on notebook pages, and stickers. Made before the next step, which looks at every store
       db.createObjectStore('boxes', { keyPath: 'id' }).createIndex('page', 'page');
       db.createObjectStore('stickers', { keyPath: 'id' });
+    }
+    if (old < 7) {   // big files outside of the database. The indexes find what shows a file, without looking at every stroke
+      db.createObjectStore('stored', { keyPath: 'id' });
+      tx.objectStore('strokes').createIndex('src', 'src');
+      tx.objectStore('docs').createIndex('files', 'files', { multiEntry: true });
+      tx.objectStore('boxes').createIndex('files', 'files', { multiEntry: true });
     }
     if (old < 5) {
       db.createObjectStore('meta', { keyPath: 'k' }).createIndex('pending', 'p');

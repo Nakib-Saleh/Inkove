@@ -74,8 +74,18 @@ export interface PageRec {
   sheet?: number;
 }
 
-/** An imported PDF or picture, exactly as it was. Its id is made from its contents, so the same file is stored only once. */
+/** An imported PDF or picture, exactly as it was. Its id is made from its contents, so the same file is stored only once. A PDF has no type. */
 export interface FileRec { id: string; name: string; data: ArrayBuffer; password?: string; type?: string }
+/** One that is about to be stored. A big one is only read where it is written. */
+export type NewFile = Omit<FileRec, 'data'> & { data: ArrayBuffer | Blob };
+/** What this device knows about a picture or a PDF. Small, so that all of them can be read at once. Ones from before version 7 of the database don't have it yet. */
+export interface StoredRec {
+  id: string; name: string; type?: string; password?: string; size: number;
+  /** Where its contents are: a file of its own, or the database. */
+  at: 'own' | 'db';
+  /** When it came to this device. */
+  came: number;
+}
 /** A small JPEG of a slide. It can always be made again. */
 export interface ThumbRec { id: string; data: ArrayBuffer }
 

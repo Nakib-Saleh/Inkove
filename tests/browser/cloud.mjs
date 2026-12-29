@@ -1,6 +1,6 @@
 // Slow sync through Drive, for devices that are apart, and finding each other through Drive.
 // The trial server stands in for Google Drive.
-import { checks, open, serve, sleep } from './chrome.mjs';
+import { checks, kept, open, serve, sleep } from './chrome.mjs';
 const server = await serve(8468, { signal: true }), t = checks('cloud');
 const a = await open(server.url), c = await open(server.url);
 const fail = async e => { console.log(e.stack); t.done([...a.errors, ...c.errors]); await Promise.all([a.close(), c.close()]); server.stop(); process.exit(1); };
@@ -32,7 +32,8 @@ t.ok('a device that joins gets the whole library', true);
 const book = await a.js(`[...document.querySelectorAll('.tree a')].find(x => x.textContent.includes('Chemistry')).getAttribute('href')`);
 await c.js(`location.hash = ${JSON.stringify(book)}`); await c.until(`window.doc && doc.ink(doc.pages[0].id)?.length === 2`, 'the notebook with its ink', 5000);
 const src = await c.js(`doc.ink(doc.pages[0].id).find(i => i.rec.src).rec.src`);
-t.ok('with its ink and the pasted picture', await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { q.result.transaction('files').objectStore('files').getKey(${JSON.stringify(src)}).onsuccess = e => { q.result.close(); r(!!e.target.result); }; }; })`));
+for (const end = Date.now() + 6000; Date.now() < end && !(await kept(c)).some(f => f[0] === src);) await sleep(60);   // it follows a moment after the notebook
+t.ok('with its ink and the pasted picture', JSON.stringify(await kept(c)) === JSON.stringify(await kept(a)), JSON.stringify(await kept(c)));
 await c.js(`location.hash = '#/page/${pageId}'`); await c.until(`window.page?.id === '${pageId}'`, 'the page');
 t.ok('and its typed pages', await c.js('page.view.state.doc.textContent') === 'Acids and bases.Salts.');
 

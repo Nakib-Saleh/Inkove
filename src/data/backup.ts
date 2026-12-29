@@ -5,6 +5,7 @@ import { boxesOf, coverFile, database, filesOfStrokes, pagesOf, save, saved, str
 import { docFrom, jotsFrom, recordFor, textFor, toJson } from './docs';
 import { allItems, loadLibrary } from './library';
 import { movedStrokes, relink } from './links';
+import { saveWith, storedFile } from './files';
 import { newId, type BoxRec, type DocRec, type FileRec, type Item, type PageRec, type StickerRec, type StrokeRec } from './types';
 
 // Backups made before the app was renamed say Interleaf. They still open.
@@ -15,6 +16,8 @@ type PlainSticker = Omit<StickerRec, 'strokes'> & { strokes: PlainStroke[] }
 
 const plain = ({ page: _, pts, ...rest }: StrokeRec): PlainStroke => ({ ...rest, pts: Array.from(pts, v => Math.round(v * 1000) / 1000) });
 
+/** How much of a big file is in memory at once. */
+const PIECE = 4 << 20;
 const placeOf = (id: string, picture: boolean) => picture ? `pictures/${id}` : `pdf/${id}.pdf`;
 
 export async function makeBackup(): Promise<Blob> {
@@ -25,10 +28,7 @@ export async function makeBackup(): Promise<Blob> {
   let parts: Uint8Array<ArrayBuffer>[] = [], problem: Error | null = null;
   const blobs: Blob[] = [], seal = () => { if (parts.length) blobs.push(new Blob(parts)); parts = []; };
   const zip = new Zip((error, part) => { if (error) problem = error; else parts.push(part as Uint8Array<ArrayBuffer>); });
-  const add = (name: string, data: Uint8Array, squeeze = true) => {
-    const entry = squeeze ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
-    zip.add(entry); entry.push(data, true);
-  };
+  const add = (name: string, data: Uint8Array) => { const entry = new ZipDeflate(name, { level: 6 }); zip.add(entry); entry.push(data, true); };
   const pictures = new Set<string>(), boxes: BoxRec[] = [], stickers = await db.getAll('stickers');
   for (const s of stickers) filesOfStrokes(s.strokes).forEach(f => pictures.add(f));
   for (const i of items) coverFile(i).forEach(f => pictures.add(f));
@@ -49,12 +49,12 @@ export async function makeBackup(): Promise<Blob> {
     if (i % 20 === 19) { seal(); await new Promise(r => setTimeout(r)); }   // let the screen update
   }
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
-    const rec = await db.get('files', id);
-    if (!rec) continue;
-    const { data, ...about } = rec;
-    files.push(about);
-    add(placeOf(id, pictures.has(id)), new Uint8Array(data), false);
-    seal();
+    const f = await storedFile(id);
+    if (!f) continue;
+    files.push({ id, name: f.name, ...(f.type && { type: f.type }), ...(f.password !== undefined && { password: f.password }) });
+    const entry = new ZipPassThrough(placeOf(id, pictures.has(id))), data = f.blob();
+    zip.add(entry);
+    for (let at = 0; at < f.size; at += PIECE) { entry.push(new Uint8Array(await data.slice(at, at + PIECE).arrayBuffer()), at + PIECE >= f.size); seal(); }
   }
   const head: Contents = { format: FORMAT, version: VERSION, made: new Date().toISOString(), items, pages, files, boxes, stickers: stickers.map(s => ({ ...s, strokes: s.strokes.map(plain) })) };
   add('library.json', strToU8(JSON.stringify(head, null, 1)));
@@ -66,18 +66,17 @@ export async function makeBackup(): Promise<Blob> {
 /** Lists the files in a .zip. Each is read only when asked for, so large backups do not fill the memory. */
 async function readZip(zip: Blob) {
   const view = async (from: number, to: number) => new DataView(await zip.slice(from, to).arrayBuffer());
-  const start = Math.max(0, zip.size - 65_557), tail = await view(start, zip.size), out = new Map<string, () => Promise<Uint8Array>>();
+  const start = Math.max(0, zip.size - 65_557), tail = await view(start, zip.size), out = new Map<string, { (): Promise<Uint8Array>; blob: () => Promise<Blob> }>();
   let end = tail.byteLength - 22;
   while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
   if (end < 0) throw new Error('No list of files');
   const size = tail.getUint32(end + 12, true), at = tail.getUint32(end + 16, true), list = await view(at, at + size);
   for (let i = 0; i + 46 <= list.byteLength && list.getUint32(i, true) === 0x02014b50; ) {
     const method = list.getUint16(i + 10, true), packed = list.getUint32(i + 20, true), full = list.getUint32(i + 24, true), name = list.getUint16(i + 28, true), offset = list.getUint32(i + 42, true);
-    out.set(strFromU8(new Uint8Array(list.buffer, i + 46, name)), async () => {
-      const local = await view(offset, offset + 30), from = offset + 30 + local.getUint16(26, true) + local.getUint16(28, true);
-      const data = new Uint8Array(await zip.slice(from, from + packed).arrayBuffer());
-      return method ? inflateSync(data, { out: new Uint8Array(full) }) : data;
-    });
+    const raw = async () => { const local = await view(offset, offset + 30), from = offset + 30 + local.getUint16(26, true) + local.getUint16(28, true); return zip.slice(from, from + packed); };
+    const read = async () => { const data = new Uint8Array(await (await raw()).arrayBuffer()); return method ? inflateSync(data, { out: new Uint8Array(full) }) : data; };
+    // PDFs and pictures are in the .zip as they are, so a big one never has to be in memory as a whole.
+    out.set(strFromU8(new Uint8Array(list.buffer, i + 46, name)), Object.assign(read, { blob: async () => method ? new Blob([await read() as Uint8Array<ArrayBuffer>]) : raw() }));
     i += 46 + name + list.getUint16(i + 30, true) + list.getUint16(i + 32, true);
   }
   return out;
@@ -198,9 +197,8 @@ export async function restoreBackup(file: Blob): Promise<Restored> {
   const about = new Map(head.files?.map(f => [f.id, f]));
   for (const id of new Set([...pages.flatMap(p => p.slide?.file ?? []), ...pictures])) {
     const f = files.get(placeOf(id, pictures.has(id)));
-    if (!f || await db.getKey('files', id)) continue;
-    const rec: FileRec = { name: 'PDF', ...about.get(id), id, data: (await f()).slice().buffer as ArrayBuffer };
-    if (!await save(['files'], tx => { void tx.objectStore('files').put(rec); })) throw new Error('The backup could not be saved on this device. Nothing was changed.');
+    if (!f || await storedFile(id)) continue;
+    if (!await saveWith([{ name: 'PDF', ...about.get(id), id, data: await f.blob() }])) throw new Error('The backup could not be saved on this device. Nothing was changed.');
   }
   const ok = await save(['items', 'pages', 'strokes', 'docs', 'texts', 'boxes', 'stickers'], tx => {
     for (const b of boxes) void tx.objectStore('boxes').put(b);

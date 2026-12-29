@@ -10,6 +10,7 @@ import { Ink } from '../ink/ink';
 import { typedInk } from '../ink/typed';
 import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
+import { onRemote } from '../sync/events';
 
 /** Calls `draw` when the element first comes near the screen. */
 function whenSeen(el: Element, draw: () => void) {
@@ -34,7 +35,7 @@ export function Cover({ notebook, changed, onPages }: { notebook: string; change
       const pages = await pagesOf(notebook), [page] = pages;
       if (!gone) told.current?.(pages.length);
       if (!page) return;
-      own = page.paper.file;
+      own = page.slide?.file ?? page.paper.file;
       const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), picture = page.slide ? await thumbOf(page.slide, () => !gone) : null;
       await allReady(page, recs);
       const typed = await typedOn(page, (await boxesOf(page.id)).map(typedInk));
@@ -45,8 +46,8 @@ export function Cover({ notebook, changed, onPages }: { notebook: string; change
       }
       picture?.close();
     };
-    const stop = whenSeen(ref.current!, () => void draw()), stopPictures = onPictures(ids => { if (own && ids?.includes(own)) void draw(); });
-    return () => { gone = true; stop(); stopPictures(); };
+    const stop = whenSeen(ref.current!, () => void draw()), stopFiles = onRemote(a => { if (own && a.files.includes(own)) void draw(); });   // its PDF, or the picture of its paper, came from another device
+    return () => { gone = true; stop(); stopFiles(); };
   }, [notebook, changed]);
   // The size of an A4 page until it is drawn, so that the shelf does not jump.
   return <canvas ref={ref} className="cover" width={134} height={190} aria-hidden="true" />;
@@ -137,8 +138,8 @@ export function PageThumb({ doc, page }: { doc: Notebook; page: PageRec }) {
     const changed = (c: { page: string }) => { if (c.page === page.id && seen) { clearTimeout(timer); timer = window.setTimeout(() => void draw(), 300); } };
     const text = (pages: Set<string>) => { if (pages.has(page.id)) changed({ page: page.id }); };
     doc.onInk.add(changed); doc.onTyped.add(text);
-    const stopPictures = onPictures(ids => { if (seen && page.paper.file && ids?.includes(page.paper.file)) void draw(); });
-    return () => { gone = true; clearTimeout(timer); stop(); stopPictures(); doc.onInk.delete(changed); doc.onTyped.delete(text); };
+    const stopFiles = onRemote(a => { if (seen && a.files.includes(page.slide?.file ?? page.paper.file ?? '')) void draw(); });
+    return () => { gone = true; clearTimeout(timer); stop(); stopFiles(); doc.onInk.delete(changed); doc.onTyped.delete(text); };
   }, [doc, page]);
   return <canvas ref={ref} aria-hidden="true" style={{ background: PAPER[page.paper.color].page, aspectRatio: `${page.w} / ${thumbHeight(page)}` }} />;
 }

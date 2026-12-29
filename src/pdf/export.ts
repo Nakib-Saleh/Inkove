@@ -2,9 +2,10 @@
 // be selected and searched, and ink is written as shapes, so it stays sharp at any zoom.
 import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { database, pagesOf, strokesOf } from '../data/db';
+import { pagesOf, strokesOf } from '../data/db';
+import { storedFile } from '../data/files';
 import { getItem } from '../data/library';
-import { sheetOf, type FileRec, type PageRec, type Paper, type StrokeRec } from '../data/types';
+import { sheetOf, type PageRec, type Paper, type StrokeRec } from '../data/types';
 import { EDGE, fillPath, gapOf, layered, ownBox, PAPER, rulesOf, shownColor, tintOf } from '../ink/draw';
 import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
@@ -101,7 +102,7 @@ function inkShapes(inks: Ink[], page: PageRec, area: Box, grain: Set<number>) {
 export interface Exported { file: Blob; pictures: number; tape: number }
 /** Makes the PDF, with the tape or with what is under it. */
 export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal, withTape = true): Promise<Exported> {
-  const pages = await pagesOf(notebook), db = await database(), { Util } = await engine();
+  const pages = await pagesOf(notebook), { Util } = await engine();
   const out = await PDFDocument.create(), { context } = out;
   out.setTitle(getItem(notebook)?.title || 'Untitled'); out.setCreator('Inkove'); out.setProducer('Inkove');
   const looks: [string, PDFRef][] = [
@@ -117,10 +118,10 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     const mine = pages.filter(p => p.slide?.file === file);
     const once = mine.filter(p => { const k = `${file}:${p.slide!.page}`, fresh = !seen.has(k); seen.add(k); return fresh; }), again = mine.filter(p => !once.includes(p));
     try {
-      const rec = await db.get('files', file);
-      if (!rec) continue;
+      const stored = await storedFile(file);
+      if (!stored) continue;
       // The empty password opens files that anyone may read but that forbid changes.
-      const source = await PDFDocument.load(rec.data, { password: rec.password ?? '', updateMetadata: false });
+      const source = await PDFDocument.load(await stored.bytes(), { password: stored.password ?? '', updateMetadata: false });
       if (await withPdf(file, doc => doc.getPermissions())) await sameSteps(source, file, once.map(p => p.slide!.page));
       for (const group of [once, ...again.map(p => [p])]) (await out.copyPages(source, group.map(p => p.slide!.page - 1))).forEach((copy, i) => copies.set(group[i].id, copy));
     } catch (error) { console.warn('Adding slides as pictures instead:', error); }
@@ -132,8 +133,8 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     if (!embedded.has(id)) {
       let image: PDFImage | null = null;
       try {
-        const rec = await db.get('files', id);
-        if (rec) image = rec.type === 'image/jpeg' ? await out.embedJpg(rec.data) : rec.type === 'image/png' ? await out.embedPng(rec.data) : await out.embedPng(await asPng(rec));
+        const f = await storedFile(id);
+        if (f) image = f.type === 'image/jpeg' ? await out.embedJpg(await f.bytes()) : f.type === 'image/png' ? await out.embedPng(await f.bytes()) : await out.embedPng(await asPng(f.blob()));
       } catch (error) { console.warn('A picture could not be added:', error); }
       embedded.set(id, image);
     }
@@ -221,7 +222,7 @@ function picture({ slide }: PageRec) {
 
 /** Unlocking a few unusual files gives empty pages and no error, so the result is compared with the original. */
 async function sameSteps(unlocked: PDFDocument, file: string, pages: number[]) {
-  const { read } = await engine(), copy = await read((await unlocked.save()).slice().buffer).promise;
+  const { read } = await engine(), { doc: copy } = await read((await unlocked.save()).slice().buffer);
   const steps = async (doc: PDFDocumentProxy, page: number) => (await (await doc.getPage(page)).getOperatorList()).fnArray.length;
   try {
     for (const page of pages) if (await steps(copy, page) !== await withPdf(file, doc => steps(doc, page))) throw new Error(`Page ${page} was not unlocked correctly.`);
@@ -229,8 +230,8 @@ async function sameSteps(unlocked: PDFDocument, file: string, pages: number[]) {
 }
 
 /** A picture in another format, as PNG. */
-async function asPng(rec: FileRec) {
-  const bitmap = await createImageBitmap(new Blob([rec.data], { type: rec.type })), c = document.createElement('canvas');
+async function asPng(picture: Blob) {
+  const bitmap = await createImageBitmap(picture), c = document.createElement('canvas');
   c.width = bitmap.width; c.height = bitmap.height;
   c.getContext('2d')!.drawImage(bitmap, 0, 0); bitmap.close();
   const png = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));

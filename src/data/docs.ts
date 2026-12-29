@@ -1,5 +1,7 @@
 // What is on typed pages: saving it, its pictures, and searching the words.
+import { needFiles } from './coming';
 import { database, queued, reading, save, stamps } from './db';
+import { saveWith, storedFile } from './files';
 import { getItem, update } from './library';
 import { linksOf } from './links';
 import { idFor, type DocJson, type DocRec, type FileRec, type Jot, type StrokeRec, type TextRec } from './types';
@@ -151,12 +153,12 @@ export async function pictureRec(file: Blob, name: string): Promise<FileRec | nu
 /** Stores a picture and gives the address to use on a page, or null if it isn't a picture. */
 export async function addPicture(file: File): Promise<string | null> {
   const rec = await pictureRec(file, file.name);
-  return rec && await save(['files'], tx => { void tx.objectStore('files').put(rec); }) ? `file:${rec.id}` : null;
+  return rec && await saveWith([rec]) ? `file:${rec.id}` : null;
 }
 const shown = new Map<string, Promise<string | null>>();
-/** An address the browser can show for a stored picture. */
+/** An address the browser can show for a stored picture. Null when it is not on this device: then it is asked for. */
 export function pictureUrl(id: string): Promise<string | null> {
   let url = shown.get(id);
-  if (!url) shown.set(id, url = database().then(db => db.get('files', id)).then(f => f ? URL.createObjectURL(new Blob([f.data], { type: f.type })) : null).then(u => { if (!u) shown.delete(id); return u; }, () => { shown.delete(id); return null; }));
+  if (!url) shown.set(id, url = storedFile(id).then(f => f && URL.createObjectURL(f.blob())).then(u => { if (!u) { shown.delete(id); needFiles([id]); } return u; }, () => { shown.delete(id); return null; }));
   return url;
 }

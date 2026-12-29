@@ -6,6 +6,7 @@
 // Inkove meanwhile, as a change from another device is. Handwriting is never lost: it can't be changed from a file.
 import { boxesOn, pagesOf, queued, reading, save, strokesOf } from '../data/db';
 import { readPage, recordFor, saveDoc, textFor, wordsOf, endingFor, filesOf } from '../data/docs';
+import { saveWith, storedFile, type Stored } from '../data/files';
 import { addNotebook, addPages, allItems, canMove, childrenOf, create, getItem, inTrash, lastInk, lastPaper, rename, restore, trash, update } from '../data/library';
 import { ownBook } from '../data/own-notebook';
 import { A4, newId, sheetOf, type BoxRec, type DocJson, type FileRec, type Item, type PageRec, type Paper, type StrokeRec } from '../data/types';
@@ -378,7 +379,7 @@ export class Mirror {
       // A picture that was there before the folder was linked stays the owner's: the page gets a copy of its own.
       if (this.get(f.path)?.role !== 'left') this.keep({ role: 'taken', path: f.path, size: f.size, time: f.time, item: owner, key: got.rec.id });
     }
-    if (recs.length) await save(['files'], tx => { for (const r of recs) void tx.objectStore('files').put(r); });
+    await saveWith(recs);
     const walk = (n: DocJson): DocJson[] => {
       const src = n.type === 'image' ? String(n.attrs?.src ?? '') : '';
       if (src.startsWith('folder:')) { const id = made.get(low(src.slice(7))); return id ? [{ ...n, attrs: { ...n.attrs, src: `file:${id}` } }] : []; }
@@ -495,7 +496,7 @@ export class Mirror {
         if (got) { strokes.push(...got.strokes); boxes.push(...got.boxes); keys.push(got.key); bottom = Math.max(bottom, got.bottom); }
       }
     }
-    if (recs.length) await save(['files'], tx => { for (const r of recs) void tx.objectStore('files').put(r); });
+    await saveWith(recs);
     const title = parsed.title || stemOf(f.path), item = await addNotebook(title, parent, paper, (tx, book) => {
       for (const pg of pages) void tx.objectStore('pages').put({ ...pg, notebook: book });
       for (const b of boxes) void tx.objectStore('boxes').put(b);
@@ -572,8 +573,7 @@ export class Mirror {
       before.push(now); goneBoxes.push(now);
     }
     if (putPages.length || putBoxes.length || goneBoxes.length || strokes.length) {
-      const ok = await save(['pages', 'boxes', 'strokes', 'files'], tx => {
-        for (const r of recs) void tx.objectStore('files').put(r);
+      const ok = await saveWith(recs, ['pages', 'boxes', 'strokes'], tx => {
         for (const pg of putPages) void tx.objectStore('pages').put(pg);
         for (const b of putBoxes) void tx.objectStore('boxes').put(b);
         for (const b of goneBoxes) void tx.objectStore('boxes').delete(b.id);
@@ -676,12 +676,12 @@ export class Mirror {
   private async writePage(p: Pass, x: Planned, k: Known | undefined, plan: Plan, prune: Set<string>) {
     const id = x.item.id, w = (await docStamps([id])).get(id) ?? '', rec = await readPage(id), version: PageVersion = { doc: rec?.doc ?? EMPTY, jots: rec?.jots ?? [] };
     // Stored pictures: where each one is in the folder already, or else where it goes.
-    const paths = new Map<string, string>(), recs = new Map<string, FileRec>();
+    const paths = new Map<string, string>(), stored = new Map<string, Stored>();
     for (const file of filesOf(version.doc)) {
       const there = [...this.files.values()].find(f => (f.role === 'taken' || f.role === 'picture') && f.key === file && p.files.has(low(f.path)) && (!f.item || f.item === id));
       if (there) { paths.set(file, there.path); continue; }
-      const got = await reading(db => db.get('files', file));
-      if (got) { recs.set(file, got); paths.set(file, `${x.dir}picture-${file.slice(0, 8)}.${endingFor(got.type)}`); }
+      const got = await storedFile(file);
+      if (got) { stored.set(file, got); paths.set(file, `${x.dir}picture-${file.slice(0, 8)}.${endingFor(got.type)}`); }
     }
     const links = new Set<string>();
     const out = pageToFile(x.item.title, version, {
@@ -697,7 +697,7 @@ export class Mirror {
         continue;
       }
       if (known && (known.role === 'left' || known.role === 'note' || known.role === 'guide')) continue;   // a file that is not Inkove's has that name
-      const blob = pic.strokes ? await this.tools.ink(pic.strokes) : pic.win ? await this.tools.window(windowOf(pic.win)!) : pic.file ? fileBlob(recs.get(pic.file) ?? await reading(db => db.get('files', pic.file!))) : null;
+      const blob = pic.strokes ? await this.tools.ink(pic.strokes) : pic.win ? await this.tools.window(windowOf(pic.win)!) : pic.file ? (stored.get(pic.file) ?? await storedFile(pic.file))?.blob() : null;
       if (!blob) continue;
       const e = await this.disk.write(pic.path, blob);
       p.files.set(low(pic.path), e);
@@ -792,7 +792,6 @@ function keepAll(next: PageVersion, mine: PageVersion): PageVersion {
   const have = keptIn(next.doc), lost = [...keptIn(mine.doc)].filter(([key]) => !have.has(key)).map(([, b]) => b);
   return lost.length ? { ...next, doc: { ...next.doc, content: [...next.doc.content ?? [], ...lost] } } : next;
 }
-const fileBlob = (rec: FileRec | undefined) => rec ? new Blob([rec.data], { type: rec.type }) : null;
 /** What a notebook's file is written from: when it changes, the file is written again. The number goes up when the way notebook files are written changes (2: page lines say how big their pictures are). */
 const bookStamp = (title: string, pages: string[]) => hashOf(JSON.stringify([2, title, pages]));
 async function pageStamp(id: string) { return (await docStamps([id])).get(id) ?? ''; }

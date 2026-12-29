@@ -6,10 +6,14 @@
 import { gunzip, gzip, strFromU8, strToU8 } from 'fflate';
 import { device } from './clock';
 import { coverFile, filesOfPage, filesOfStrokes } from '../data/db';
+import { storedFile, usedFiles } from '../data/files';
+import type { About } from '../data/keeper';
 import type { BoxRec, PageRec, StickerRec } from '../data/types';
 import { Drive, type DriveFile } from './drive';
+import type { Place } from './files';
 import { wire } from './link';
-import { allMeta, apply, collect, hasFile, keepFile, noteSent, nothing, pendingKeys, readFile, sent, usedFiles, type Applied, type Rec } from './store';
+import { allMeta, apply, collect, noteSent, pendingKeys, sent, type Applied, type Rec } from './store';
+import { SignInAgain } from './google';
 import { liveNow } from './live';
 
 const zip = (data: Uint8Array) => new Promise<Uint8Array>((ok, fail) => gzip(data, { level: 6 }, (e, out) => e ? fail(e) : ok(out)));
@@ -20,6 +24,8 @@ const LOG = 'log-', SNAP = 'snap-', FILE = 'file-';
 const MOST = 2_000_000;   // characters of changes in one file, before it is packed
 /** Changes written at once from a file. A device nearby sends this many at a time too. */
 const PART = 300;
+/** Bigger files go up from where they are stored, without all of it in memory. */
+const AT_ONCE = 32 << 20;
 const kept = (k: string): string[] => { try { return JSON.parse(localStorage.getItem(k) ?? '[]') as string[]; } catch { return []; } };
 const keep = (k: string, v: string[]) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* read again next time */ } };
 
@@ -33,61 +39,73 @@ interface Batch { device: string; recs: Rec[] }
 /** Pictures and PDFs are stored in Drive under their id, with their name and type in a small file beside them. */
 interface FileAbout { name: string; type?: string; password?: string }
 
-export class CloudSync {
+export class CloudSync implements Place {
   private drive = new Drive();
-  private read = new Set(known() ? kept('drive-read') : []);
-  private allFilesChecked = false;
+  private seen = new Set(known() ? kept('drive-read') : []);
+  /** What is in Drive, by name, as of the last look. */
+  private names = new Map<string, DriveFile>();
+  /** Pictures and PDFs that Drive may not have yet. One leaves this list only once it is there. The first time, that is everything here. */
+  private toSend: Set<string> | null = null;
   /** Shows what came from the cloud. */
   onApplied: (a: Applied) => void = () => {};
 
   /** One round: what the other devices put there comes in, then what changed here goes up. */
   async round() {
-    let files = await this.drive.list();
+    let files = await this.look();
     files = await this.download(files);
     await this.upload(files);
+  }
+  private async look() {
+    const files = await this.drive.list();
+    this.names = new Map(files.map(f => [f.name, f]));
+    return files;
+  }
+  /** A picture or PDF came from a connected device. Drive should have it too. */
+  send(id: string) { this.toSend?.add(id); }
+
+  /* ---------- getting pictures and PDFs ---------- */
+  async about(id: string, now: boolean): Promise<About | null> {
+    const name = `${FILE}${id}`;
+    if (!this.names.has(name) && now) for (const f of await this.drive.list('', [name, `${name}.json`])) this.names.set(f.name, f);   // it may have come a moment ago
+    const f = this.names.get(name), small = this.names.get(`${name}.json`);
+    if (!f) return null;
+    const info = small ? JSON.parse(new TextDecoder().decode(await this.drive.read(small.id))) as FileAbout : { name: 'File' };
+    return { ...info, size: Number(f.size), sum: f.sha256Checksum };
+  }
+  async read(id: string, from: number, to: number) {
+    const f = this.names.get(`${FILE}${id}`);
+    if (!f) throw new Error('It is not in Drive any more');
+    return this.drive.part(f.id, from, to);
   }
   async account() { return this.drive.account(); }
 
   private async download(files: DriveFile[]): Promise<DriveFile[]> {
-    const names = new Map(files.map(f => [f.name, f]));
     // The newest summary from each device makes its older logs unnecessary.
     const newestSnap = new Map<string, string>();
     for (const f of files) if (f.name.startsWith(SNAP)) { const [, d, s] = f.name.split('-'); if (d !== device && s > (newestSnap.get(d) ?? '')) newestSnap.set(d, s); }
     const unread = files.filter(f => {
       const [kind, d, s] = f.name.split('-');
-      if (d === device || this.read.has(f.id) || !(f.name.startsWith(LOG) || f.name.startsWith(SNAP))) return false;
-      if (kind === 'log' && s < (newestSnap.get(d) ?? '') && !this.read.size) return false;   // a new device only needs the summary
+      if (d === device || this.seen.has(f.id) || !(f.name.startsWith(LOG) || f.name.startsWith(SNAP))) return false;
+      if (kind === 'log' && s < (newestSnap.get(d) ?? '') && !this.seen.size) return false;   // a new device only needs the summary
       return true;
     }).sort((a, b) => a.name.split('-')[2].localeCompare(b.name.split('-')[2]));
-    const missing = new Set<string>();
     for (const f of unread) {
       const batch = JSON.parse(strFromU8(await unzip(new Uint8Array(await this.drive.read(f.id))))) as Batch;
       // In parts, like changes from a device nearby: one long write would hold up opening pages and notebooks.
       for (let i = 0; i < batch.recs.length; i += PART) {
-        const applied = await apply(batch.recs.slice(i, i + PART), true, liveNow);
-        this.onApplied(applied);
-        applied.missing.forEach(m => missing.add(m));
+        this.onApplied(await apply(batch.recs.slice(i, i + PART), true, liveNow));
       }
-      this.read.add(f.id);
-      keep('drive-read', [...this.read]);
+      this.seen.add(f.id);
+      keep('drive-read', [...this.seen]);
     }
-    // Pictures and PDFs that pages here show but this device does not have yet.
-    const arrived: string[] = [];
-    for (const id of missing) {
-      const f = names.get(`${FILE}${id}`), about = names.get(`${FILE}${id}.json`);
-      if (!f || await hasFile(id)) continue;
-      const info = about ? JSON.parse(new TextDecoder().decode(await this.drive.read(about.id))) as FileAbout : { name: 'File' };
-      if (await keepFile({ id, ...info, data: await this.drive.read(f.id) })) arrived.push(id);
-    }
-    if (arrived.length) { const a = nothing(); a.files = arrived; this.onApplied(a); }
     // Forget files that other devices have since tidied away.
     const listed = new Set(files.map(f => f.id));
-    if ([...this.read].some(id => !listed.has(id))) { this.read = new Set([...this.read].filter(id => listed.has(id))); keep('drive-read', [...this.read]); }
-    return unread.length ? this.drive.list() : files;
+    if ([...this.seen].some(id => !listed.has(id))) { this.seen = new Set([...this.seen].filter(id => listed.has(id))); keep('drive-read', [...this.seen]); }
+    return unread.length ? this.look() : files;
   }
 
   private async upload(files: DriveFile[]) {
-    const names = new Set(files.map(f => f.name)), keys = await pendingKeys(), used = new Set<string>();
+    const keys = await pendingKeys(), send = this.toSend ??= await usedFiles();
     for (let i = 0; i < keys.length;) {
       // As many changes as fit in one file.
       let recs: Rec[] = [], size = 0;
@@ -98,22 +116,24 @@ export class CloudSync {
         size += JSON.stringify(more, wire).length;
       }
       if (!recs.length) continue;
-      for (const r of recs) referenced(r).forEach(f => used.add(f));
+      for (const r of recs) referenced(r).forEach(f => send.add(f));
       await this.drive.create(`${LOG}${device}-${stamp()}`, await zip(strToU8(JSON.stringify({ device, recs } satisfies Batch, wire))), 'application/gzip');
       await sent(recs);
       void noteSent(recs);
     }
-    // Pictures and PDFs: those of what just went up, and the first time everything here.
-    if (!this.allFilesChecked) { (await usedFiles()).forEach(f => used.add(f)); this.allFilesChecked = true; }
-    for (const id of used) {
-      if (names.has(`${FILE}${id}`)) continue;
-      const rec = await readFile(id);
-      if (!rec) continue;
-      const about: FileAbout = { name: rec.name, ...(rec.type && { type: rec.type }), ...(rec.password && { password: rec.password }) };
-      await this.drive.create(`${FILE}${id}.json`, strToU8(JSON.stringify(about)), 'application/json');
-      await this.drive.create(`${FILE}${id}`, rec.data, rec.type || 'application/octet-stream');
-      names.add(`${FILE}${id}`);
-    }
+    // Pictures and PDFs. When one can't go up now, the others still do, and the next round tries it again.
+    let failed: unknown = null;
+    for (const id of send) try {
+      const name = `${FILE}${id}`, f = this.names.has(name) ? null : await storedFile(id);
+      if (f) {
+        const about: FileAbout = { name: f.name, ...(f.type && { type: f.type }), ...(f.password && { password: f.password }) };
+        if (!this.names.has(`${name}.json`)) await this.drive.create(`${name}.json`, strToU8(JSON.stringify(about)), 'application/json');
+        const made = await this.drive.create(name, f.size > AT_ONCE ? f.blob() : await f.bytes(), f.type || 'application/octet-stream');
+        this.names.set(name, made);
+      }
+      send.delete(id);
+    } catch (error) { failed = error; if (error instanceof SignInAgain) break; }
+    if (failed) throw failed;
     // Many small logs: replace them with one summary of everything.
     const mine = files.filter(f => f.name.startsWith(`${LOG}${device}-`));
     if (mine.length > 40) await this.summarise(files);

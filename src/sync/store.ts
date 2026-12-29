@@ -3,8 +3,9 @@
 // Folders, notebook pages and strokes simply take the latest change. Typed pages count their versions
 // on each device: a version that includes this one replaces it, and two versions made apart from
 // each other are merged, so that what was written on both is kept.
-import { coverFile, database, filesOfPage, filesOfStrokes, reading, save, SYNCED, type Base, type Fields, type Meta, type Store, type Synced, type Tx, type Versions } from '../data/db';
+import { coverFile, database, filesOfPage, filesOfStrokes, save, SYNCED, reading, type Base, type Fields, type Meta, type Store, type Synced, type Tx, type Versions } from '../data/db';
 import { docWithInk, jotsWithInk, recordFor, textFor } from '../data/docs';
+import { filesHere, usedFiles } from '../data/files';
 import type { BoxRec, DocJson, Item, Jot, PageRec, StickerRec, StrokeRec } from '../data/types';
 import { device, see, tick } from './clock';
 import { mergePage, type PageVersion } from './merge';
@@ -241,7 +242,7 @@ export async function apply(recs: Rec[], merger = true, live: LiveNow = () => nu
   if (!ok || failed) throw failed ?? new Error('Changes from another device could not be saved');
   for (const i of out.items) coverFile(i).forEach(f => files.add(f));
   // Pictures and PDFs that these show and this device doesn't have yet. Only read, so nothing waits for it.
-  if (files.size) await reading(async db => { const tx = db.transaction('files'); await Promise.all([...files].map(async f => { if (!await tx.store.getKey(f)) out.missing.push(f); })); });
+  if (files.size) { const here = await filesHere(); out.missing = [...files].filter(f => !here.has(f)); }
   return out;
 }
 
@@ -253,21 +254,5 @@ function putDoc(tx: Tx, id: string, v: PageVersion, w: string, out: Applied, fil
   out.docs = out.docs.filter(d => d.id !== id).concat({ id, doc: v.doc, jots: v.jots, w });
 }
 
-/* ---------- pictures and PDFs ---------- */
-export async function hasFile(id: string) { return !!await (await database()).getKey('files', id); }
-export async function readFile(id: string) { return (await database()).get('files', id); }
-export async function keepFile(rec: { id: string; name: string; data: ArrayBuffer; type?: string; password?: string }) {
-  return save(['files'], tx => { void tx.objectStore('files').put(rec); }, true);
-}
-/** Every picture and PDF that something here shows. */
-export async function usedFiles(): Promise<Set<string>> {
-  const db = await database(), out = new Set<string>();
-  for (const p of await db.getAll('pages')) filesOfPage(p).forEach(f => out.add(f));
-  for (const b of await db.getAll('boxes')) b.files?.forEach(f => out.add(f));
-  for (const s of await db.getAll('stickers')) filesOfStrokes(s.strokes).forEach(f => out.add(f));
-  for (const d of await db.getAll('docs')) for (const f of d.files) out.add(f);
-  for (const i of await db.getAll('items')) coverFile(i).forEach(f => out.add(f));
-  const tx = db.transaction('strokes');
-  for (let at = await tx.store.openCursor(); at; at = await at.continue()) if (at.value.src) out.add(at.value.src);
-  return out;
-}
+/** Pictures and PDFs that something here shows, but that are not on this device. */
+export async function missingFiles(): Promise<string[]> { const [used, here] = await Promise.all([usedFiles(), filesHere()]); return [...used].filter(id => !here.has(id)); }

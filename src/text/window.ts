@@ -44,7 +44,7 @@ export class Hub {
   private seen: IntersectionObserver;
   readonly sized = new ResizeObserver(all => { for (const e of all) for (const v of this.views) if (v.paper === e.target) v.settle(); });
   private frame = 0;
-  readonly slides = new Slides(() => { for (const t of this.tiles.values()) if (t.near && t.soft && this.slides.get(t.view.want(t)!)) t.stale = true; this.soon(); });
+  readonly slides = new Slides(() => { for (const t of this.tiles.values()) if (t.near && t.soft && this.slides.get(t.view.want(t)!)) t.stale = true; this.soon(); }, () => { for (const t of this.tiles.values()) if (t.near && t.view.page?.slide) t.stale = true; });
   private stops: (() => void)[] = [];
 
   constructor(readonly outside: HubOutside) {

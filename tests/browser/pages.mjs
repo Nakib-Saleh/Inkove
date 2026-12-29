@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checks, open, sleep } from './chrome.mjs';
+import { checks, kept, open, sleep } from './chrome.mjs';
 const c = await open(process.argv[2]), t = checks('pages');
 process.on('uncaughtException', e => { console.log(e.message); t.done(c.errors); process.exit(1); });
 const doc = () => c.js('page.view.state.doc.toString()'), title = () => c.js(`document.querySelector('.text-title')?.value`);
@@ -65,12 +65,12 @@ const slow = await c.js(`(async () => { const v = page.view, out = []; for (let 
 t.ok('typing stays quick on a page with 600 formulas', slow < 12, `${slow.toFixed(1)} ms`);
 await c.js(`location.hash = '#/'`); await sleep(300); await c.click('Settings and backup'); await c.click('Make a backup'); await c.until(`[...document.querySelectorAll('button')].some(b => b.textContent.startsWith('Save the file'))`, 'the backup');
 await c.js(`[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Save the file')).click()`); await sleep(100); await c.click('Done');
-const all = `new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { const x = q.result.transaction(['items','docs','files']), o = []; for (const s of ['items','docs','files']) x.objectStore(s).getAll().onsuccess = e => o.push(e.target.result.map(i => s === 'files' ? [i.id, i.type, i.data.byteLength] : i)); x.oncomplete = () => { q.result.close(); r(JSON.stringify(o)); }; }; })`;
-const kept = await c.js(all);
+const all = async () => JSON.stringify([...await c.js(`new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => { const x = q.result.transaction(['items', 'docs']), o = []; for (const s of ['items', 'docs']) x.objectStore(s).getAll().onsuccess = e => o.push(e.target.result); x.oncomplete = () => { q.result.close(); r(o); }; }; })`), await kept(c)]);
+const saved = await all();
 await c.js(`(async () => { for (const l of ['Actions for week 2']) document.querySelector('[aria-label="' + l + '"]'); })()`);
 for (;;) { const label = await c.js(`document.querySelector('.tree > li .more')?.getAttribute('aria-label') ?? ''`); if (!label) break; await c.click(label); await c.click('Move to trash'); await sleep(60); }
 await c.click('Trash'); await c.click('Empty trash'); await sleep(80); await c.click('Delete forever'); await sleep(400);
-t.ok('deleting forever takes the pictures too', await c.js(all) === '[[],[],[]]', (await c.js(all)).slice(0, 300));
+t.ok('deleting forever takes the pictures too', await all() === '[[],[],[]]', (await all()).slice(0, 300));
 await c.click('Settings and backup'); await c.js(`(async () => { const b = await (await fetch(window.saved)).blob(), d = new DataTransfer(); d.items.add(new File([b], 'x.zip')); const i = document.querySelector('input[type=file]'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(900);
-t.ok('a backup brings back pages and pictures', await c.js(all) === kept);
+t.ok('a backup brings back pages and pictures', /image\//.test(saved) && await all() === saved);
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

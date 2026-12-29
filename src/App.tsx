@@ -11,7 +11,7 @@ import { Beside } from './ui/Beside';
 import { addFiles } from './ui/pdf';
 import { SearchBox } from './ui/SearchBox';
 import { Sidebar } from './ui/Sidebar';
-import { useFastSync } from './ui/SyncSettings';
+import { useFastSync } from './ui/sync-line';
 import { openTemplates, useAsking } from './ui/ask-template';
 
 const narrow = () => innerWidth < 1000;

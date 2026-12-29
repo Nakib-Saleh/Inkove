@@ -19,4 +19,8 @@ await c.click('Hide for now');
 t.ok('it can be hidden', !await seen('Add Inkove to your Home Screen'));
 await c.js('sessionStorage.clear()'); await undo(); await as(true);
 t.ok('not shown in the app from the Home Screen', await seen('Physics') && !await seen('Add Inkove to your Home Screen'));
+// Google sends the browser back with its answer in the address
+await c.js(`localStorage.setItem('google-state', 'inkove-trial'); localStorage.setItem('google-return', '#/trash'); 0`);
+await c.send('Page.navigate', { url: `${process.argv[2]}?state=inkove-trial&error=access_denied` }); await c.until(`document.body.innerText.includes('Google Drive was not connected.')`, 'what came of signing in', 9000);
+t.ok('back from Google, it says what came of it and shows the screen from before', await c.js(`location.hash === '#/trash' && !location.search`), await c.js('location.href'));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

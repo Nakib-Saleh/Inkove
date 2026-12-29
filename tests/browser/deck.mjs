@@ -1,5 +1,6 @@
 // Makes slide decks for the tests, so that no PDF files have to be kept in the project.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -50,6 +51,13 @@ export async function heavyDeck(name, slides) {
   const path = join(folder, name);
   writeFileSync(path, await doc.save());
   return path;
+}
+/** The same slides in a PDF that is this many MB bigger, as one with many photos would be. */
+export async function heavier(path, name, mb) {
+  const doc = await PDFDocument.load(readFileSync(path)), to = join(folder, name);
+  doc.context.register(doc.context.stream(randomBytes(mb << 20)));
+  writeFileSync(to, await doc.save());
+  return to;
 }
 function png(w, h, rows) {
   const part = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8); out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4); return out; };

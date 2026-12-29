@@ -1,5 +1,5 @@
 // Slides: adding them, writing on them, room for notes, blank pages between them and passwords.
-import { checks, open, sleep } from './chrome.mjs';
+import { checks, kept, open, sleep } from './chrome.mjs';
 import { deck } from './deck.mjs';
 const c = await open(process.argv[2]), t = checks('pdf');
 const seen = text => c.js(`document.body.innerText.includes(${JSON.stringify(text)})`);
@@ -59,7 +59,7 @@ t.ok('a slide can be duplicated with its ink', await c.js('doc.pages[1].slide.pa
 
 // The same file again, a locked one, and something that is no PDF
 await c.pick('Import', [file]); await c.until('doc.pages.length === 6', 'the second copy', 9000);
-t.ok('the same PDF is stored only once', await count('files') === 1 && await count('items') === 2);
+t.ok('the same PDF is stored only once', (await kept(c)).length === 1 && await count('items') === 2, JSON.stringify(await kept(c)));
 await c.pick('Import', [await deck('Locked.pdf', 2, { password: 'open sesame' })]);
 await c.until(`document.querySelector('dialog input[type=password]')`, 'the password question', 9000);
 await c.type('wrong'); await c.click('Open'); await c.until(`document.body.innerText.includes('That password did not work')`, 'a second try', 9000);
@@ -69,12 +69,12 @@ await c.pick('Import', [new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$
 t.ok('other files are refused with a reason', await seen('You can add PDFs, .md files'));
 
 // Deleting for good
-const keep = await count('files');
+const keep = (await kept(c)).length;
 await c.js(`location.hash = '#/'`); await c.until(`document.querySelector('.shelf-grid li:not(.is-folder)')`); await sleep(700); await c.shot('36-library.png');
 for (let i = 0; i < 2; i++) { await c.click('Actions for Work and energy'); await c.click('Move to trash'); await sleep(150); }
 await c.js(`location.hash = '#/trash'`); await sleep(200);
 await c.click('Delete Work and energy forever'); await c.click('Delete forever'); await sleep(400);
-t.ok('a PDF stays while another notebook uses it', keep === 2 && await count('files') === 2, await count('files'));
+t.ok('a PDF stays while another notebook uses it', keep === 2 && (await kept(c)).length === 2, JSON.stringify(await kept(c)));
 await c.click('Delete Work and energy forever'); await c.click('Delete forever'); await sleep(400);
-t.ok('and goes when the last one is deleted', await count('files') === 1, await count('files'));
+t.ok('and goes when the last one is deleted, with its contents', (await kept(c)).length === 1, JSON.stringify(await kept(c)));
 const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);

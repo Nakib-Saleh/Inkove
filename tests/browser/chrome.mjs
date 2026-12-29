@@ -124,7 +124,7 @@ export async function serve(base, { signal = false } = {}) {
   const first = base + (Number(process.env.PORT_SHIFT) || 0);   // so that two copies of the project can be tested at the same time
   // Windows keeps some ranges of ports for itself, and those can't be used. Then one further on is.
   for (const port of [first, first + 3000, first + 6000]) {
-    const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, ['scripts/serve.mjs'], { env: { ...process.env, PORT: port, REPORTS: join(tmpdir(), `inkove-reports-${port}.json`), SIGNAL: signal ? 'on' : 'off', KNOBS: 'on' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let said = '';
     p.stderr.on('data', d => { said += d; });
     if (await new Promise(done => { p.stdout.once('data', () => done(true)); p.once('exit', () => done(false)); })) { p.stderr.on('data', d => process.stderr.write(d)); return { url: `https://localhost:${port}/`, stop: () => p.kill() }; }
@@ -132,6 +132,29 @@ export async function serve(base, { signal = false } = {}) {
   }
   throw new Error('The server did not start: Windows keeps all the ports that were tried for itself.');
 }
+
+/** What a device knows about its pictures and PDFs, which of them are inside the database, and the files in its private folder with their sizes. */
+export const stored = x => x.js(`(async () => {
+  const db = await new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => r(q.result); }), get = (s, how) => new Promise(r => { db.transaction(s).objectStore(s)[how]().onsuccess = e => r(e.target.result); });
+  const all = await get('stored', 'getAll'), inside = await get('files', 'getAllKeys'), own = {};
+  db.close();
+  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) own[name] = (await file.getFile()).size;
+  return { all, inside, own };
+})()`);
+
+/** Every picture and PDF on a device, wherever its contents are: id, name, type, size and SHA-256. Contents that the database doesn't know are listed as `loose`. */
+export const kept = x => x.js(`(async () => {
+  const db = await new Promise(r => { const q = indexedDB.open('interleaf'); q.onsuccess = () => r(q.result); }), get = s => new Promise(r => { db.transaction(s).objectStore(s).getAll().onsuccess = e => r(e.target.result); });
+  const recs = await get('stored'), old = new Map((await get('files')).map(f => [f.id, f])), own = new Map(), out = [];
+  db.close();
+  for await (const [name, file] of (await (await navigator.storage.getDirectory()).getDirectoryHandle('files', { create: true })).entries()) own.set(name, await file.getFile());
+  for (const { id, name, type } of [...recs, ...[...old.values()].filter(f => !recs.some(r => r.id === f.id))]) {
+    const data = await own.get(id)?.arrayBuffer() ?? old.get(id)?.data;
+    own.delete(id);
+    out.push([id, name, type ?? '', data?.byteLength ?? -1, data ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('') : '']);
+  }
+  return [...out.sort((a, b) => a[0] < b[0] ? -1 : 1), ...[...own].map(([name, f]) => ['loose', name, f.size])];
+})()`);
 
 /** Collects checks and reports them all, instead of stopping at the first problem. */
 export function checks(name) {

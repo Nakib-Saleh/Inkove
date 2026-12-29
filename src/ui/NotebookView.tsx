@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
-import { onRemote } from '../sync/events';
 import { Copy, Ellipsis, FileText, Highlighter, ImagePlus, LayoutGrid, Redo2, Search, Undo2 } from 'lucide-react';
+import { comingNow, useComing } from '../data/coming';
 import { database } from '../data/db';
 import { addPicture } from '../data/docs';
 import { pasted } from '../ink/clipboard';
@@ -47,6 +47,7 @@ function putInPage(doc: Notebook, s: Surface) {
 const Stickers = part(() => import('./Stickers'));
 
 const PaperMenu = part(() => import('./PaperMenu'));
+const ComingBar = part(() => import('./Coming'));
 const Typing = part(() => import('./Typing'));
 /** iPadOS only opens its keyboard within a tap. So while typing still has to be loaded, a hidden field keeps the keyboard open, and what is typed already. */
 function holdKeyboard() {
@@ -62,9 +63,7 @@ const isAcross = () => localStorage.getItem('pages-across') === '1';
 /** `beside`: open beside a typed page. */
 export function NotebookView({ id, lead, beside = false }: { id: string; lead: React.ReactNode; beside?: boolean }) {
   useItems();
-  const item = getItem(id), [doc, setDoc] = useState<Notebook | null>(null), [failed, setFailed] = useState(false), [round, setRound] = useState(0);
-  // A PDF that came from another device after the notebook was opened: draw its slides now.
-  useEffect(() => onRemote(a => { if (a.files.some(f => doc?.pages.some(p => p.slide?.file === f))) setRound(r => r + 1); }), [doc]);
+  const item = getItem(id), [doc, setDoc] = useState<Notebook | null>(null), [failed, setFailed] = useState(false);
   useEffect(() => {
     let gone = false;
     setDoc(null); setFailed(false);
@@ -74,7 +73,7 @@ export function NotebookView({ id, lead, beside = false }: { id: string; lead: R
   }, [id]);
   if (!item || inTrash(item)) return <Missing />;
   if (failed) return <div className="page"><div className="empty"><p>This notebook could not be opened. Your notes are still stored on this device.</p><button className="solid" onClick={() => location.reload()}>Try again</button></div></div>;
-  return doc?.id === id ? <Open key={`${id}:${round}`} doc={doc} item={item} lead={lead} beside={beside} /> : <div className="desk"><Opening what="notebook" /></div>;
+  return doc?.id === id ? <Open key={id} doc={doc} item={item} lead={lead} beside={beside} /> : <div className="desk"><Opening what="notebook" /></div>;
 }
 
 function readPlace(id: string): { page: string; offset: number } | null {
@@ -108,6 +107,8 @@ function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: Re
   const [words] = useState(takeWords), findable = slides || doc.hasTyped;
   const undo = () => { if (!text.current?.undo()) surface.current?.reveal(doc.undo()); }, redo = () => { if (!text.current?.redo()) surface.current?.reveal(doc.redo()); };
   const reading = useReading(doc.id), [across, setAcross] = useState(isAcross);
+  useComing();
+  const away = [...new Set(doc.pages.flatMap(p => p.slide?.file ?? p.paper.file ?? []))].filter(comingNow);
   useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
   useEffect(() => {
@@ -221,6 +222,7 @@ function Open({ doc, item, lead, beside }: { doc: Notebook; item: Item; lead: Re
       {menu.element}
       <div className="desk">
         <div className="surface" ref={host} role="application" aria-label="Notebook page" />
+        {away.length > 0 && <Suspense fallback={null}><ComingBar files={away} what={slides ? 'PDF' : 'picture'} /></Suspense>}
         {/* On a narrow screen there is no room for it between the pens. */}
         {state && <div className={`where${resting ? ' rest' : ''}`}><DeskButton item={item} not={() => s().writing} />
           <button aria-label={`Page ${state.page + 1} of ${state.pages}. Open the contents`} onClick={() => { if (!s().writing) { setShelf(false); setOverview(overview === 'contents' ? null : 'contents'); } }}>{state.page + 1} of {state.pages}</button>

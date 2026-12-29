@@ -3,6 +3,7 @@ import { strToU8, zipSync, type Zippable } from 'fflate';
 import { tableOf, withDetails } from '../base/markdown';
 import { database, saved } from '../data/db';
 import { endingFor, filesOf } from '../data/docs';
+import { storedFile } from '../data/files';
 import { baseOf, childrenOf, allItems, getItem, withContents } from '../data/library';
 import { changeLinks } from '../data/links';
 import type { DocJson, DocRec, Item } from '../data/types';
@@ -42,11 +43,11 @@ export async function exportPage(item: Item): Promise<{ file: Blob; name: string
     if (page.kind === 'base') { out[path] = strToU8(`# ${page.title.trim() || 'Untitled'}\n\n${tableOf(page, childrenOf(allItems(), page.id), r => paths.has(r.id) ? encodeURI('../'.repeat(path.split('/').length - 1) + paths.get(r.id)!) : null)}`); continue; }
     const rec = await db.get('docs', page.id), up = '../'.repeat(path.split('/').length - 1);
     for (const id of rec ? filesOf(rec.doc) : []) if (!pictures.has(id)) {   // pictures placed like handwriting are in its pictures
-      const f = await db.get('files', id);
+      const f = await storedFile(id);
       if (!f) continue;
       const at = free(`images/${fileName(f.name.replace(/\.\w+$/, ''))}`, `.${endingFor(f.type)}`);
       pictures.set(id, at);
-      out[at] = [new Uint8Array(f.data), { level: 0 }];
+      out[at] = [new Uint8Array(await f.bytes()), { level: 0 }];
     }
     const link = (id: string) => { const to = paths.get(id); return to ? encodeURI(up + to) : null; };
     const page0 = rec ? schema.nodeFromJSON(rec.doc) : n.doc.create(null, n.paragraph.create());

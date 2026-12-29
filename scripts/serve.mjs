@@ -6,7 +6,7 @@ import { createSecureContext } from 'node:tls';
 import { createServer as createDoor } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,15 +69,29 @@ async function signal(req, res, path) {
 // A stand-in for the few Google Drive calls that Inkove makes, kept in memory, so the slow way of
 // syncing can be tried without a Google account.
 const drive = new Map(), uploads = new Map();
-const about = f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: String(f.data.length) });
+const about = f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime, size: String(f.data.length), sha256Checksum: f.sum ??= createHash('sha256').update(f.data).digest('hex') });
+// For tests: PDFs and pictures go up slowly (`hold`, in milliseconds), the next downloads break off half way (`cut`), every
+// piece takes a while (`slow`), nothing answers (`off`), or parts of files are not given (`whole`). `log` is what was asked.
+const knobs = process.env.KNOBS === 'on' ? { hold: 0, cut: 0, slow: 0, off: 0, whole: 0 } : null, log = [], big = name => /^file-[^.]+$/.test(name);
+const later = ms => new Promise(r => setTimeout(r, ms));
+async function give(req, res, f) {
+  const [, a, b] = req.headers.range?.match(/^bytes=(\d+)-(\d+)$/) ?? [], part = a && !knobs?.whole ? f.data.subarray(+a, +b + 1) : f.data;
+  if (knobs) log.push(['down', f.name, part.length, part === f.data ? 0 : +a]);
+  if (knobs?.slow && big(f.name)) await later(knobs.slow);
+  res.writeHead(part === f.data ? 200 : 206, { 'Content-Type': f.type, 'Content-Length': part.length });
+  if (!knobs?.cut || !big(f.name)) return res.end(part);
+  knobs.cut--; res.write(part.subarray(0, part.length >> 1)); setTimeout(() => res.destroy(), 200);
+}
 async function fakeDrive(req, res, path, url) {
   const m = path.match(/^\/fake-drive\/drive\/v3\/files\/([^/]+)$/), u = path.match(/^\/fake-drive\/upload\/drive\/v3\/files\/([^/]+)$/);
+  if (knobs && path === '/fake-drive/knobs') { Object.assign(knobs, JSON.parse(url.searchParams.get('set') ?? '{}')); return json(res, { ...knobs, files: [...drive.values()].map(about), log: url.searchParams.has('clear') ? log.splice(0) : log }); }
+  if (knobs?.off) return res.writeHead(503).end();
   if (path === '/fake-drive/drive/v3/files' && req.method === 'GET') {
-    const q = url.searchParams.get('q') ?? '', has = q.match(/name contains '([^']*)'/)?.[1];
-    return json(res, { files: [...drive.values()].filter(f => !has || f.name.includes(has)).map(about) });
+    const q = url.searchParams.get('q') ?? '', has = q.match(/name contains '([^']*)'/)?.[1], names = [...q.matchAll(/name = '([^']*)'/g)].map(m => m[1]);
+    return json(res, { files: [...drive.values()].filter(f => names.length ? names.includes(f.name) : !has || f.name.includes(has)).map(about) });
   }
   if (path === '/fake-drive/drive/v3/about') return json(res, { user: { emailAddress: 'Test Drive on the laptop' } });
-  if (m && req.method === 'GET') { const f = drive.get(m[1]); return f ? res.writeHead(200, { 'Content-Type': f.type }).end(f.data) : res.writeHead(404).end(); }
+  if (m && req.method === 'GET') { const f = drive.get(m[1]); return f ? give(req, res, f) : res.writeHead(404).end(); }
   if (m && req.method === 'DELETE') { drive.delete(m[1]); return res.writeHead(204).end(); }
   if (path === '/fake-drive/upload/drive/v3/files' && req.method === 'POST') {
     const meta = JSON.parse((await readBody(req, MAX_BODY)).toString() || '{}'), id = randomUUID();
@@ -89,14 +103,16 @@ async function fakeDrive(req, res, path, url) {
     const meta = uploads.get(session[1]);
     if (!meta) return res.writeHead(404).end();
     uploads.delete(session[1]);
+    if (knobs?.hold && big(meta.name)) await later(knobs.hold);
     const f = { id: randomUUID().replace(/-/g, ''), name: meta.name, type: meta.mimeType ?? 'application/octet-stream', data: await readBody(req, 500_000_000), modifiedTime: new Date().toISOString() };
+    if (knobs) log.push(['up', f.name, f.data.length]);
     drive.set(f.id, f);
     return json(res, about(f));
   }
   if (u && req.method === 'PATCH') {
     const f = drive.get(u[1]);
     if (!f) return res.writeHead(404).end();
-    f.data = await readBody(req, 500_000_000); f.modifiedTime = new Date(Math.max(Date.now(), Date.parse(f.modifiedTime) + 1)).toISOString();
+    f.data = await readBody(req, 500_000_000); f.sum = undefined; f.modifiedTime = new Date(Math.max(Date.now(), Date.parse(f.modifiedTime) + 1)).toISOString();
     return json(res, about(f));
   }
   res.writeHead(404).end();

@@ -6,7 +6,7 @@ import { link, useRoute } from '../route';
 import { anchorOf, IconButton, type Anchor } from './bits';
 import { holdMenu } from './hold';
 import { ItemIcon, nameOf, newItem, NewMenu, routeOf, useItemMenu } from './items';
-import { connectNow, useSyncLine } from './SyncSettings';
+import { connectNow, useSyncLine } from './sync-line';
 
 function readOpen(): string[] { try { return JSON.parse(localStorage.getItem('open') ?? '[]') as string[]; } catch { return []; } }
 
