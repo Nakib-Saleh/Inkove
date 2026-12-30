@@ -197,6 +197,10 @@ describe('what comes down', () => {
     expect(lists.slice(0, 2)).toEqual(['new', 'all']); expect(await read('other2')).toBeTruthy();
     before = (method, path) => method === 'GET' && path === '/drive/v3/files' && lists.at(-1) !== 'none' && (lists.push('none'), true) ? json({ files: [] }) : undefined;
     put(`log-other-${stamp(7)}`, packed('other', [theirs(3)])); later(20_000); await cloud.round(); expect(await read('other3')).toBeTruthy();
+    // Or when it refuses the question.
+    const was = globalThis.fetch; vi.stubGlobal('fetch', async (a: string, i?: RequestInit) => a.includes('modifiedTime+%3E') ? new Response('Invalid Value', { status: 400 }) : was(a, i));
+    before = () => {}; put(`log-other-${stamp(8)}`, packed('other', [theirs(4)])); lists = []; later(20_000); await cloud.round(); vi.stubGlobal('fetch', was);
+    expect(await read('other4')).toBeTruthy(); expect(lists).toEqual(['all', 'all']);
   });
   it('summaries from older versions of the app are read, and what is older than them too', async () => {
     put(`log-other-${stamp(-9)}`, packed('other', [theirs(1)])); put(`snap-other-${stamp(0)}-0`, packed('other', [theirs(2)])); put(`log-other-${stamp(3)}`, packed('other', [theirs(3)]));

@@ -107,13 +107,13 @@ export class CloudSync implements Place {
   /**
    * Looks at what is there. The list gets long over the years, so it asks for all of it only at first and once an hour, and
    * otherwise for what is new. The newest file it knows has to be in the answer. If it is not, that was taken away meanwhile,
-   * or Drive didn't understand, and it asks for all of it after all. True when it did.
+   * or Drive didn't take the question, and it asks for all of it after all. True when it did.
    */
   private async look(all = false): Promise<boolean> {
     let newest: DriveFile | null = null;
     for (const f of this.names.values()) if (!newest || f.modifiedTime > newest.modifiedTime) newest = f;
     if (newest && !all && Date.now() - this.listed < HOUR) {
-      const { id, modifiedTime } = newest, some = await this.drive.list('', [], Date.parse(modifiedTime) - HOUR);
+      const { id, modifiedTime } = newest, some = await this.drive.list('', [], Date.parse(modifiedTime) - HOUR).catch(() => []);
       if (some.some(f => f.id === id)) { for (const f of some) this.names.set(f.name, f); return false; }
     }
     this.names = new Map((await this.drive.list()).map(f => [f.name, f]));
