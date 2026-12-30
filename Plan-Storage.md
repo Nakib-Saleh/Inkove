@@ -2,7 +2,7 @@
 
 How Inkove can hold a large library without filling the iPad.
 
-**Status (30 December 2026):** steps 1, 2 and 3 are built on the branch `storage`, and nothing of it is online yet. Still to do before that: the test on the iPad (step 0), and trying it with the real Google Drive.
+**Status (31 December 2026):** steps 1, 2 and 3 are built on the branch `storage` and pass all tests on the laptop. Nothing of it is online yet. Before that, it has to be tried on the iPad: see [Trying it](#trying-it).
 
 ## The problem
 
@@ -144,6 +144,17 @@ Not solved: if the connection breaks while a big PDF goes up, that PDF starts ag
 - [ ] Pages you haven't touched for a while are packed, and unpacked when you open them. In a trial, the points of 1,000 strokes went from 564 KB to 59 KB, so a full page should take about a tenth of what it takes now
 
 This is the biggest change to how ink is saved. It comes last, and only if Settings shows that handwriting is what fills the iPad.
+
+## Trying it
+
+`npm run ipad` on the laptop starts the version from this branch, with a test Drive that only exists on the laptop. It has its own library, so your real notes are not touched. Open the address it shows on both devices, with Chrome or Edge on the laptop. The first time, both browsers warn about the certificate.
+
+- [ ] Step 0: open the address with `/space-test.html` at the end on the iPad, and tap Start
+- [ ] In Settings, choose "Use the test Drive on this laptop" on both. Import a big PDF on the laptop, and see it come to the iPad
+- [ ] On the iPad, choose "Remove from this iPad" in the menu of that notebook. A cloud shows on it within a minute at most
+- [ ] Open it again: the first page shows at once, a little blurry, and the pen works. The PDF follows
+
+Only the real Google Drive can show one thing: whether it also gives the fingerprints of files in Inkove's hidden folder. Its documentation promises them for files stored in Drive, but says nothing about that folder. If it doesn't give them, nothing is lost, but nothing leaves the iPad either. Settings then keeps saying "Leaving", and Inkove needs another way to check. So after it goes online, the first thing to do is to remove one notebook from the iPad and see that the cloud appears.
 
 ## Left out on purpose
 
