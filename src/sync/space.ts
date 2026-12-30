@@ -124,7 +124,9 @@ async function once(cloud: CloudSync | null, files: Fetcher) {
   await note(all);
   if (!swept) { swept = true; await sweep(new Set(byId.keys())); }
   if (cloud) try {
-    if (leave.length && !await borrowed()) { await letGo(leave.map(id => byId.get(id)!), cloud); tellHeld(heldByNotes(all)); }
+    // Someone who takes notes off this device waits for it. Drive may have got them since the last look, so it is asked about those too.
+    const going = [...leave.map(id => byId.get(id)!), ...all.filter(f => cloud.known && f.off && f.here && !f.stays && !f.safe)];
+    if (going.length && !await borrowed()) { await letGo(going, cloud); tellHeld(heldByNotes(all)); }
     await smallCopies(all, cloud);
     await cloud.sayRoom(room === null && all.every(f => f.here || !f.off) ? 'all' : String(room ?? 'most'));
   } catch (error) { console.warn('The space on this device is looked at again after the next sync:', error); return; }   // without internet, for example

@@ -88,7 +88,9 @@ class Cloud {
   has = new Map<string, number>(); asked: string[][] = []; room: string[] = []; broken = false;
   sizeOf(id: string) { return this.has.get(id) ?? 0; }
   safe(id: string, size: number) { return this.has.get(id) === size; }
-  async holds(list: { id: string; size: number }[]) { this.asked.push(list.map(f => f.id)); if (this.broken) throw new Error('Offline'); return new Set(list.flatMap(f => this.gone.has(f.id) ? [] : this.safe(f.id, f.size) ? f.id : [])); }
+  async holds(list: { id: string; size: number }[]) { this.asked.push(list.map(f => f.id)); if (this.broken) throw new Error('Offline'); return new Set(list.flatMap(f => this.gone.has(f.id) ? [] : this.safe(f.id, f.size) || this.since.get(f.id) === f.size ? f.id : [])); }
+  /** What came to Drive after the last look. */
+  since = new Map<string, number>();
   /** What Drive turns out not to have when it is asked. */
   gone = new Set<string>();
   hasCopy() { return false; } async copyOf() { return null; } async addCopy() { return false; }
@@ -200,6 +202,12 @@ describe('taking notes off this device', () => {
     await run(cloud); expect(await here(id)).toBe(true); close(); await run(cloud); expect(await here(id)).toBe(true); expect(unsettled).toBe(true);
     used(id); await noteUsed([id]); expect((await rec(id))!.off).toBe(true);   // looking at it once more doesn't change that
     await upload(cloud, [id]); await run(cloud); expect(await here(id)).toBe(false); expect(unsettled).toBe(false);
+  });
+  it('goes at once too when Drive got it after the last look', async () => {
+    const [id, other, part] = [await picture(), await picture(), await picture()], cloud = new Cloud(), b = await book([id, other, part]); cloud.since.set(id, 200_000); cloud.since.set(part, 100_000);
+    await removeHere([b.id]); cloud.known = false; await run(cloud); expect(cloud.asked).toEqual([]);   // it has not been looked at yet
+    cloud.known = true; await run(cloud); expect(await Promise.all([id, other, part].map(here))).toEqual([false, true, true]); expect(unsettled).toBe(true);
+    await upload(cloud, [other, part]); await run(cloud); expect(await Promise.all([other, part].map(here))).toEqual([false, false]); expect(unsettled).toBe(false);
   });
   it('one that is on its way does not have to come any more', async () => {
     const id = await idFor(bytes(10, 1)), b = await book([id]), dropped: string[] = []; setWork({ get: () => {}, drop: ids => dropped.push(...ids), space: () => {} });
