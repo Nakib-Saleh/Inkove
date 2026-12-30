@@ -6,7 +6,7 @@ const names = async () => (await knobs()).files.map(f => f.name), clouds = () =>
 
 t.ok('without a limit the iPad gets everything', await begin(), await holds(c));
 await home(c); t.ok('and nothing on the shelf has a cloud', await waitFor(async () => await c.js(`document.querySelectorAll('.shelf-grid .cover').length`) === 4 && !await clouds(), 5000));
-await settings(c); await c.until(`/PDFs and pictures/.test(document.querySelector('.space-parts')?.textContent ?? '')`, 'what takes the space');
+await settings(c); await c.until(`/PDFs and pictures \\d/.test(document.querySelector('.space-parts')?.textContent ?? '')`, 'what takes the space');
 const parts = await c.js(`document.querySelector('.space').textContent`);
 t.ok('Settings shows where the space goes, on this iPad', /Space on this iPad/.test(parts) && /PDFs and pictures 50\.\d MB/.test(parts) && /What takes the most/.test(parts), parts);
 await c.js(`document.querySelector('.space').scrollIntoView()`); await c.shot('space-settings.png'); await c.key('Escape');
