@@ -32,7 +32,7 @@
 .typed > * { margin: 0; }
 .typed p { margin: 0; padding: 4px 0; }
 .typed h1, .typed h2, .typed h3, .typed h4, .typed h5, .typed h6 { font-weight: 650; line-height: 1.3; letter-spacing: -.01em; padding: 0 0 4px; }
-.typed h1 { font-size: 29px; margin-top: 30px; } .typed h2 { font-size: 24px; margin-top: 26px; } .typed h3 { font-size: 20px; margin-top: 20px; }
+.typed h1 { font-size: 29px; margin-top: 30px; } .typed h1[data-title] { font-size: 64px; line-height: 1.2; } .typed h2 { font-size: 24px; margin-top: 26px; } .typed h3 { font-size: 20px; margin-top: 20px; }
 .typed h4 { font-size: 17.5px; margin-top: 16px; } .typed h5, .typed h6 { font-size: 16.5px; margin-top: 12px; }
 .typed > :first-child { margin-top: 0; }
 .typed h1 strong, .typed h2 strong, .typed h3 strong, .typed h4 strong { font-weight: inherit; }

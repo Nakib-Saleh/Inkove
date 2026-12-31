@@ -16,7 +16,8 @@ const nodes: Record<string, NodeSpec> = {
   paragraph: { content: 'inline*', group: 'block', parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0] },
   heading: {
     attrs: { level: { default: 1 } }, content: 'inline*', group: 'block', defining: true,
-    parseDOM: [1, 2, 3, 4, 5, 6].map(level => ({ tag: `h${level}`, attrs: { level } })), toDOM: n => [`h${n.attrs.level}`, 0],
+    // Level 0 is the name of a group of places on a whiteboard, with very big letters.
+    parseDOM: [{ tag: 'h1[data-title]', attrs: { level: 0 }, priority: 60 }, ...[1, 2, 3, 4, 5, 6].map(level => ({ tag: `h${level}`, attrs: { level } }))], toDOM: n => n.attrs.level ? [`h${n.attrs.level}`, 0] : ['h1', { 'data-title': '' }, 0],
   },
   blockquote: { content: 'block+', group: 'block', defining: true, parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
   code_block: {

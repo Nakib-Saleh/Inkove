@@ -2,12 +2,12 @@
 import { boxesOf, database, queued, strokesOf } from '../data/db';
 import { getItem } from '../data/library';
 import type { PageRec, ThumbRec } from '../data/types';
-import { drawGround, farTarget, farPicture, inkSteps, type FarPicture } from './board-draw';
-import { shownColor } from './draw';
+import { drawGround, inkSteps, type FarPicture } from './board-draw';
+import { shownColor, type Target } from './draw';
 import { Ink } from './ink';
 import { pictureScale } from './picture-scale';
 import { ready } from './pictures';
-import { placeFor, placesIn, wholeOf, type Place } from './places';
+import { arrange, groupsOf, placeFor, placesIn, wholeOf, type Place } from './places';
 import { hits, join, type Box } from './stroke';
 import { drawTape, isTape } from './tape';
 import { typedInk } from './typed';
@@ -17,58 +17,75 @@ import { free } from './surface';
 export const pictureId = (page: string) => `board:${page}`;
 const LONG = 1100;   // canvas pixels
 
+type Piece = NonNullable<ThumbRec['parts']>[number];
+/** `parts` says which part of the board is where on the picture. */
+export interface BoardPicture { canvas: HTMLCanvasElement; res: number; parts: Piece[]; stamp?: number }
 /** The picture that was kept, drawn on a canvas. */
-export async function savedPicture(page: string): Promise<FarPicture & { stamp?: number } | null> {
+export async function savedPicture(page: string): Promise<BoardPicture | null> {
   const rec = await (await database()).get('thumbs', pictureId(page));
   if (!rec?.area) return null;
   const img = await createImageBitmap(new Blob([rec.data], { type: 'image/png' })).catch(() => null);
   if (!img) return null;
-  const canvas = document.createElement('canvas');
+  const canvas = document.createElement('canvas'), parts = rec.parts ?? [{ area: rec.area, x: 0, y: 0, w: img.width, h: img.height }];
   canvas.width = img.width; canvas.height = img.height;
   canvas.getContext('2d')!.drawImage(img, 0, 0);
   img.close();
-  return { canvas, area: rec.area, res: canvas.width / (rec.area.x1 - rec.area.x0), stamp: rec.stamp };
+  return { canvas, res: parts[0].w / (parts[0].area.x1 - parts[0].area.x0), parts, stamp: rec.stamp };
 }
+/** Its parts, each as a picture of its own. */
+export const partsOf = ({ canvas, parts }: BoardPicture): FarPicture[] => parts.map(({ area, x, y, w, h }) => {
+  const one = document.createElement('canvas');
+  one.width = Math.max(1, Math.round(w)); one.height = Math.max(1, Math.round(h));
+  one.getContext('2d')!.drawImage(canvas, x, y, w, h, 0, 0, one.width, one.height);
+  return { canvas: one, area, res: w / (area.x1 - area.x0) };
+});
 
-async function put(book: string, page: PageRec, p: FarPicture, typed: Ink[], old: boolean) {
-  const stamp = old ? 0 : getItem(book)?.updated;
-  if (typed.length) {
-    const { pagePainter } = await import('../text/box-paint'), draw = await pagePainter(page, typed, true), t = farTarget(p);
-    t.ctx.setTransform(t.res, 0, 0, t.res, t.x, t.y); draw(t.ctx); t.ctx.setTransform(1, 0, 0, 1, 0, 0);
+/** An empty picture with room for all of these, close together. */
+function emptyPicture(boxes: Box[]): BoardPicture {
+  const areas = boxes.map(b => { const pad = Math.max(12, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 0.04); return { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }; }), sizes = areas.map(b => ({ w: b.x1 - b.x0, h: b.y1 - b.y0 }));
+  const all = arrange(boxes, sizes, sizes.reduce((n, { w, h }) => n + Math.max(w, h), 0) / sizes.length * 0.1, 200 / 148), k = Math.min(1, Math.sqrt(0.7e6 / (all.w * all.h)), LONG / Math.max(all.w, all.h)), canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(all.w * k)); canvas.height = Math.max(1, Math.round(all.h * k));
+  return { canvas, res: k, parts: areas.map((area, i) => ({ area, x: all.at[i].x * k, y: all.at[i].y * k, w: sizes[i].w * k, h: sizes[i].h * k })) };
+}
+/** Draws on every part, in the units of the board. */
+function onParts({ canvas, res, parts }: BoardPicture, draw: (t: Target, area: Box) => void) {
+  const ctx = canvas.getContext('2d')!;
+  for (const { area, x, y, w, h } of parts) {
+    const t = { ctx, res, x: x - area.x0 * res, y: y - area.y0 * res };
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ctx.setTransform(res, 0, 0, res, t.x, t.y); draw(t, area); ctx.restore();
   }
+}
+async function put(book: string, page: PageRec, p: BoardPicture, typed: Ink[], old: boolean) {
+  const stamp = old ? 0 : getItem(book)?.updated;
+  if (typed.length) { const { pagePainter } = await import('../text/box-paint'), draw = await pagePainter(page, typed, true); onParts(p, t => draw(t.ctx)); }
   const blob = await new Promise<Blob | null>(done => p.canvas.toBlob(done, 'image/png'));
   if (!blob) return;
-  const rec: ThumbRec = { id: pictureId(page.id), data: await blob.arrayBuffer(), area: p.area, stamp };
+  const rec: ThumbRec = { id: pictureId(page.id), data: await blob.arrayBuffer(), area: p.parts.map(q => q.area).reduce(join), parts: p.parts, stamp };
   await (await database()).put('thumbs', rec).catch(() => {});   // no room to keep it: it can be made again
 }
-/** Keeps a smaller copy of the coarse picture that an open board has: of `seen`, or nothing when that is empty. `old`: something is missing in it, so the shelf draws its own. */
-export function keepPicture(book: string, page: PageRec, far: FarPicture, old: boolean, seen: Box | null, typed: Ink[]) {
-  if (!seen) { void database().then(db => db.delete('thumbs', pictureId(page.id))).catch(console.error); return; }
-  const { area, res } = far, outside = seen.x0 < area.x0 || seen.y0 < area.y0 || seen.x1 > area.x1 || seen.y1 > area.y1;
-  const pad = Math.max(12, Math.max(seen.x1 - seen.x0, seen.y1 - seen.y0) * 0.04), x0 = Math.max(0, Math.floor((seen.x0 - pad - area.x0) * res)), y0 = Math.max(0, Math.floor((seen.y0 - pad - area.y0) * res));
-  const w = Math.min(far.canvas.width, Math.ceil((seen.x1 + pad - area.x0) * res)) - x0, h = Math.min(far.canvas.height, Math.ceil((seen.y1 + pad - area.y0) * res)) - y0;
-  if (w < 1 || h < 1) return;
-  const k = Math.min(1, LONG / Math.max(w, h)), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
-  canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
-  ctx.imageSmoothingQuality = 'high'; ctx.drawImage(far.canvas, x0, y0, w, h, 0, 0, canvas.width, canvas.height);
-  const at = { x0: area.x0 + x0 / res, y0: area.y0 + y0 / res, x1: area.x0 + (x0 + w) / res, y1: area.y0 + (y0 + h) / res };
-  void put(book, page, { canvas, area: at, res: canvas.width / (at.x1 - at.x0) }, typed, old || outside).catch(console.error).finally(() => free(canvas));
+/** Keeps a smaller copy of the coarse pictures that an open board has. `old`: something is missing in them, so the shelf draws its own. */
+export function keepPicture(book: string, page: PageRec, fars: FarPicture[], old: boolean, places: Place[], typed: Ink[]) {
+  if (!places.length) { void database().then(db => db.delete('thumbs', pictureId(page.id))).catch(console.error); return; }
+  const boxes = shownParts(places), p = emptyPicture(boxes);
+  onParts(p, ({ ctx }, area) => { ctx.imageSmoothingQuality = 'high'; for (const f of fars) if (hits(f.area, area)) ctx.drawImage(f.canvas, f.area.x0, f.area.y0, f.canvas.width / f.res, f.canvas.height / f.res); });
+  const all = boxes.every(b => fars.some(f => b.x0 >= f.area.x0 && b.y0 >= f.area.y0 && b.x1 <= f.area.x1 && b.y1 <= f.area.y1));
+  void put(book, page, p, typed, old || !all).catch(console.error).finally(() => free(p.canvas));
 }
+/** What the small picture of a board shows: its groups, and stray marks only when there is nothing else. */
+const shownParts = (places: Place[]) => { const real = places.filter(p => !p.stray); return groupsOf(real.length ? real : places).map(g => g.box); };
 /** What a picture of a board shows: everything, but no stray marks when those are so far away that they would make all the rest tiny. */
 export function worthSeeing(all: Ink[], found: Place[]): Box | null {
   const real = wholeOf(found), long = (b: Box) => Math.max(b.x1 - b.x0, b.y1 - b.y0), whole = all.length ? all.map(i => i.box).reduce(join) : null;
   return whole && real && long(whole) > long(real) * 2 ? real : whole ?? real;
 }
 /** Makes the picture of a board that isn't open, and keeps it. */
-export async function makePicture(book: string, page: PageRec, inks: Ink[], typed: Ink[]): Promise<FarPicture | null> {
-  const seen = worthSeeing(inks.concat(typed), placesIn(inks, typed));
-  if (!seen) return null;
-  const p = farPicture(seen, 0.7e6, LONG, 0.04), t = farTarget(p);
-  const shown = await shownOn(inks, page.paper.color === 'dark');
-  t.ctx.setTransform(t.res, 0, 0, t.res, t.x, t.y);
-  for (const step of inkSteps(t, inks, page.paper.color, shown?.steps, p.area)) step();
+export async function makePicture(book: string, page: PageRec, inks: Ink[], typed: Ink[]): Promise<BoardPicture | null> {
+  const places = placesIn(inks, typed);
+  if (!places.length) return null;
+  const p = emptyPicture(shownParts(places)), shown = await shownOn(inks, page.paper.color === 'dark');
+  onParts(p, (t, area) => { for (const step of inkSteps(t, inks.filter(i => hits(i.box, area)), page.paper.color, shown?.steps, area)) step(); });
   shown?.destroy();
-  t.ctx.setTransform(1, 0, 0, 1, 0, 0);
   await put(book, page, p, typed, false);
   return p;
 }

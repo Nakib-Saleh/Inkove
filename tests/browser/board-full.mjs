@@ -14,9 +14,9 @@ await c.js(`import('data:text/javascript,').then(() => {
   const t = []; window.frameTimes = t; window.bare = 0; let p = 0;
   requestAnimationFrame(function f(n) {
     if (p) t.push(n - p); p = n;
-    // Something is there on every part of the screen: sharp squares, or the coarse picture below them.
-    const s = surface, b = s.seen(), a = s.far?.area, r = b;
-    if (!s.covered() && !(a && a.x0 <= Math.max(r.x0, 0) && a.y0 <= Math.max(r.y0, 0) && a.x1 >= Math.min(r.x1, 9000) && a.y1 >= Math.min(r.y1, 7000))) window.bare++;
+    // Something is there on every part of the screen: sharp squares, or the coarse pictures below them.
+    const s = surface, r = s.seen();
+    if (!s.covered() && !s.groups.every(({ box: g }) => { const b = { x0: Math.max(g.x0, r.x0), y0: Math.max(g.y0, r.y0), x1: Math.min(g.x1, r.x1), y1: Math.min(g.y1, r.y1) }; return b.x1 <= b.x0 || b.y1 <= b.y0 || s.fars.some(({ area: a }) => a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1); })) window.bare++;
     if (window.frameTimes === t) requestAnimationFrame(f);
   }); })`);
 const spread = async () => { const l = (await c.js('window.frameTimes.splice(0)')).sort((x, y) => x - y); return { text: `${l.length} frames, typical ${l[l.length >> 1]?.toFixed(1)} ms, worst 5% ${l[Math.floor(l.length * .95)]?.toFixed(1)} ms, longest ${l[l.length - 1]?.toFixed(1)} ms`, bad: l[Math.floor(l.length * .95)] }; };
@@ -43,7 +43,7 @@ await still();
 // Opening it again
 await c.js(`window.frameTimes = null; location.hash = '#/'`); await sleep(1500);
 const id = await c.js(`document.querySelector('.stage').getAttribute('href')`), t0 = Date.now();
-await c.js(`location.hash = ${JSON.stringify(id)}; new Promise(r => { const f = () => window.surface?.far ? r() : setTimeout(f, 10); setTimeout(f, 30); })`); const first = Date.now() - t0;
+await c.js(`location.hash = ${JSON.stringify(id)}; new Promise(r => { const f = () => window.surface?.fars?.length ? r() : setTimeout(f, 10); setTimeout(f, 30); })`); const first = Date.now() - t0;
 await c.until('surface.isReady && surface.covered()', 'the board to be sharp', 15000); const sharp = Date.now() - t0;
 console.log(`  opening: something is there after ${first} ms, sharp after ${sharp} ms`);
 t.ok('the board shows within a second, on a slow processor', first < 1000, first);

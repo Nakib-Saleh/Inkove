@@ -51,7 +51,8 @@ await c.pick('Import', [places.path]); await c.until(`document.querySelector('.n
 t.ok('its pages are A4, upright or on their side', await c.js(`doc.pages.length === 10 && doc.pages.every(p => { const [a, b] = [Math.min(p.w, p.h), Math.max(p.w, p.h)]; return Math.abs(b / a - 1123 / 794) < 0.01; })`), await c.js('JSON.stringify(doc.pages.map(p => [p.w, p.h]))'));
 await c.click('Pages'); await sleep(1800); await c.shot('board-export-pages.png'); await c.click('Contents'); await sleep(900); await c.shot('board-export-contents.png');
 const names = await c.js(`[...document.querySelectorAll('.overview li button, .overview nav button')].map(b => b.textContent.trim())`);
-t.ok('their names are its contents, in reading order', NAMES.every((n, i) => names.findIndex(x => x.startsWith(n)) >= 0 && (i === 0 || names.findIndex(x => x.startsWith(n)) > names.findIndex(x => x.startsWith(NAMES[i - 1])))), JSON.stringify(names));
+{ const at = ['Mechanics', 'Heat', 'Fields', 'Waves', 'Optics'].map(n => names.findIndex(x => x.startsWith(n)));   // two groups, one after the other
+  t.ok('their names are its contents, group by group and in reading order', at.every((n, i) => n >= 0 && (!i || n > at[i - 1])), JSON.stringify(names)); }
 await c.click('Close pages'); await c.click('Find in the slides'); await c.type('Waves'); await c.until(`document.querySelector('.findbar [role=status]').textContent === '1 of 1'`, 'the typed name', 6000).catch(() => {});
 t.ok('and can be searched', await c.js(`document.querySelector('.findbar [role=status]').textContent`) === '1 of 1'); await sleep(900); await c.shot('board-export-page.png');
 await c.pick('Import', [big.path]); await c.until(`document.querySelector('.name')?.value === 'Big'`, 'the big page', 15000); await sleep(1800);

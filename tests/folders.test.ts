@@ -484,6 +484,14 @@ describe('a whiteboard in a linked folder', () => {
     expect(heat.length).toBeGreaterThan(3);
   });
 
+  it('has the name of a group in its first place, where it can be changed and stays the name of the group', async () => {
+    const { folder, run, ai, disk } = await linked(), { page } = await board(folder.id), name = heading(page.id, 'Semester 1', 100, 30);
+    name.doc.content![0].attrs = { level: 0 }; await put([], [name]); await run();
+    const text = await disk.text(file); expect(sections(text)).toHaveLength(2); expect(sections(text)[0]).toMatch(/^Place 1: Heat\n[^]*\n# Semester 1\n[^]*\n# Heat\n/);
+    await ai(file, text.replace('# Semester 1', '# Semester 2')); await run(false);
+    const now = (await boxesOf(page.id)).find(b => b.id === name.id)!; expect([now.text, now.doc.content![0].attrs!.level]).toEqual(['Semester 2', 0]);
+  });
+
   it('puts things in the right place also when that was moved after its picture was made', async () => {
     const { folder, run, ai, disk } = await linked(), { page, other } = await board(folder.id);
     await run();

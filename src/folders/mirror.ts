@@ -146,6 +146,11 @@ interface Pass {
 interface Edit { k: Known; f: Entry; text: string; oldDir?: string }
 interface Plan { list: Planned[]; byItem: Map<string, Planned>; byFile: Map<string, Planned>; byDir: Map<string, Planned> }
 
+/** The name of a group of places looks like any big heading in a file. Changed there, it stays the name of the group. */
+const asTitle = (doc: DocJson, was: DocJson): DocJson => {
+  const [a, ...rest] = doc.content ?? [], b = was.content?.[0];
+  return b?.type === 'heading' && b.attrs?.level === 0 && a?.type === 'heading' && a.attrs?.level === 1 ? { ...doc, content: [{ ...a, attrs: { ...a.attrs, level: 0 } }, ...rest] } : doc;
+};
 export class Mirror {
   status: Status = { state: 'ready', at: 0 };
   readonly onStatus = new Set<(s: Status) => void>();
@@ -724,7 +729,7 @@ export class Mirror {
       const elsewhere = t.line !== was.line || key !== was.page, edited = tidy(t.md) !== was.md;
       if (!elsewhere && !edited) return 'same';
       let doc = now.doc;
-      if (edited) { const theirs = textDoc(t.md); doc = keyOf(now.doc) === keyOf(was.doc) ? theirs : mergePage({ doc: was.doc, jots: [] }, { doc: now.doc, jots: [] }, { doc: theirs, jots: [] }).doc; }
+      if (edited) { const theirs = asTitle(textDoc(t.md), was.doc); doc = keyOf(now.doc) === keyOf(was.doc) ? theirs : mergePage({ doc: was.doc, jots: [] }, { doc: now.doc, jots: [] }, { doc: theirs, jots: [] }).doc; }
       const at = this.textAt(t, sheet, { x: now.x - dx, y: now.y - dy, w: now.w });
       before.push(now);
       return { ...now, ...(elsewhere ? { x: at.x + dx, y: at.y + dy, w: at.w } : null), ...((elsewhere || edited) && { h: at.h }), doc, text: wordsOf(doc) };

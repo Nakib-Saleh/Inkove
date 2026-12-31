@@ -159,9 +159,14 @@ export function paintBoard(t: Target, box: Box, near: Ink[], paper: Paper, groun
 export interface FarPicture { canvas: HTMLCanvasElement; area: Box; res: number }
 /** An empty picture with room for all of this, and some more around it. */
 export function farPicture(content: Box, most = 2.6e6, longest = 2800, around = 0.2): FarPicture {
-  const pad = Math.max(around ? 300 : 12, Math.max(content.x1 - content.x0, content.y1 - content.y0) * around), area = { x0: content.x0 - pad, y0: content.y0 - pad, x1: content.x1 + pad, y1: content.y1 + pad };
+  const pad = Math.max(around ? 300 : 12, Math.min(500, Math.max(content.x1 - content.x0, content.y1 - content.y0) * around)), area = { x0: content.x0 - pad, y0: content.y0 - pad, x1: content.x1 + pad, y1: content.y1 + pad };
   const w = area.x1 - area.x0, h = area.y1 - area.y0, res = Math.min(1, Math.sqrt(most / (w * h)), longest / Math.max(w, h)), canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.ceil(w * res)); canvas.height = Math.max(1, Math.ceil(h * res));
   return { canvas, area, res };
+}
+/** One for each of these parts of a board, together not much bigger than one. So groups that are very far apart are still sharp. */
+export function farPictures(parts: Box[], most = 2.6e6): FarPicture[] {
+  const size = (b: Box) => (b.x1 - b.x0 + 600) * (b.y1 - b.y0 + 600), all = parts.reduce((n, b) => n + size(b), 0);
+  return parts.map(b => farPicture(b, Math.max(parts.length < 9 ? 2e5 : 0, most * size(b) / all)));
 }
 export const farTarget = ({ canvas, area, res }: FarPicture): Target => ({ ctx: canvas.getContext('2d')!, res, x: -area.x0 * res, y: -area.y0 * res });

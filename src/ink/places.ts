@@ -4,10 +4,12 @@
 // The board is divided into squares, about 3 cm wide. Squares with something in them belong together when there are fewer than
 // two empty ones between them. A few strokes with nothing around them are a stray mark. A very big place is divided at its
 // widest gaps, so that its picture can still be read. While you write, only the squares under the new stroke are looked at.
+//
+// Places near each other are a group. Its name is a title on the board, or else the biggest headings in it.
 import type { DocJson } from '../data/types';
 import { linesOf, type Ink } from './ink';
 import { isShape } from './shapes';
-import { join, type Box } from './stroke';
+import { hits, join, type Box } from './stroke';
 
 export interface Place {
   /** The oldest stroke in it, so that a place stays the same one while you write on. */
@@ -21,6 +23,8 @@ export interface Place {
   name?: string; size?: number;
   /** The typed text in it. */
   texts?: string[];
+  /** The name of its group, which is written here, and the typed text that it is in. */
+  title?: string; titled?: string;
   /** Only a few strokes, with nothing near them. */
   stray: boolean;
 }
@@ -33,8 +37,8 @@ const at = (v: number) => Math.max(-HALF, Math.min(HALF - 1, Math.floor(v / SQUA
 const key = (cx: number, cy: number) => (cx + HALF) * SPAN + cy + HALF;
 const xOf = (k: number) => Math.floor(k / SPAN) - HALF, yOf = (k: number) => k % SPAN - HALF;
 
-const HEAD = [29, 24, 20, 17];             // how big the letters of headings are, by level: see text.css
-const sizeOf = (d: DocJson) => HEAD[Math.min(HEAD.length, Number(d.attrs?.level) || 1) - 1];
+const HEAD = [64, 29, 24, 20, 17];         // how big the letters of headings are, by level: see text.css. Level 0 is the name of a group
+const levelOf = (d: DocJson) => Number(d.attrs?.level ?? 1), sizeOf = (d: DocJson) => HEAD[Math.min(HEAD.length - 1, levelOf(d))];
 /** About how wide typed text is. Its box is often much wider. Worked out from the words alone, so that every device gets the same. */
 function wideOf(d: DocJson, wide: number, size = 16.5): number {
   if (d.type === 'doc' || /_?(list|item)$/i.test(d.type ?? '')) return Math.max(0, ...(d.content ?? []).map(c => wideOf(c, wide, size))) + (d.type === 'doc' ? 0 : 14);
@@ -76,11 +80,14 @@ const lettersIn = (d: DocJson): number => d.text?.length ?? (d.type === 'math' ?
 export function headingOf(ink: Ink): { text: string; level: number; size: number } | null {
   let best: { text: string; level: number; size: number } | null = null;
   for (const d of ink.rec.typed?.doc.content ?? []) if (d.type === 'heading') {
-    const text = wordsIn(d).trim(), level = Number(d.attrs?.level) || 1;
+    const text = wordsIn(d).trim(), level = levelOf(d);
     if (text && (!best || level < best.level)) best = { text, level, size: sizeOf(d) };
   }
   return best;
 }
+
+/** Whether typed text is the name of a group. */
+export const isTitle = (ink: Ink) => headingOf(ink)?.level === 0;
 
 interface Patch { squares: number[]; divided: boolean }
 export class Places {
@@ -104,8 +111,9 @@ export class Places {
   }
 
   /** The places, the one that was written in last first, and stray marks at the end. `inks` is everything that was added, and `typed` the typed text. */
-  find(inks: readonly Ink[], typed: readonly Ink[] = []): Place[] {
+  find(inks: readonly Ink[], all: readonly Ink[] = []): Place[] {
     if (this.known) return this.known;
+    const typed = all.filter(i => !isTitle(i)), titles = typed.length < all.length ? all.filter(isTitle) : [];
     const text = typed.map(i => { const all = squaresOf(i); i.square = all[0]; return all; }), whole = text.length ? new Set([...this.squares.keys(), ...text.flat()]) : this.squares;
     const label = new Map<number, number>(), patches: Patch[] = [];
     for (const k of whole.keys()) {
@@ -132,7 +140,7 @@ export class Places {
       patches[i] = { squares: cut[0], divided: true }; patches.push({ squares: cut[1], divided: true });
       i--;   // both halves can still be too big
     }
-    const made: (Place & { first: number; level: number; top: number } | undefined)[] = [];
+    const made: (Place & { level: number; top: number } | undefined)[] = [];
     const put = (ink: Ink, n: number, more = true) => {
       const { id, order } = ink.rec, p = made[n], box = seenBox(ink), much = ink.rec.src && !ink.rec.typed ? FEW + 1 : 1;   // a picture is never a stray mark
       if (!p) { made[n] = { id, first: order, box: { ...box }, count: much, last: order, at: ink.box, stray: false, level: 9, top: 0 }; return; }
@@ -155,7 +163,18 @@ export class Places {
       const a = near(all[0]), b = near(all[all.length - 1]), n = a ?? b;
       if (n === undefined) put(ink, next++); else put(ink, n, a === b || a === undefined || b === undefined);
     }
-    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, first: p.first, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), ...(p.texts && { texts: p.texts }), stray: p.count <= FEW && !p.name && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
+    // The name of a group is big and wide. It doesn't make places grow together, and goes with the one that it is written at.
+    for (const ink of titles) {
+      const b = seenBox(ink), { text } = headingOf(ink)!;
+      let n = -1, least = NEAR;
+      made.forEach((p, i) => { const far = p && (p.count > FEW || p.texts) ? apart(p.box, b) : Infinity; if (far < least) { least = far; n = i; } });
+      if (n < 0) n = next++;
+      put(ink, n);
+      const p = made[n]!;
+      p.title = p.title ? `${p.title}, ${text}` : text; p.titled ??= ink.rec.id;
+      (p.texts ??= []).push(ink.rec.id);
+    }
+    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, first: p.first, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), ...(p.texts && { texts: p.texts }), ...(p.title && { title: p.title, titled: p.titled }), stray: p.count <= FEW && !p.name && !p.title && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
     return this.known = out.sort((a, b) => +a.stray - +b.stray || b.last - a.last);
   }
 }
@@ -201,9 +220,11 @@ export function placeFor(places: Place[], inks: readonly Ink[], { place, area }:
 
 /** The places in ink that isn't open on the screen. */
 export function placesIn(inks: Ink[], typed: Ink[]): Place[] { const p = new Places(); for (const i of inks) p.add(i); return p.find(inks, typed); }
-/** In the order in which you would read them: row by row, and in a row from left to right. */
-export function readingOrder(places: Place[]): Place[] {
-  const rest = [...places].sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0), out: Place[] = [];
+/** Group by group, in the order in which you would read them. */
+export const readingOrder = (places: Place[]): Place[] => byRows(groupsOf(places)).flatMap(g => byRows(g.places));
+/** Row by row, and in a row from left to right. */
+export function byRows<T extends { box: Box }>(all: T[]): T[] {
+  const rest = [...all].sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0), out: T[] = [];
   while (rest.length) {
     const { y0, y1 } = rest[0].box, row = rest.filter(p => (p.box.y0 + Math.min(p.box.y1, p.box.y0 + (y1 - y0))) / 2 < y1);   // it begins beside the first one, not below it
     out.push(...row.sort((a, b) => a.box.x0 - b.box.x0));
@@ -212,56 +233,100 @@ export function readingOrder(places: Place[]): Place[] {
   return out;
 }
 
+/* ---------- groups ---------- */
+/** Places near each other. The newest place is the first. */
+export interface Group {
+  id: string; box: Box; places: Place[]; last: number; count: number;
+  name?: string; size?: number;
+  /** The typed text that its name is in, when it was given one. */
+  titled?: string;
+}
+const NEAR = 1200;         // about a screen and a half, at the size you write at
+const apart = (a: Box, b: Box) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+/** The groups of these places, the one that was written in last first. Two that lie in each other are one. */
+export function groupsOf(places: Place[]): Group[] {
+  let sets = places.map(p => ({ box: p.box, places: [p] }));
+  for (const near of [NEAR, 0]) for (let n = -1; n !== sets.length;) {
+    n = sets.length;
+    const next: typeof sets = [];
+    for (let s of sets) {
+      for (let i = next.length - 1; i >= 0; i--) {
+        const o = next[i];
+        if (near ? o.places.some(p => s.places.some(q => apart(p.box, q.box) <= near)) : hits(o.box, s.box)) { s = { box: join(o.box, s.box), places: o.places.concat(s.places) }; next.splice(i, 1); }
+      }
+      next.push(s);
+    }
+    sets = next;
+  }
+  return sets.map(({ box, places: mine }): Group => {
+    const all = mine.sort((a, b) => b.last - a.last), oldest = all.reduce((a, b) => b.first < a.first ? b : a), rows = byRows(all), own = rows.filter(p => p.title), size = own.length ? HEAD[0] : Math.max(0, ...all.map(p => p.size ?? 0));
+    const name = own.length ? own.map(p => p.title).join(', ') : [...new Set(rows.filter(p => p.name && p.size === size).map(p => p.name))].join(', ');
+    return { id: oldest.id, box, places: all, last: all[0].last, count: all.reduce((n, p) => n + p.count, 0), ...(name && { name, size }), ...(own.length && { titled: own[0].titled }) };
+  }).sort((a, b) => b.last - a.last);
+}
+/** The group that a view is in: the one that most of the screen shows, or whose places are around it. */
+export function groupAt(groups: Group[], seen: Box): Group | null {
+  const x = (seen.x0 + seen.x1) / 2, y = (seen.y0 + seen.y1) / 2, mid = { x0: x, y0: y, x1: x, y1: y };
+  let best: Group | null = null, most = 0;
+  for (const g of groups) { const n = shared(g.box, seen); if (n > most) { most = n; best = g; } }
+  return best ?? groups.find(g => hits(g.box, mid)) ?? null;
+}
+
+export interface Arranged { at: { x: number; y: number }[]; w: number; h: number }
+/**
+ * Puts boxes close together, for a map: long empty stretches between them get short, and what is left of, right of, above or below
+ * something stays so. `sizes` are how big they are on the map, and `ratio` how much wider than high the map should be.
+ */
+export function arrange(boxes: Box[], sizes: { w: number; h: number }[], gap: number, ratio: number): Arranged {
+  let best: Arranged | null = null;
+  for (const lean of [1, 0.5, 2, 0.2, 5]) {
+    // Two boxes are kept apart in the direction in which they are further apart.
+    const after = (axis: 'x' | 'y') => boxes.map((b, i) => boxes.flatMap((a, j) => {
+      if (i === j) return [];
+      const right = b.x0 - a.x1, left = a.x0 - b.x1, under = b.y0 - a.y1, over = a.y0 - b.y1, across = Math.max(right, left) * lean >= Math.max(under, over);
+      return (across ? axis === 'x' && right > left : axis === 'y' && under > over) ? [j] : [];
+    }));
+    const along = (axis: 'x' | 'y') => {
+      const size = (i: number) => axis === 'x' ? sizes[i].w : sizes[i].h, before = after(axis), next: number[][] = boxes.map(() => []), from: number[] = [], room: number[] = [];
+      before.forEach((l, i) => l.forEach(j => next[j].push(i)));
+      const first = (i: number): number => { if (from[i] === undefined) { from[i] = 0; from[i] = Math.max(0, ...before[i].map(j => first(j) + size(j) + gap)); } return from[i]; };
+      const rest = (i: number): number => { if (room[i] === undefined) { room[i] = 0; room[i] = size(i) + Math.max(0, ...next[i].map(j => gap + rest(j))); } return room[i]; };
+      const long = Math.max(...boxes.map((_, i) => first(i) + rest(i)));
+      return { long, at: boxes.map((_, i) => (first(i) + long - rest(i)) / 2) };   // in the middle of where it can be
+    };
+    const x = along('x'), y = along('y'), made = { w: x.long, h: y.long, at: x.at.map((v, i) => ({ x: v, y: y.at[i] })) }, worth = (m: { w: number; h: number }) => Math.max(m.w / ratio, m.h);
+    if (!best || worth(made) < worth(best) * 0.98) best = made;
+  }
+  return best!;
+}
+
 /** All places together, without stray marks when there is anything else. */
 export function wholeOf(places: Place[]): Box | null {
   const real = places.filter(p => !p.stray), all = real.length ? real : places;
   return all.length ? all.map(p => p.box).reduce(join) : null;
 }
 
-/**
- * For the small map: long empty stretches are drawn shorter, so that every place on it can be seen. Gives for a position on the
- * board how far along the map it is, and how long the map is.
- */
-export function squeeze(spans: [number, number][], most: number): { at: (v: number) => number; long: number } {
-  const all: [number, number][] = [];
-  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) { const l = all[all.length - 1]; if (l && a <= l[1]) l[1] = Math.max(l[1], b); else all.push([a, b]); }
-  if (!all.length) return { at: v => v, long: 1 };
-  // Every part begins where the last one ended, with at most this much between them.
-  const starts: number[] = [];
-  let to = 0;
-  all.forEach(([a, b], i) => { if (i) to += Math.min(most, a - all[i - 1][1]); starts.push(to); to += b - a; });
-  return {
-    long: Math.max(1, to),
-    at: v => {
-      if (v <= all[0][0]) return Math.max(-most, v - all[0][0]);
-      for (let i = all.length - 1; i >= 0; i--) {
-        const [a, b] = all[i];
-        if (v < a) continue;
-        if (v <= b) return starts[i] + v - a;
-        const end = starts[i] + b - a, next = all[i + 1];
-        return next ? end + (v - b) / (next[0] - b) * Math.min(most, next[0] - b) : end + Math.min(most, v - b);
-      }
-      return 0;
-    },
-  };
-}
-
-/** About how wide the arrow to a place is on the screen, with its name: see `.way` in ui/board.css. */
-const wayWide = (p: Place) => p.name ? Math.min(200, 56 + p.name.length * 8.5) : 44;
-/** Where to show an arrow to a place that is off the screen, and which way it points. Only the nearest places, never two in the same direction, and none over another. */
-export function arrows(places: Place[], seen: Box, s: number, inset: { x: number; top: number; bottom: number }, most = 4): { place: Place; x: number; y: number; turn: number }[] {
+/** Something to go to: a place, or a group of them. */
+interface Goal { box: Box; name?: string }
+export interface Arrow<T extends Goal> { to: T; x: number; y: number; turn: number; screens: number }
+export const screensOf = (n: number) => n < 1 ? '' : `${n} screen${n === 1 ? '' : 's'}`;
+/** About how wide the arrow to it is on the screen, with its name and how far it is: see `.way` in ui/board.css. */
+const wayWide = (p: Goal, screens: number) => { const n = (p.name?.length ?? 0) * 8.5 + (screens ? screensOf(screens).length * 7.5 + 8 : 0); return n ? Math.min(240, 56 + n) : 44; };
+/** Where to show arrows to what is off the screen, which way they point, and how many screens away it is. Only the nearest, never two in the same direction, and none over another. */
+export function arrows<T extends Goal>(goals: T[], seen: Box, s: number, inset: { x: number; top: number; bottom: number }, most = 4): Arrow<T>[] {
   const mx = (seen.x0 + seen.x1) / 2, my = (seen.y0 + seen.y1) / 2, w = (seen.x1 - seen.x0) * s, h = (seen.y1 - seen.y0) * s;
-  const all = places.map(place => {
-    const { box: b } = place, dx = Math.max(b.x0 - mx, 0, mx - b.x1), dy = Math.max(b.y0 - my, 0, my - b.y1), cx = (b.x0 + b.x1) / 2 - mx, cy = (b.y0 + b.y1) / 2 - my;
-    return { place, far: Math.hypot(dx, dy), turn: Math.atan2(cy, cx) };
-  }).sort((a, b) => a.far - b.far), out: { place: Place; x: number; y: number; turn: number }[] = [];
-  for (const { place, turn } of all) {
+  const all = goals.map(to => {
+    const { box: b } = to, dx = Math.max(b.x0 - mx, 0, mx - b.x1), dy = Math.max(b.y0 - my, 0, my - b.y1), cx = (b.x0 + b.x1) / 2 - mx, cy = (b.y0 + b.y1) / 2 - my;
+    const screens = Math.round(Math.hypot(Math.max(0, dx * s / w - 0.5), Math.max(0, dy * s / h - 0.5)));
+    return { to, far: Math.hypot(dx, dy), turn: Math.atan2(cy, cx), screens };
+  }).sort((a, b) => a.far - b.far), out: Arrow<T>[] = [];
+  for (const { to, turn, screens } of all) {
     if (out.length === most) break;
     if (out.some(o => Math.abs(Math.atan2(Math.sin(o.turn - turn), Math.cos(o.turn - turn))) < 0.45)) continue;
     const c = Math.cos(turn), n = Math.sin(turn), kx = (w / 2 - inset.x) / Math.max(1e-6, Math.abs(c)), ky = (h / 2 - (n < 0 ? inset.top : inset.bottom)) / Math.max(1e-6, Math.abs(n)), k = Math.min(kx, ky);
-    const wide = wayWide(place), x = Math.max(10 + wide / 2, Math.min(w - 10 - wide / 2, w / 2 + c * k)), y = h / 2 + n * k;
-    if (out.some(o => Math.abs(o.x - x) < (wayWide(o.place) + wide) / 2 + 8 && Math.abs(o.y - y) < 52)) continue;
-    out.push({ place, x, y, turn });
+    const wide = wayWide(to, screens), x = Math.max(10 + wide / 2, Math.min(w - 10 - wide / 2, w / 2 + c * k)), y = h / 2 + n * k;
+    if (out.some(o => Math.abs(o.x - x) < (wayWide(o.to, o.screens) + wide) / 2 + 8 && Math.abs(o.y - y) < 52)) continue;
+    out.push({ to, x, y, turn, screens });
   }
   return out;
 }

@@ -254,7 +254,7 @@ function toBlocks(parent: Node, ctx: Writing): RootContent[] {
         if (empty(b)) { if (parent.type !== n.list_item && parent.type !== n.footnote_def && parent.childCount > 1) html('<br>'); else out.push({ type: 'paragraph', children: [] }); }
         else out.push({ type: 'paragraph', children: toInline(b, ctx) });
         break;
-      case 'heading': out.push({ type: 'heading', depth: b.attrs.level as 1, children: toInline(b, ctx) }); break;
+      case 'heading': out.push({ type: 'heading', depth: (b.attrs.level || 1) as 1, children: toInline(b, ctx) }); break;
       case 'blockquote': out.push({ type: 'blockquote', children: toBlocks(b, ctx) as BlockContent[] }); break;
       case 'code_block': { const [, lang, meta] = /^(\S*)\s*(.*)$/.exec(b.attrs.lang as string)!; out.push({ type: 'code', lang: lang || null, meta: meta || null, value: b.textContent }); break; }
       case 'raw': html(b.textContent); break;

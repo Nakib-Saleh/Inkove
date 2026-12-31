@@ -77,8 +77,8 @@ export interface Selection { count: number; color: string | null; ink: boolean; 
 /** Words selected on a slide. */
 export interface Words { text: string; rect: Selection['rect'] }
 export interface SurfaceState { page: number; pages: number; scale: number; fit: boolean; selection: Selection | null; words: Words | null; clipboard: boolean; tape: boolean; board?: BoardState }
-/** On a whiteboard. `off`: not at the size you write at. `whole`: all of it is shown, and a tap on the zoom goes back. `back`: there was a jump to go back from. `lost`: nothing is on the screen, and these places are the nearest. */
-export interface BoardState { off: boolean; whole: boolean; back: boolean; locked: boolean; lost: { id: string; name?: string; x: number; y: number; turn: number }[] | null }
+/** On a whiteboard. `off`: not at the size you write at. `whole`: all of it is shown, and a tap on the zoom goes back. `group`: a whole group is shown, and a tap shows all groups. `all`: the overview of the groups is open. `back`: there was a jump to go back from. `lost`: nothing is on the screen, and these places or groups are the nearest. */
+export interface BoardState { off: boolean; whole: boolean; group: boolean; all: boolean; back: boolean; locked: boolean; lost: { id: string; group: boolean; name?: string; screens: number; x: number; y: number; turn: number }[] | null }
 /** A page, and how far it is scrolled. Its top when `offset` is missing. On a whiteboard, `x` and `y` are in the middle of the screen, `s` is the scale, `sizes` are the scales at which was written last, and `lock` is the scale that is kept. */
 /** `box` is a part of a whiteboard to go to, at the size you write at. */
 export interface Spot { page: string; box?: Box; offset?: number; x?: number; y?: number; s?: number; sizes?: number[]; lock?: number }
@@ -302,7 +302,7 @@ export class Surface {
     const { w, h, grows } = v.page, bare = this.bare(v), wide = (this.W - (bare ? 0 : 2 * SIDE)) / w, tall = (this.H - (bare ? 0 : 16)) / h;
     return Math.max(0.2, Math.min(1.6, !grows && wide > tall && wide < tall * 1.14 ? tall : wide));
   }
-  protected get minScale() { return Math.min(this.fitScale(), 0.35); }
+  protected minScale(_from: View) { return Math.min(this.fitScale(), 0.35); }
 
   protected buildPages() {
     const old = new Map(this.views.map(v => [v.page.id, v]));
@@ -709,7 +709,7 @@ export class Surface {
   fit() { this.glide(this.zoomed(this.view, this.fitScale(), this.W / 2, this.H * 0.3)); }
   zoomBy(k: number) { this.glide(this.zoomed(this.view, this.view.s * k, this.W / 2, this.H / 2)); }
   protected zoomed(from: View, scale: number, x: number, y: number): View {
-    const s = Math.max(this.minScale, Math.min(MAX_SCALE, scale)), k = s / from.s;
+    const s = Math.max(this.minScale(from), Math.min(MAX_SCALE, scale)), k = s / from.s;
     return { s, tx: x - (x - from.tx) * k, ty: y - (y - from.ty) * k };
   }
   protected glide(to: View) {

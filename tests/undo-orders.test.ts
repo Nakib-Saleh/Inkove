@@ -55,7 +55,7 @@ describe('undo and redo in any order', () => {
       if ((n as unknown as { past: unknown[] }).past.length > depth) { states.length = at + 1; states.push(await stored(book.id)); at++; }
       if (!rnd(3)) { await saved(); n.keepOnly(new Set()); }
       for (let k = rnd(4); k; k--) {
-        if (rnd(2)) { if (at) { n.undo(); at--; await n.typedReady; } } else if (at < states.length - 1) { n.redo(); await new Promise(f => setTimeout(f, 2)); at++; }
+        if (rnd(2)) { if (at) { n.undo(); at--; await n.typedReady; } } else if (at < states.length - 1) { n.redo(); await saved(); await new Promise(f => setTimeout(f, 0)); at++; }
         if (!rnd(3)) { await saved(); n.keepOnly(new Set()); }
       }
       expect(await stored(book.id), `step ${i}`).toBe(states[at]);

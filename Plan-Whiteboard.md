@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (31 December 2026):** all steps are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (1 January 2027):** all steps, groups of places and smooth fast zooming are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
@@ -31,7 +31,7 @@ So finding your way back is not an extra here. It is in the first version. Three
 |---|---|---|
 | The screen is empty | Arrows at the edges to your nearest places, and "Back to my writing" (3) | An arrow takes you to that place. The button takes you to where you last wrote |
 | You are far out | The names of your places, big enough to read (2) | Takes you into that place, at the size you write at |
-| Always | The zoom number at the bottom (4) | Shows the whole board. Tap it again, and you are back where you were |
+| Always | The zoom number at the bottom (4) | Shows the whole board. Tap it again, and you are back where you were. With more than one [group](#groups), the first tap shows the group you are in and the second one all groups |
 | Always | **Places**, where a notebook has Pages (1) | Opens a list with a small picture of every place, the one you wrote in last on top. Above it is a small map |
 | After every jump | Back (6) | Takes you back, step by step |
 
@@ -49,10 +49,21 @@ So finding your way back is not an extra here. It is in the first version. Three
         an empty part of the board, after about a second
 ```
 
-- **It never ends (5).** The board goes on in every direction, and nothing stops you. First it ended one screen past your writing, but that did not feel endless on the iPad. However far you go, the arrows and "Back to my writing" are there, and you can zoom out until your writing is on the screen.
+- **It never ends (5).** The board goes on in every direction, and nothing stops you. First it ended one screen past your writing, but that did not feel endless on the iPad. However far you go, the arrows and "Back to my writing" are there, and you can zoom out until your writing is on the screen. Every board can be zoomed out to 5%, about 20 screens side by side, however little is on it.
 - **It opens where you left it (6),** on each device.
 - **The arrows wait** until the board has been empty and still for about a second, and go away when the pen touches it. So they don't flicker, and they are not in the way when you start something new there.
 - **There is no map that is always on the screen.** In a [study with 32 people](https://interactions.acm.org/archive/view/january-february-2003/navigation-patterns-usability-of-zoomable-user-interfaces1), people were faster on a map where the important names were bigger, and liked it better. A separate small map slowed them down, although they liked having one. So the names come first, and the small map is in the Places list.
+
+### Groups
+
+Places near each other are a group, such as all of Physics on one side of the board and Maths far away on the other.
+
+- **They make themselves.** Places within about a screen and a half of each other belong together. After a longer empty stretch a new group begins. Two groups that grow together become one, and both headings stay.
+- **They have a name.** It is the biggest heading in the group, or the one you give it in the Places list. That one is written on the board in big letters, so all your devices show it.
+- **The Places list is sorted by group.** Tap a group's name to see all of it, or a picture to go to that place.
+- **Arrows point to groups and say how far they are,** such as "Physics, 5 screens". In a gap inside a group they point to its places.
+- **The zoom number works in steps:** the group you are in, then all groups, then back to where you were.
+- **All groups at once stay readable.** Each is a small picture with its name, where it lies on the board, and the empty space between them is drawn shorter. Tap one to go there.
 
 ### Your writing keeps its size
 
@@ -170,7 +181,7 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 These are easy to change once you have felt them:
 
-- A new place starts after a gap about as wide as a hand.
+- A new place starts after a gap about as wide as a hand, and a new group after about a screen and a half.
 - The arrows come after one second.
 - Below half of your writing size the pen gets 2, 4 or 8 times thicker. It goes in steps, so that two headings written at nearly the same zoom match.
 - What you write on a slide belongs to the slide, so it is in the slide's notebook as well. A stroke that leaves the slide, such as an arrow to your notes, belongs to the board.
@@ -209,6 +220,8 @@ Not chosen for now, and easy to add afterwards:
 - `src/ink/surface.ts`: strips become squares (`divide`, `placeStrip`, `strips`), and `apply`, `bounds`, `fitScale` and `minScale` get a version for boards. The eraser and the lasso look up strokes by square, not one by one. From far away a tap goes into a place and never types.
 - 100% is the size of an A4 page that fits the screen, the same as in notebooks. The view is kept for each device under `place:<id>`, as now, with the zoom.
 - Places are worked out in a file of their own without any screen code, so unit tests can check them: gaps, strays, dividing, places that grow together, and erasing.
+- Groups are worked out from the places (`groupsOf` in `src/ink/places.ts`) and not saved. The name of one is a typed heading of level 0. It never makes places grow together, and goes with the place it is written at. `arrange` puts groups close together for the overview, the small map and the picture on the shelf.
+- Zooming: Safari keeps everything that is stretched with CSS at full sharpness, so a fast pinch needed many screens full of canvas. Now all of it is drawn once in a frame on one canvas as big as the screen (`compose` in `src/ink/board.ts`), from the squares that are there and a coarse picture of each group. Typed text is laid out again in steps (`T`).
 - A box on the board is a picture with a `link`, and `show` says what of it is shown: a page, a part or a card. `src/ink/shown.ts` keeps the notebooks of all boxes open and draws them. Undo goes across both, with `src/data/book-change.ts`.
 - A window in a typed page has the order of the oldest stroke of the place it shows, which stays the same when the place is moved or grows. When that stroke is gone, it shows the place that lies where it was. `src/text/window-board.ts` finds the place and decides when the window gets bigger.
 - In linked folders: `Name.whiteboard.md`, with a part for each place, and `Name.whiteboard/` with the pictures. Everything in a place is measured in the picture of that place, as on notebook pages. `src/folders/board-file.ts` has the form of the file, and `src/folders/mirror.ts` puts new text beside or under what is there, never over it.

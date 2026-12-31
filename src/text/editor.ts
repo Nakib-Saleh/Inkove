@@ -197,7 +197,7 @@ export class PageEditor {
     else if (empty && block.isTextblock && !block.content.size && $from.depth) {
       const type = block.type.name, inside = around($from, n.table, n.blockquote);
       const last = $from.depth > 1 && $from.node(-1).type === n.toggle && $from.index(-1) === $from.node(-1).childCount - 1;
-      const text = type === 'heading' ? `Heading ${block.attrs.level as number}` : type === 'toggle_title' ? titleHint(block) : type === 'code_block' ? 'Write code, or press Enter to leave' : type === 'paragraph' && last ? 'Write inside, or press Enter to leave' : type === 'paragraph' && $from.depth === 1 && !inside ? 'Type / to add something' : '';
+      const text = type === 'heading' ? block.attrs.level ? `Heading ${block.attrs.level as number}` : 'Name of the group' : type === 'toggle_title' ? titleHint(block) : type === 'code_block' ? 'Write code, or press Enter to leave' : type === 'paragraph' && last ? 'Write inside, or press Enter to leave' : type === 'paragraph' && $from.depth === 1 && !inside ? 'Type / to add something' : '';
       if (text) hint($from.before(), block, text);
     }
     // Empty titles stay visible, or a closed toggle would look like nothing.

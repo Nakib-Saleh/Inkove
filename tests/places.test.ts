@@ -4,7 +4,8 @@ import { newId, type DocJson } from '../src/data/types';
 import { flight } from '../src/ink/board';
 import { dotsAt } from '../src/ink/board-draw';
 import { Ink } from '../src/ink/ink';
-import { arrows, headingOf, placeFor, placeIn, Places, placesIn, readingOrder, roomAround, SQUARE, squeeze, wholeOf, type Place } from '../src/ink/places';
+import { arrange, arrows, groupAt, groupsOf, headingOf, placeFor, placeIn, Places, placesIn, readingOrder, roomAround, screensOf, SQUARE, wholeOf, type Place } from '../src/ink/places';
+import { hits } from '../src/ink/stroke';
 import { typedInk } from '../src/ink/typed';
 
 let order = 0;
@@ -151,18 +152,73 @@ describe('the pages of a PDF', () => {
   });
 });
 
-describe('the small map', () => {
-  it('draws long empty stretches shorter', () => {
-    const m = squeeze([[0, 100], [90, 200], [100_000, 100_300], [500, 600]], 50);
-    expect(m.long).toBe(200 + 50 + 100 + 50 + 300);
-    expect([0, 200, 500, 600, 100_000, 100_300].map(m.at)).toEqual([0, 200, 250, 350, 400, 700]);
-    let was = -Infinity;
-    for (let v = -500; v < 101_000; v += 37) { const now = m.at(v); expect(now).toBeGreaterThanOrEqual(was); was = now; }
-    expect([m.at(-9e5), m.at(9e5)]).toEqual([-50, 750]);
+describe('the groups of places', () => {
+  const at = (x: number, y: number, w = 400, h = 200) => writing(x, y, w, h), groups = (inks: Ink[], typed: Ink[] = []) => groupsOf(real(find(inks, typed)));
+  it('are places within a screen and a half of each other', () => {
+    expect(groups([...at(0, 0), ...at(1400, 0), ...at(2800, 0)])).toHaveLength(1);   // each is near the next one
+    const two = groups([...at(0, 0), ...at(900, 0), ...at(4000, 0)]);
+    expect(two.map(g => g.places.length)).toEqual([1, 2]);                             // the newest first
+    expect(two[1].places.map(p => p.box.x0 > 500)).toEqual([true, false]);
+    expect(groupsOf([])).toEqual([]);
   });
-  it('leaves short gaps as they are, and works with nothing on it', () => {
-    expect(squeeze([[0, 10], [20, 30]], 50).at(25)).toBe(25);
-    expect(squeeze([], 50).at(3)).toBe(3);
+  it('grow together when something is written between them, and one that lies in another is part of it', () => {
+    const a = at(0, 0), b = at(3000, 0);
+    expect(groups([...a, ...b])).toHaveLength(2);
+    expect(groups([...a, ...b, ...at(1500, 0)])).toHaveLength(1);
+    const ring = [[0, 0], [1500, 0], [3000, 0], [4500, 0], [0, 1200], [4500, 1200], [0, 2400], [4500, 2400], [0, 3600], [1500, 3600], [3000, 3600], [4500, 3600]].flatMap(([x, y]) => at(x, y));
+    expect(groups([...ring, ...at(2300, 1800)])).toHaveLength(1);
+  });
+  it('are the same whichever way the writing came, and keep their id', () => {
+    const inks = [...at(0, 0), ...at(900, 0), ...at(5000, 300), ...at(5000, 4000)], ids = groups(inks).map(g => g.id);
+    expect(groups([...inks].reverse())).toEqual(groups(inks));
+    expect(groups([...inks, line(60, 300, 90, 310)]).map(g => g.id).sort()).toEqual([...ids].sort());
+  });
+  it('are called after their biggest headings', () => {
+    const inks = [...at(0, 0), ...at(900, 0), ...at(1800, 0)];
+    expect(groups(inks)[0].name).toBeUndefined();
+    expect(groups(inks, [heading('Heat', 900, -50), heading('Waves', 0, -50), heading('small', 1800, -50, 2)])[0].name).toBe('Waves, Heat');
+  });
+  it('can have a name of their own, which is no part of finding places', () => {
+    const inks = [...at(0, 0), ...at(900, 0), ...at(5000, 0)], title = heading('Physics', 0, -120, 0), all = find(inks, [heading('Waves', 0, -50), title]), g = groupsOf(all);
+    expect(all).toHaveLength(3);
+    expect(g.map(q => [q.name, q.titled])).toEqual([['Physics', title.rec.id], [undefined, undefined]]);
+    const first = all.find(p => p.title)!;
+    expect([first.name, first.title, first.texts!.length, first.box.y0]).toEqual(['Waves', 'Physics', 2, title.box.y0]);
+    // Two that grow together keep both, and a name that is left alone is still there.
+    expect(groups([...inks, ...at(2300, 0), ...at(3700, 0)], [title, heading('Maths', 5000, -120, 0)])[0].name).toBe('Physics, Maths');
+    expect(find([], [title]).map(p => [p.title, p.stray])).toEqual([['Physics', false]]);
+  });
+  it('are read one after the other', () => {
+    const inks = [...at(0, 0), ...at(6000, 100), ...at(0, 900), ...at(6000, 1000)];
+    expect(readingOrder(find(inks)).map(p => [Math.round(p.box.x0 / 1000) + 0, Math.round(p.box.y0 / 1000) + 0])).toEqual([[0, 0], [0, 1], [6, 0], [6, 1]]);
+  });
+  it('know which one a view is in', () => {
+    const g = groups([...at(0, 0), ...at(1400, 0), ...at(9000, 0)]), box = (x: number, y: number) => ({ x0: x, y0: y, x1: x + 500, y1: y + 300 });
+    expect(groupAt(g, box(9000, 0))).toBe(g[0]); expect(groupAt(g, box(300, 0))).toBe(g[1]); expect(groupAt(g, box(650, 50))).toBe(g[1]); expect(groupAt(g, box(5000, 5000))).toBeNull();
+  });
+});
+
+describe('the map', () => {
+  const box = (x: number, y: number, w = 100, h = 100) => ({ x0: x, y0: y, x1: x + w, y1: y + h }), size = (b: ReturnType<typeof box>) => ({ w: b.x1 - b.x0, h: b.y1 - b.y0 });
+  const lay = (boxes: ReturnType<typeof box>[], ratio = 1.4) => arrange(boxes, boxes.map(size), 20, ratio);
+  it('draws long empty stretches shorter, and keeps what is left, right, above and below', () => {
+    const m = lay([box(0, 0), box(100_000, 0), box(0, 50_000), box(100_000, 50_000)]);
+    expect([m.w, m.h]).toEqual([220, 220]);
+    expect(m.at).toEqual([{ x: 0, y: 0 }, { x: 120, y: 0 }, { x: 0, y: 120 }, { x: 120, y: 120 }]);
+  });
+  it('never puts two over each other, whatever lies where', () => {
+    let seed = 5; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let n = 0; n < 60; n++) {
+      const boxes: ReturnType<typeof box>[] = [];
+      while (boxes.length < 12) { const b = box(rnd() * 9e4, rnd() * 5e4, 300 + rnd() * 6000, 300 + rnd() * 5000); if (!boxes.some(o => hits(o, b))) boxes.push(b); }
+      const m = arrange(boxes, boxes.map(size), 200, 1.4), put = boxes.map((b, i) => box(m.at[i].x, m.at[i].y, b.x1 - b.x0, b.y1 - b.y0));
+      put.forEach((a, i) => { expect(a.x0 >= 0 && a.y0 >= 0 && a.x1 <= m.w + 1e-6 && a.y1 <= m.h + 1e-6).toBe(true); put.slice(i + 1).forEach(b => expect(hits(a, b)).toBe(false)); });
+      expect(m.w * m.h).toBeLessThan(9e4 * 5e4 * 1.3);
+    }
+  });
+  it('works with one, and with boxes that lie over each other', () => {
+    expect(lay([box(5, 5)])).toEqual({ at: [{ x: 0, y: 0 }], w: 100, h: 100 });
+    expect(Number.isFinite(lay([box(0, 0), box(50, 50), box(20, 80), box(60, 10)]).w)).toBe(true);
   });
 });
 
@@ -170,7 +226,7 @@ describe('the arrows to places', () => {
   const place = (x: number, y: number): Place => ({ id: `${x},${y}`, box: { x0: x - 50, y0: y - 50, x1: x + 50, y1: y + 50 }, count: 9, first: 1, last: 1, at: { x0: x, y0: y, x1: x, y1: y }, stray: false }), seen = { x0: 0, y0: 0, x1: 1000, y1: 700 }, inset = { x: 70, top: 46, bottom: 110 };
   it('are at the edge of the screen, and point to where a place is', () => {
     const [a] = arrows([place(9000, 350)], seen, 1, inset);
-    expect([a.x, a.y, a.turn]).toEqual([930, 350, 0]);
+    expect([a.x, a.y, a.turn]).toEqual([924.25, 350, 0]);   // with room for how far it is
     const [b] = arrows([place(500, -4000)], seen, 1, inset);
     expect([Math.round(b.x), Math.round(b.y), b.turn]).toEqual([500, 46, -Math.PI / 2]);
     const [c] = arrows([place(500, 9000)], seen, 2, inset);
@@ -179,13 +235,17 @@ describe('the arrows to places', () => {
   it('show the nearest places, never two in the same direction, and at most four', () => {
     const all = arrows([place(9000, 350), place(3000, 360), place(500, 5000), place(-3000, 350), place(500, -900), place(-4000, -4000), place(5000, 5000)], seen, 1, inset);
     expect(all).toHaveLength(4);
-    expect(all.map(a => a.place.id)).toEqual(['500,-900', '3000,360', '-3000,350', '500,5000']);
+    expect(all.map(a => a.to.id)).toEqual(['500,-900', '3000,360', '-3000,350', '500,5000']);
+  });
+  it('say how many screens away it is', () => {
+    expect(arrows([place(1500, 350), place(-3450, 350), place(500, 7500)], seen, 1, inset).map(a => a.screens)).toEqual([0, 3, 10]);
+    expect([0, 1, 4].map(screensOf)).toEqual(['', '1 screen', '4 screens']);
   });
   it('with names stay on the screen, and lie beside each other', () => {
     const named = (x: number, y: number, name: string) => ({ ...place(x, y), name });
-    const [a] = arrows([named(-9000, 350, 'The second law of thermodynamics')], seen, 1, inset); expect(a.x).toBe(110);
+    const [a] = arrows([named(-9000, 350, 'The second law of thermodynamics')], seen, 1, inset); expect(a.x).toBe(130);
     const all = arrows([named(500, 3000, 'Heat and temperature'), named(1300, 3000, 'Work and energy'), named(3200, 3000, 'Waves')], seen, 1, inset);
-    expect(all.map(o => o.place.name)).toEqual(['Heat and temperature', 'Waves']);   // the one in the middle would lie over the first
+    expect(all.map(o => o.to.name)).toEqual(['Heat and temperature', 'Waves']);   // the one in the middle would lie over the first
   });
 });
 

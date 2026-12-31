@@ -2,8 +2,8 @@
 import { useEffect, useRef } from 'react';
 import { boxesOf, pagesOf, queued, strokesOf } from '../data/db';
 import type { Item, Paper } from '../data/types';
-import { drawGround, type FarPicture } from '../ink/board-draw';
-import { makePicture, savedPicture } from '../ink/board-picture';
+import { drawGround } from '../ink/board-draw';
+import { makePicture, savedPicture, type BoardPicture } from '../ink/board-picture';
 import { Ink } from '../ink/ink';
 import { ready } from '../ink/pictures';
 import { free } from '../ink/surface';
@@ -11,7 +11,7 @@ import { typedInk } from '../ink/typed';
 import { whenSeen } from './Thumb';
 
 const W = 200, H = 148;
-function draw(c: HTMLCanvasElement, paper: Paper, p: FarPicture | null) {
+function draw(c: HTMLCanvasElement, paper: Paper, p: BoardPicture | null) {
   const dpr = Math.min(2, devicePixelRatio || 1), ctx = c.getContext('2d')!;
   c.width = W * dpr; c.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

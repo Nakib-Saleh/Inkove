@@ -51,6 +51,21 @@ await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x} + 9000, y: ${ho
 for (let i = 0; i < 7; i++) { await c.fingers([c.line(300, 400, 560, 400), c.line(900, 400, 620, 400)], 160); await sleep(120); } await sleep(300); await still();
 t.ok('from far away you can zoom out until the writing is on the screen', await c.js(`(() => { const b = doc.ink(doc.pages[0].id)[0].box, s = surface.seen(); return b.x0 > s.x0 && b.x1 < s.x1 && b.y0 > s.y0 && b.y1 < s.y1; })()`), JSON.stringify(await view()));
 await c.shot('board-2-zoomed.png');
+await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x}, y: ${home.y}, s: surface.home })`); await sleep(200); await still();
+for (let i = 0; i < 12; i++) { await c.fingers([c.line(300, 400, 560, 400), c.line(900, 400, 620, 400)], 160); await sleep(120); } await sleep(300); await still();
+t.ok('also on your writing you can zoom out much further than it needs', await c.js('surface.view.s / surface.fitScale() < 0.052'), JSON.stringify(await view()));
+t.ok('and you still see where it is', await c.js(`surface.names.some(n => n.el.checkVisibility()) || !!document.querySelector('.way-back .way')`));
+await c.shot('board-2-furthest.png');
+{ // Every pinch goes on evenly, with writing on the screen, beside it, and when you come from further out.
+  const odd = [];
+  for (const [dx, dy, s] of [[0, 0, 0.6], [500, 300, 0.6], [-900, 600, 0.35], [0, 0, 0.02], [4000, 0, 0.12]]) {
+    await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x} + ${dx}, y: ${home.y} + ${dy}, s: ${s} })`); await sleep(150); await still();
+    await c.js(`window.zooms = [surface.view.s]; if (!window.watched) { window.watched = surface.follow; surface.follow = function () { window.zooms.push(this.view.s); return window.watched.call(this); }; }`);
+    await c.fingers([c.line(300, 420, 520, 400), c.line(880, 380, 680, 440)], 300); const zooms = await c.js('window.zooms'), least = Math.min(zooms[0], await c.js('surface.fitScale()') * 0.05), end = zooms.at(-1);
+    if (zooms.length < 6 || zooms.some((z, i) => i && z > zooms[i - 1] * 1.001) || end > Math.max(least, s * 0.5) * 1.05) odd.push([dx, dy, s, zooms.length, end]);
+  }
+  await c.js('delete surface.follow');
+  t.ok('zooming out never gets stuck or jumps back, wherever you are', !odd.length, JSON.stringify(odd)); }
 await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${far.x}, y: ${far.y}, s: ${far.s} })`); await sleep(200); await still(); await c.until(`document.querySelector('.way-back')`, 'the arrows', 3000);
 await c.click('Back to my writing'); await sleep(900); await still();
 t.ok('and a button back to it', await dark(100, 100, 980, 620) > 800 && !await c.js(`!!document.querySelector('.way-back')`) && Math.abs((await view()).s / home.s - 1) < 0.002, JSON.stringify(await view()));
@@ -76,7 +91,7 @@ await c.click('Close places');
 // A stray mark
 await c.js(`(() => { const old = doc.ink(doc.pages[0].id)[0].rec, i = doc.ink(doc.pages[0].id)[0].constructor; doc.change([], [new i({ ...old, id: 'stray-mark-1', order: doc.nextOrder(), pts: Float32Array.from([-9000, -7000, 1.2, -8990, -6996, 1.2]) })]); })()`);
 await c.click('Places'); await sleep(400);
-t.ok('a stray mark is listed apart', await c.js(`document.querySelector('.stray-head').textContent`) === '1 stray markDelete' && await c.js(`document.querySelectorAll('.places ol')[0].children.length`) === 2);
+t.ok('a stray mark is listed apart', await c.js(`document.querySelector('.stray-head').textContent`) === '1 stray markDelete' && await c.js(`document.querySelectorAll('.group-head').length`) === 2);
 await c.shot('board-4-stray.png');
 await c.click('Delete'); await sleep(300);
 t.ok('and deleted with a tap, which can be undone', !await c.js(`!!document.querySelector('.stray-head')`) && await inks() === 10);
@@ -87,7 +102,7 @@ await c.click('Close places'); await c.click('Places'); await c.js(`document.que
 // The whole board, and names from far away
 const before = await view();
 await c.js(`document.querySelector('.board-bar button[aria-label*="whole board"]').click()`); await sleep(900); await still();
-t.ok('the zoom number shows the whole board', await c.js(`(() => { const s = surface.seen(); return surface.allPlaces().every(p => p.box.x0 > s.x0 && p.box.x1 < s.x1 && p.box.y0 > s.y0 && p.box.y1 < s.y1); })()`));
+t.ok('the zoom number shows both groups', await c.js(`document.querySelectorAll('.all-groups button').length`) === 2);
 await c.shot('board-5-whole.png');
 await c.click('Back to where you were'); await sleep(900); await still();
 t.ok('and a second tap goes back', near(await view(), before), JSON.stringify([await view(), before]));

@@ -96,7 +96,9 @@ export interface StoredRec {
 }
 /** A small JPEG of a slide, or of a picture: then w and h are how big the picture itself is. They are shown while the file is not on this device.
  *  Or a PNG of a whole whiteboard, without its paper: `area` is the part of it that is shown, in page units, and `stamp` when the board had last changed. */
-export interface ThumbRec { id: string; data: ArrayBuffer; w?: number; h?: number; area?: { x0: number; y0: number; x1: number; y1: number }; stamp?: number }
+export interface ThumbRec { id: string; data: ArrayBuffer; w?: number; h?: number; area?: { x0: number; y0: number; x1: number; y1: number }; stamp?: number;
+  /** For a whiteboard: which part of it is where on the picture. Groups that are far apart lie close together there. */
+  parts?: { area: { x0: number; y0: number; x1: number; y1: number }; x: number; y: number; w: number; h: number }[] }
 
 /** What is on a typed page, in the shape that `src/text/schema.ts` describes. `files` lists the pictures in it, and `jots` the handwriting that is not in the text itself. */
 export interface DocRec { id: string; doc: DocJson; files: string[]; jots?: Jot[] }

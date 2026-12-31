@@ -4,7 +4,7 @@
 // your way. It is drawn in squares, only those on the screen and just around it, centre first and a little in every frame.
 //
 // Behind the squares lies the stage: one canvas as big as the screen. While you zoom, the squares are hidden, and in every frame
-// all of it is drawn on the stage in one go: the paper with dots that adapt to the zoom, a coarse picture of the whole board, and
+// all of it is drawn on the stage in one go: the paper with dots that adapt to the zoom, a coarse picture of every group, and
 // the squares that are there already. So moving and zooming never show an empty screen where something is written, and nothing on
 // the screen is ever stretched by the browser: Safari keeps everything that it stretches at full sharpness, and zooming out fast
 // would need a hundred screens full of it.
@@ -15,13 +15,13 @@ import { perform, type BookChange } from '../data/book-change';
 import type { InkChange, Notebook } from '../data/notebook';
 import { BOARD_END, newId, type PaperColor, type StrokeRec } from '../data/types';
 import type { Win } from '../data/window-id';
-import { keepPicture, savedPicture, worthSeeing } from './board-picture';
-import { drawGround, farPicture, farTarget, inkSteps, paintBoard, type FarPicture } from './board-draw';
+import { keepPicture, partsOf, savedPicture } from './board-picture';
+import { drawGround, farPictures, farTarget, inkSteps, paintBoard, type FarPicture } from './board-draw';
 import { goesOnTop, type Target } from './draw';
 import { Ink } from './ink';
 import { linksOf, signLinks } from './links';
 import { pictureBox } from './pictures';
-import { arrows, placeIn, Places, roomAround, wholeOf, type Place } from './places';
+import { arrows, groupAt, groupsOf, placeIn, Places, roomAround, wholeOf, type Group, type Place } from './places';
 import { canPick, pickedBy } from './selecting';
 import { cardOf, pageOf } from './box-link';
 import { Shown, type OnBoard } from './shown';
@@ -35,9 +35,11 @@ const SIDE = 512, MOST = 26;                // how wide a square is on the scree
 const AHEAD = 200, STAY = 320;              // squares this near the screen are drawn, and kept
 const NEW = { x: 397, y: 561 };             // the middle of the page that an older version of the app shows
 const OUT = 0.5;                            // below this part of the size you write at, a tap goes into a place, and the pen gets thicker
+const FAR = 0.05;                           // every board can be zoomed out to this part of 100%
 const SAME = 0.04;                          // sizes that differ less than this are the same
 const LOST_MS = 1000;                       // how long the screen is empty and still before the arrows come
 const READ = 13;                            // a name is not repeated while its own letters are this big on the screen
+const TIGHT = 240;                          // a group smaller than this on the screen only has its own name, and not those of its places
 const TOUCH = 44;                           // a place is never smaller than this to a finger
 const SLIP = 14;                            // a stroke that begins on a slide and leaves it by less than this still belongs to the slide
 
@@ -46,7 +48,8 @@ interface Tile { key: string; canvas: HTMLCanvasElement; s: number; i: number; j
 /** A square, or the coarse picture, that is being drawn in small steps. */
 interface Work { key: string; area: Box | null; t: Target; steps: (() => void)[]; at: number; soft?: boolean; done: () => void; drop: () => void }
 interface Middle { x: number; y: number; s: number }
-interface Name { place: Place; el: HTMLElement; w: number; h: number; box?: Box }
+/** The name of a place, or of a `group`. `of` is the group that a place is in. */
+interface Name { to: Place | Group; group: boolean; of: Group; el: HTMLElement; w: number; h: number; box: Box | null }
 
 const NO_LINK = { rec: {} } as Ink;
 const near = (a: Middle, b: Middle) => Math.abs(a.s / b.s - 1) < 0.002 && Math.hypot(a.x - b.x, a.y - b.y) * a.s < 2;
@@ -56,6 +59,7 @@ export class Board extends Surface {
   private places = new Places();
   /** The places as they were looked up last. Looking takes a moment on a full board, so it is done when the pen rests. */
   private found: Place[] = [];
+  private grouped: { of: Place[] | null; groups: Group[] } = { of: null, groups: [] };
   private tiles = new Map<string, Tile>();
   private spare: HTMLCanvasElement[] = [];
   private layer = document.createElement('div');
@@ -70,7 +74,8 @@ export class Board extends Surface {
   private pumped = 0;
   private side = 0;                         // of a square, in canvas pixels
   private rim = 1;                          // how far a square goes on under the next one, in canvas pixels. A whole point, because Safari puts a canvas that begins at half a point one pixel off
-  private far: FarPicture | null = null; private farDue = true;
+  private fars: FarPicture[] = []; private farDue = true;
+  private bridges: Ink[] = [];              // what is on none of the coarse pictures, such as a long arrow from one group to another
   private work: Work | null = null;
   private ready = false;
   private shows = false;                    // where to begin is known
@@ -80,7 +85,8 @@ export class Board extends Surface {
   private flying = false;
   private trail: Middle[] = [];
   private wholeAt: Middle | null = null;
-  private lost: Place[] | null = null; private looked = false; private lostTimer = 0; private calmTimer = 0; private wakeTimer = 0;
+  private all = false;                      // the overview of the groups is open
+  private lost: (Place | Group)[] | null = null; private looked = false; private lostTimer = 0; private calmTimer = 0; private wakeTimer = 0;
   private changed = false;                  // since the picture was saved
   /** Slides and cards: pictures on the board, and what they show, which lives elsewhere. */
   private boxes: Ink[] = []; private guests: Shown | null = null;
@@ -92,8 +98,9 @@ export class Board extends Surface {
   get isReady() { return this.ready; }
   /** How much of the screen the list of places covers, on the right. */
   panel = 0;
-  /** The coarse picture of the whole board. */
-  get picture() { return this.far; }
+  get book() { return this.doc; }
+  /** The coarse pictures of the groups. */
+  get pictures() { return this.fars; }
   get window() { return this.seen(this.aim ?? this.view); }
 
   constructor(host: HTMLElement, doc: Notebook, tell: (s: SurfaceState) => void, start?: Spot | null) { super(host, doc, tell); this.begins(start ?? null); }
@@ -134,7 +141,8 @@ export class Board extends Surface {
     const p = await savedPicture(id).catch(() => null);
     if (this.raf === -1) { if (p) free(p.canvas); return; }
     if (p) {
-      this.showFar(p); if (!this.shows) this.put(this.fitView(p.area));
+      const parts = partsOf(p);
+      free(p.canvas); this.showFar(parts); if (!this.shows) this.put(this.fitView(parts.map(f => f.area).reduce(join)));
       await new Promise<void>(done => { setTimeout(done, 60); requestAnimationFrame(() => setTimeout(done)); });
     }
     try { await Promise.all([this.doc.load(id), this.doc.typedReady]); } catch (error) { console.error(error); return; }
@@ -159,8 +167,8 @@ export class Board extends Surface {
     this.dropWork();
     for (const t of this.tiles.values()) free(t.canvas);
     for (const c of [...this.spare, this.stage]) free(c);
-    if (this.far) free(this.far.canvas);
-    this.tiles.clear(); this.spare = []; this.far = null;
+    for (const f of this.fars) free(f.canvas);
+    this.tiles.clear(); this.spare = []; this.fars = [];
   }
 
   /* ---------- size and layout ---------- */
@@ -182,12 +190,15 @@ export class Board extends Surface {
     return all.length < 5 ? this.fitScale() : all[all.length >> 1];
   }
   private out(s = this.view.s) { return s < this.home * OUT * 0.999; }
-  /** However far you went, you can zoom out until your writing is on the screen. */
-  protected override get minScale() {
-    const b = wholeOf(this.found), least = this.home * OUT * 0.8;
-    if (!b) return least;
-    const { x, y } = this.middle(), far = (a: number, z: number, m: number) => Math.max(1, Math.abs(a - m), Math.abs(z - m));
-    return Math.min(least, this.fitView(b).s * 0.8, this.W * 0.42 / far(b.x0, b.x1, x), this.H * 0.42 / far(b.y0, b.y1, y));
+  /**
+   * You can always zoom out to about twenty screens side by side, and further until all your writing is on the screen, however far you went.
+   * It depends on where a pinch began, not on where it is now: a limit that moves under the fingers feels stuck. And it never pushes you in.
+   */
+  protected override minScale(from: View) {
+    const b = wholeOf(this.found), least = Math.min(this.fitScale() * FAR, this.home * OUT * 0.8);
+    if (!b) return Math.min(from.s, least);
+    const { x, y } = this.middle(from), far = (a: number, z: number, m: number) => Math.max(1, Math.abs(a - m), Math.abs(z - m));
+    return Math.min(from.s, least, this.fitView(b).s * 0.8, this.W * 0.42 / far(b.x0, b.x1, x), this.H * 0.42 / far(b.y0, b.y1, y));
   }
   protected override buildPages(page = this.doc.pages[0]) {
     let v = this.views[0];
@@ -241,9 +252,9 @@ export class Board extends Surface {
     if (n) this.uncover(false);
     return false;
   }
-  private showFar(p: FarPicture) {
-    if (this.far) free(this.far.canvas);
-    this.far = p;
+  private showFar(all: FarPicture[]) {
+    for (const f of this.fars) free(f.canvas);
+    this.fars = all;
     this.again();
   }
 
@@ -293,20 +304,22 @@ export class Board extends Surface {
     if (open !== this.staged) { this.staged = open; this.stage.style.visibility = open ? '' : 'hidden'; moved = true; }
     if (open && moved) this.compose(zooming);
   }
-  /** Draws all that is on the screen on the stage: the paper, the coarse picture, and the squares, unless they are shown themselves. */
+  /** Draws all that is on the screen on the stage: the paper, the coarse pictures, and the squares, unless they are shown themselves. */
   private compose(zooming: boolean) {
-    const { stage, dpr, far, view: { s, tx, ty } } = this, res = s * dpr, x = Math.round(tx * dpr), y = Math.round(ty * dpr), ctx = stage.getContext('2d', { alpha: false })!;
+    const { stage, dpr, view: { s, tx, ty } } = this, res = s * dpr, x = Math.round(tx * dpr), y = Math.round(ty * dpr), ctx = stage.getContext('2d', { alpha: false })!;
     const seen = { x0: -x / res, y0: -y / res, x1: (stage.width - x) / res, y1: (stage.height - y) / res };
     const full = zooming && this.covered(false);   // zooming in, the squares from before cover it all: nothing under them is seen
     if (!full) { ctx.setTransform(res, 0, 0, res, x, y); drawGround({ ctx, res, x, y }, this.v.page.paper, seen, s); }
+    if (!full && this.bridges.length) for (const step of inkSteps({ ctx, res, x, y }, this.bridges.filter(i => hits(i.box, seen) && !this.lifted?.has(i)), this.v.page.paper.color)) { ctx.setTransform(res, 0, 0, res, x, y); step(); }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (far && !full && hits(far.area, seen)) {   // only the part that is seen: it can be a tiny piece of it
+    const fars = full ? [] : this.fars.filter(f => hits(f.area, seen));
+    for (const far of fars) {   // only the part that is seen: it can be a tiny piece of it
       const { area: a, canvas: c } = far, x0 = Math.max(a.x0, seen.x0), y0 = Math.max(a.y0, seen.y0), x1 = Math.min(a.x0 + c.width / far.res, seen.x1), y1 = Math.min(a.y0 + c.height / far.res, seen.y1);
       ctx.imageSmoothingQuality = 'medium';
       if (x1 > x0 && y1 > y0) ctx.drawImage(c, (x0 - a.x0) * far.res, (y0 - a.y0) * far.res, (x1 - x0) * far.res, (y1 - y0) * far.res, x0 * res + x, y0 * res + y, (x1 - x0) * res, (y1 - y0) * res);
       ctx.imageSmoothingQuality = 'low';
     }
-    const fine = !full && !!far && !this.farDue && far.res > res * 0.7, { side, rim } = this, wide = side + 2 * rim;   // from far away the coarse picture is sharp enough, and calmer to look at
+    const fine = !full && !this.farDue && fars.every(f => f.res > res * 0.7), { side, rim } = this, wide = side + 2 * rim;   // from far away the coarse pictures are sharp enough, and calmer to look at
     for (const t of this.tiles.values()) {
       if ((!zooming && t.canvas.isConnected) || !hits(t.area, seen) || (fine && s < t.s * 0.45)) continue;
       const k = s / t.s;
@@ -372,7 +385,7 @@ export class Board extends Surface {
     this.tidy(moving);
     if (moving || !this.farDue) return null;
     const still = performance.now() - Math.max(this.quietSince, this.lastPen);
-    if (this.far && still < 300) { this.wakeIn(320 - still); return null; }
+    if (this.fars.length && still < 300) { this.wakeIn(320 - still); return null; }
     return this.coarse(inks);
   }
   private square(s: number, i: number, j: number, inks: Ink[]): Work {
@@ -392,10 +405,14 @@ export class Board extends Surface {
     };
     return work;
   }
-  /** The coarse picture of the whole board. Stray marks very far away are left out: they would make all the rest tiny. */
+  /** The coarse pictures: one for every group, and small ones for stray marks. */
   private coarse(inks: Ink[]): Work {
-    const p = farPicture(worthSeeing(inks, this.found) ?? { x0: NEW.x, y0: NEW.y, x1: NEW.x, y1: NEW.y }), t = farTarget(p);
-    return { key: 'far', area: null, t, at: 0, steps: inkSteps(t, inks.filter(i => hits(i.box, p.area) && !this.lifted?.has(i)), this.v.page.paper.color, this.contents, p.area), drop: () => free(p.canvas), done: () => { this.farDue = false; this.showFar(p); this.watch?.(); } };
+    const all = this.groupsOn(this.allPlaces()).map(g => g.box), parts = farPictures(all.length ? all : [{ x0: NEW.x, y0: NEW.y, x1: NEW.x, y1: NEW.y }]), within = (b: Box, a: Box) => b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1;
+    const strays = this.found.filter(p => p.stray && !parts.some(f => within(p.box, f.area)) && !all.includes(p.box)).slice(0, 40).map(p => farPictures([p.box], 1e5)[0]);
+    parts.push(...strays);
+    const steps = parts.flatMap(p => { const t = farTarget(p); return inkSteps(t, inks.filter(i => hits(i.box, p.area) && !this.lifted?.has(i)), this.v.page.paper.color, this.contents, p.area).map(step => () => { t.ctx.setTransform(t.res, 0, 0, t.res, t.x, t.y); step(); }); });
+    const bridges = inks.filter(i => !parts.some(f => within(i.box, f.area))).slice(0, 60);
+    return { key: 'far', area: null, t: farTarget(parts[0]), at: 0, steps, drop: () => parts.forEach(p => free(p.canvas)), done: () => { this.farDue = false; this.bridges = bridges; this.showFar(parts); this.watch?.(); } };
   }
   private dropWork() { this.work?.drop(); this.work = null; }
   private dropTile(t: Tile, spare = true) { if (this.tiles.get(t.key) === t) this.tiles.delete(t.key); t.canvas.remove(); if (spare) this.keepSpare(t.canvas); else free(t.canvas); }
@@ -427,7 +444,7 @@ export class Board extends Surface {
     this.later();
     this.schedule();
   }
-  /** Draws a part again on every square and in the coarse picture, or all of it when there is no `box`. */
+  /** Draws a part again on every square and in the coarse pictures, or all of it when there is no `box`. */
   protected override repaint(v: PageView, box: Box | null, added?: Ink[]) {
     const inks = this.doc.ink(this.v.page.id);
     if (!inks || !this.ready) return false;
@@ -442,7 +459,7 @@ export class Board extends Surface {
   private renew(box: Box, inks: Ink[], top?: (t: Target, area: Box | null) => (() => void)[]) {
     const { work, guests } = this, { paper } = this.v.page, shows = this.contents;
     const onTop = (t: Target, area: Box) => { t.ctx.save(); t.ctx.setTransform(t.res, 0, 0, t.res, t.x, t.y); for (const step of top!(t, area)) step(); t.ctx.restore(); };
-    if (work && (!work.area || hits(work.area, box))) { if (top) work.steps.push(...top(work.t, null)); else this.dropWork(); }
+    if (work && (!work.area || hits(work.area, box))) { if (top && work.area) work.steps.push(...top(work.t, null)); else this.dropWork(); }
     const known = new Map<number, Ink[]>(), by = (res: number) => {   // what lies in that part, and as far around it as the edge of a pixel can reach
       let some = known.get(res);
       if (!some) { const pad = 4 / res, wide = { x0: box.x0 - pad, y0: box.y0 - pad, x1: box.x1 + pad, y1: box.y1 + pad }; known.set(res, some = inks.filter(i => hits(i.box, wide) && !this.lifted?.has(i))); }
@@ -464,9 +481,9 @@ export class Board extends Surface {
       while (now.at < now.steps.length) this.step(now);
       now.done();
     }
-    if (this.far) {
-      const { area } = this.far, t = farTarget(this.far);
-      if (box.x0 < area.x0 || box.y0 < area.y0 || box.x1 > area.x1 || box.y1 > area.y1) this.farDue = true;
+    if (!this.fars.some(({ area: a }) => box.x0 >= a.x0 && box.y0 >= a.y0 && box.x1 <= a.x1 && box.y1 <= a.y1)) this.farDue = true;
+    for (const far of this.fars) {
+      const { area } = far, t = farTarget(far);
       if (hits(area, box)) { if (top) onTop(t, area); else if (by(t.res).length > 1500 && !this.live) this.farDue = true; else paintBoard(t, box, by(t.res), paper, null, shows); }
     }
     this.again();
@@ -478,10 +495,10 @@ export class Board extends Surface {
   }
   /** Keeps the picture for the shelf, and for the next time the board is opened. */
   private save() {
-    if (!this.changed || !this.far || !this.ready) return;
+    if (!this.changed || !this.fars.length || !this.ready) return;
     this.changed = false;
     const { page } = this.v, typed = this.doc.typed(page.id);
-    keepPicture(this.doc.id, page, this.far, this.farDue, worthSeeing((this.doc.ink(page.id) ?? []).concat(typed), this.allPlaces()), typed);
+    keepPicture(this.doc.id, page, this.fars, this.farDue, this.allPlaces(), typed);
   }
 
   /* ---------- pen ---------- */
@@ -695,7 +712,14 @@ export class Board extends Surface {
   private lastView(): View { const p = this.found.find(p => !p.stray) ?? this.found[0]; return p ? this.placeView(p, { x: (p.at.x0 + p.at.x1) / 2, y: (p.at.y0 + p.at.y1) / 2 }) : this.viewAt({ ...NEW, s: this.home }); }
   /** The places on the board, the newest first, and stray marks at the end. */
   allPlaces(): Place[] { if (this.ready) this.found = this.places.find(this.doc.ink(this.v.page.id) ?? [], this.doc.typed(this.v.page.id)); return this.found; }
+  private groupsOn(places: Place[]) {
+    if (this.grouped.of !== places) { const real = places.filter(p => !p.stray); this.grouped = { of: places, groups: groupsOf(real.length ? real : places) }; }
+    return this.grouped.groups;
+  }
+  /** The groups of places, the newest first. */
+  get groups() { return this.groupsOn(this.found); }
   private jump(to: View) {
+    this.all = false;
     const from = this.middle(this.aim ?? this.view), last = this.trail[this.trail.length - 1];
     if (!last || !near(from, last)) this.trail.push(from);
     if (this.trail.length > 40) this.trail.shift();
@@ -704,21 +728,35 @@ export class Board extends Surface {
   goToPlace(p: Place, on?: Point) { this.jump(this.placeView(p, on)); }
   /** The strokes of a place that has nothing else near it. */
   inksOf({ box }: Place) { return (this.doc.ink(this.v.page.id) ?? []).filter(i => i.box.x0 >= box.x0 && i.box.x1 <= box.x1 && i.box.y0 >= box.y0 && i.box.y1 <= box.y1); }
+  /** Shows all of a group, or goes into it when there is only one place in it. */
+  goToGroup(g: Group) { if (g.places.length < 2) this.goToPlace(g.places[0]); else { const to = this.fitView(g.box); this.jump(to); this.wholeAt = this.middle(to); this.report(); } }
+  toGroup(id: string) { this.allPlaces(); const g = this.groups.find(g => g.id === id); if (g) this.goToGroup(g); }
   toPlace(id: string) { const p = this.allPlaces().find(p => p.id === id); if (p) this.goToPlace(p); }
   /** The place that this belongs to, for a window on a typed page. */
   windowOn(box: Box): Win | null { const p = placeIn(this.allPlaces(), box); return p && { book: this.doc.id, page: this.v.page.id, area: roomAround(p.box), place: p.first }; }
   toWriting() { this.allPlaces(); this.jump(this.lastView()); }
-  /** The whole board, and with another tap back to where you were. */
+  /** The whole board, and with another tap back to where you were. With more groups: first the one you are in, then all of them, and then back. */
   toggleWhole() {
+    this.allPlaces();
+    if (this.all) { this.all = false; if (this.isWhole) this.goBackOne(); else this.report(); return; }
+    if (this.groups.length > 1) {
+      const seen = this.seen(this.aim ?? this.view), g = this.isWhole ? null : groupAt(this.groups, seen);
+      if (g && (g.box.x0 < seen.x0 || g.box.y0 < seen.y0 || g.box.x1 > seen.x1 - this.panel / this.view.s || g.box.y1 > seen.y1)) {
+        const to = this.fitView(g.box);
+        this.jump(to); this.wholeAt = this.middle(to);
+      } else this.all = true;
+      this.report();
+      return;
+    }
     if (this.isWhole) { this.goBackOne(); return; }
-    const b = wholeOf(this.allPlaces()), to = b ? this.fitView(b) : this.viewAt({ ...NEW, s: this.home });
+    const b = wholeOf(this.found), to = b ? this.fitView(b) : this.viewAt({ ...NEW, s: this.home });
     this.jump(to);
     this.wholeAt = this.middle(to);
     this.report();
   }
   private get isWhole() { return !!this.wholeAt && near(this.middle(this.aim ?? this.view), this.wholeAt); }
   /** One step back from the last jump. */
-  goBackOne() { const now = this.middle(this.aim ?? this.view); let p = this.trail.pop(); while (p && near(p, now)) p = this.trail.pop(); this.wholeAt = null; if (p) this.fly(this.viewAt(p)); else this.report(); }
+  goBackOne() { const now = this.middle(this.aim ?? this.view); let p = this.trail.pop(); while (p && near(p, now)) p = this.trail.pop(); this.wholeAt = null; this.all = false; if (p) this.fly(this.viewAt(p)); else this.report(); }
   private scaled(s: number): View { const { x, y } = this.middle(); return this.viewAt({ x, y, s }); }
   /** Back to the size you write at. */
   override fit() { this.glide(this.scaled(this.home)); }
@@ -784,8 +822,8 @@ export class Board extends Surface {
     this.say({
       page: 0, pages: 1, scale: Math.round(s / this.fitScale() * 100) / 100, fit: false,
       board: {
-        off: Math.abs((this.aim ?? this.view).s / this.home - 1) > SAME, whole: this.isWhole, back: this.trail.length > 0, locked: this.locked,
-        lost: this.lost && arrows(this.lost, { ...seen, x1: seen.x1 - this.panel / s }, s, { x: 70, top: 46, bottom: 144 }).map(({ place, x, y, turn }) => ({ id: place.id, name: place.name, x: Math.round(x), y: Math.round(y), turn: Math.round(turn * 100) / 100 })),
+        off: Math.abs((this.aim ?? this.view).s / this.home - 1) > SAME, whole: this.all || (this.isWhole && this.groups.length < 2), group: this.isWhole && this.groups.length > 1, all: this.all, back: this.trail.length > 0, locked: this.locked,
+        lost: this.lost && !this.all ? arrows<Place | Group>(this.lost, { ...seen, x1: seen.x1 - this.panel / s }, s, { x: 70, top: 46, bottom: 144 }).map(({ to, screens, x, y, turn }) => ({ id: to.id, group: 'places' in to, name: to.name, screens, x: Math.round(x), y: Math.round(y), turn: Math.round(turn * 100) / 100 })) : null,
       },
     });
   }
@@ -800,8 +838,9 @@ export class Board extends Surface {
       if (busy() || this.selected || this.typed?.typing) return;
       const seen = this.seen(), { id } = this.v.page;
       if (this.doc.ink(id)?.some(i => hits(i.box, seen)) || this.doc.typed(id).some(i => hits(i.box, seen))) return;
-      const all = this.allPlaces(), real = all.filter(p => !p.stray);
-      this.lost = real.length ? real : all.length ? all : null;
+      this.allPlaces();
+      const { groups } = this, { x, y } = this.middle(), inside = groups.find(g => hits(g.box, { x0: x, y0: y, x1: x, y1: y })) ?? (groups.length === 1 ? groups[0] : null);
+      this.lost = inside ? inside.places : groups.length ? groups : null;   // in a gap of a group its places are what you look for
       this.report();
     }, this.looked ? LOST_MS : 150);   // opened where nothing is: the way back is there at once
   }
@@ -809,23 +848,24 @@ export class Board extends Surface {
   /* ---------- from far away ---------- */
   /** Makes the names of the places, for when you are far out. */
   private nameAll() {
-    const all = this.found.filter(p => !p.stray);
     if (this.named === this.found) return;
+    const real = this.found.some(p => !p.stray), all = real ? this.groups.flatMap((g): Pick<Name, 'to' | 'group' | 'of'>[] => [...g.places.length > 1 ? [{ to: g, group: true, of: g }] : [], ...g.places.map(p => ({ to: p, group: false, of: g }))]) : [];
     this.names = []; this.named = this.found;
     if (!all.length) { this.labels.replaceChildren(); return; }
-    const most = Math.max(...all.map(p => p.count));
-    this.labels.replaceChildren(...all.map(place => {
+    const most = Math.max(...all.map(n => n.to.count));
+    this.labels.replaceChildren(...all.map(n => {
+      const { to } = n;
       const el = document.createElement('div');
       el.className = 'place-name';
-      if (place.name) el.append(Object.assign(document.createElement('b'), { textContent: place.name }));
-      el.style.fontSize = `${Math.round(14 + 6 * Math.sqrt(place.count / most))}px`;
-      this.names.push({ place, el, w: 0, h: 0 });
+      if (to.name) el.append(Object.assign(document.createElement('b'), { textContent: to.name }));
+      el.style.fontSize = `${Math.round(14 + 6 * Math.sqrt(to.count / most))}px`;
+      this.names.push({ ...n, el, w: 0, h: 0, box: null });
       return el;
     }));
-    for (const n of this.names) if (n.place.name) { const b = n.el.firstElementChild as HTMLElement; n.w = b.offsetWidth; n.h = b.offsetHeight; }
-    this.names.sort((a, b) => b.place.count - a.place.count);
+    for (const n of this.names) if (n.to.name) { const b = n.el.firstElementChild as HTMLElement; n.w = b.offsetWidth; n.h = b.offsetHeight; }
+    this.names.sort((a, b) => b.to.count - a.to.count);
   }
-  /** Names go above their places. Where two would cover each other, the place with more on it keeps its name. A place too small for a finger gets a ring. */
+  /** Names go above their places. A group that is small on the screen only has its own name. Where two would cover each other, the place with more on it keeps its name. A place too small for a finger gets a ring. */
   private placeNames() {
     const on = this.out();
     this.labels.hidden = !on; this.tags.hidden = on || this.view.s < 0.55;
@@ -833,9 +873,12 @@ export class Board extends Surface {
     this.nameAll();
     const { s, tx, ty } = this.view, taken: Box[] = [];
     for (const n of this.names) {
-      const { box: b } = n.place, cx = tx + (b.x0 + b.x1) / 2 * s, cy = ty + (b.y0 + b.y1) / 2 * s, w = (b.x1 - b.x0) * s, h = (b.y1 - b.y0) * s, small = w < TOUCH && h < TOUCH, top = small ? cy - TOUCH / 2 : cy - h / 2;
+      const g = n.of, tight = g.places.length > 1 && Math.max(g.box.x1 - g.box.x0, g.box.y1 - g.box.y0) * s < TIGHT, on = n.group ? tight || !!g.titled : !tight;
+      if (n.el.hidden === on) n.el.hidden = !on;
+      if (!on) { n.box = null; continue; }
+      const { box: b } = n.to, cx = tx + (b.x0 + b.x1) / 2 * s, cy = ty + (b.y0 + b.y1) / 2 * s, w = (b.x1 - b.x0) * s, h = (b.y1 - b.y0) * s, small = w < TOUCH && h < TOUCH, top = small ? cy - TOUCH / 2 : cy - h / 2;
       const at = { x0: cx - n.w / 2 - 3, x1: cx + n.w / 2 + 3, y0: top - n.h - 5, y1: top - 2 }, seen = cx > -200 && cx < this.W + 200 && cy > -this.H && cy < this.H * 2;
-      const free = !!n.w && seen && s * n.place.size! < READ && !taken.some(t => hits(t, at));
+      const free = !!n.w && seen && (s * n.to.size! < READ || (tight && !g.titled)) && !taken.some(t => hits(t, at));
       n.box = { x0: Math.min(cx - Math.max(w, TOUCH) / 2, free ? at.x0 : Infinity), x1: Math.max(cx + Math.max(w, TOUCH) / 2, free ? at.x1 : -Infinity), y0: free ? at.y0 : top, y1: Math.max(cy + h / 2, cy + TOUCH / 2) };
       if (free) taken.push(at);
       n.el.classList.toggle('small', small); n.el.classList.toggle('mute', !free);
@@ -848,10 +891,12 @@ export class Board extends Surface {
     this.typed?.leave();
     let best: Name | null = null, least = 24;
     for (const n of this.names) {
-      const b = n.box!, off = Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
-      if (off < least || (off === 0 && least === 0 && n.place.count < best!.place.count)) { best = n; least = off; }
+      const b = n.box;
+      if (!b || (n.group && Math.max(n.to.box.x1 - n.to.box.x0, n.to.box.y1 - n.to.box.y0) * this.view.s >= TIGHT)) continue;   // of a big group you mean the place
+      const off = Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+      if (off < least || (off === 0 && least === 0 && n.to.count < best!.to.count)) { best = n; least = off; }
     }
-    if (best) this.goToPlace(best.place, this.toPage(this.v)(p));
+    if (best) { if (best.group) this.goToGroup(best.of); else this.goToPlace(best.to as Place, this.toPage(this.v)(p)); }
   }
 }
 
