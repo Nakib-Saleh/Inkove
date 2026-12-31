@@ -26,7 +26,8 @@ const book = await c.js('doc.id'), firstPage = await c.js('doc.pages[0].id');
 // Linked: every note gets its file, with pictures of the handwriting, and the guides for AI tools.
 const said = await c.js(`${F}.link('${folder}', '${DIR}')`);
 t.ok('the folder can be linked', said === '', said);
-await c.until(`${F}.status('${folder}')?.state === 'ready'`, 'the first pass', 20000);
+// With the time 0 its first pass has not begun: it is still reading the folder.
+await c.until(`(s => s?.state === 'ready' && s.at > 0)(${F}.status('${folder}'))`, 'the first pass', 20000);
 let files = await c.js(`${F}.files('${DIR}')`);
 t.ok('each note has a file, and the guides are there', ['AGENTS.md', 'CLAUDE.md', 'Week 3.md', 'Practice.notebook.md', 'Practice.notebook/page-1.png'].every(f => files.includes(f)), files.join(', '));
 t.ok('the handwriting on the page is a picture beside it', files.some(f => /^Week 3\/drawing-\w+\.png$/.test(f)), files.join(', '));

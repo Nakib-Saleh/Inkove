@@ -48,4 +48,5 @@ await c.js(`location.hash = '#/notebook/n1'`); await c.until('window.doc?.ink("p
 const newer = c.js(`new Promise((ok, no) => { const q = indexedDB.open('interleaf', 8); q.onsuccess = () => { q.result.close(); ok(true); }; q.onblocked = () => no(new Error('blocked')); q.onerror = () => no(q.error); })`);
 t.ok('a newer tab is not kept waiting', await newer); await sleep(150);
 t.ok('and this one asks to be reloaded', await c.js(`document.body.innerText.includes('updated in another tab')`));
-const failed = t.done(c.errors); await c.close(); process.exit(failed ? 1 : 0);
+// What it still reads in the background then fails with the same message, as it should.
+const failed = t.done(c.errors.filter(e => !/updated in another tab/.test(e))); await c.close(); process.exit(failed ? 1 : 0);
