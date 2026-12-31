@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (1 January 2027):** all steps, groups of places and smooth fast zooming are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (1 January 2027):** all steps, groups of places and smooth fast zooming are built, tried on the iPad, and online. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
