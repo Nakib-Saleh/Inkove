@@ -37,7 +37,7 @@ Big files can't come and go until this is fixed.
 
 PDFs are kept inside the browser's own database. In Safari that is SQLite, whose file doesn't shrink by itself: on the laptop I put 100 MB into one, deleted all of it, and the file stayed at 100 MB. WebKit, which Safari is built on, never asks that file to shrink ([source](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp)). New notes use the room again, but the iPad doesn't get it back. A WebKit test browser on the laptop showed the same: 200 MB of files deleted, and the database still took 200 MB.
 
-A PDF kept as a file of its own does give its space back. In Chrome it was free right after deleting. This is not tried on the iPad yet, so step 0 is a test.
+A PDF kept as a file of its own does give its space back. In Chrome it was free right after deleting, and on the iPad too (step 0).
 
 Safari's own count of the space a website uses only goes up, until the app has been closed for a while. So Inkove has to count its files itself, and can't use that number to show what was freed.
 
@@ -91,7 +91,22 @@ Half of this works already. A notebook whose PDF is not on the device opens at t
 ### Step 0: one minute on the iPad
 
 - [x] A small test page saves 200 MB in a few ways, deletes it, and shows how much space really comes back. It is `scripts/space-test.html`, and `npm run ipad` serves it at `/space-test.html`
-- [ ] Run it on the iPad. The answer decides where the big files will live
+- [x] Run it on the iPad. The answer decides where the big files will live
+
+**Run on 31 December, in Safari 26.0 on the iPad.** The way that Inkove now stores new PDFs is the right one:
+
+| 200 MB, saved and removed again | Space that came back | Time to save | Longest wait of a small save meanwhile |
+|---|---|---|---|
+| Inside the notes database, as before | none | 1.4 s | 192 ms |
+| **As files of their own, as now** | **all of it** | **0.5 s** | **4 ms** |
+| As files of their own, written the newer way | all of it | 11.0 s | 2,740 ms |
+| In the browser's cache | all of it | 2.6 s | 42 ms |
+
+- The database gave its space back only when all of it was deleted. So PDFs from before this version keep theirs until Inkove starts afresh on the iPad.
+- Reading small pieces out of a big file takes about 2 ms each, and all of them were right.
+- Safari lets one website use up to 38.7 GB on this iPad, so Safari's limit is not the problem. The iPad's own free space is.
+
+The space is what Safari itself counts.
 
 ### Step 1: big files you can count on
 
@@ -149,7 +164,7 @@ This is the biggest change to how ink is saved. It comes last, and only if Setti
 
 `npm run ipad` on the laptop starts the version from this branch, with a test Drive that only exists on the laptop. It has its own library, so your real notes are not touched. Open the address it shows on both devices, with Chrome or Edge on the laptop. The first time, both browsers warn about the certificate.
 
-- [ ] Step 0: open the address with `/space-test.html` at the end on the iPad, and tap Start
+- [x] Step 0: open the address with `/space-test.html` at the end on the iPad, and tap Start
 - [ ] In Settings, choose "Use the test Drive on this laptop" on both. Import a big PDF on the laptop, and see it come to the iPad
 - [ ] On the iPad, choose "Remove from this iPad" in the menu of that notebook. A cloud shows on it within a minute at most
 - [ ] Open it again: the first page shows at once, a little blurry, and the pen works. The PDF follows
@@ -168,7 +183,7 @@ Only the real Google Drive can show one thing: whether it also gives the fingerp
 
 - Files come and go only while Inkove is open on the iPad, because Safari doesn't let web apps download in the background ([compatibility data](https://developer.mozilla.org/en-US/docs/Web/API/BackgroundFetchManager#browser_compatibility)). Before a trip, leave Inkove open until everything you keep has arrived. It shows how many are left.
 - Drive has to hold everything, as it does now.
-- Space that PDFs already take inside Safari's database is used again by new notes, but probably not given back, unless Inkove's data on the iPad is cleared once and synced again.
+- Space that PDFs already take inside Safari's database is used again by new notes, but not given back (step 0), unless Inkove's data on the iPad is cleared once and synced again.
 
 ## Sources
 
