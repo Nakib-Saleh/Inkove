@@ -5,6 +5,8 @@ import { defineConfig, type Plugin, type Rollup } from 'vite';
 
 const PDFJS = 'node_modules/pdfjs-dist', version = (JSON.parse(readFileSync(`${PDFJS}/package.json`, 'utf8')) as { version: string }).version;
 
+const slashes = (file = '') => file.replaceAll('\\', '/');
+
 /** What only drawing diagrams needs. Devices fetch it the first time a diagram is shown, and keep it then. */
 function laterFiles(bundle: Rollup.OutputBundle): Set<string> {
   const chunks = new Map(Object.values(bundle).flatMap(c => c.type === 'chunk' ? [[c.fileName, c] as const] : []));
@@ -19,10 +21,25 @@ function laterFiles(bundle: Rollup.OutputBundle): Set<string> {
     from.forEach(go);
     return seen;
   };
-  const diagrams = [...chunks.values()].find(c => c.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/text/diagram.ts'));
+  const diagrams = [...chunks.values()].find(c => slashes(c.facadeModuleId ?? '').endsWith('/src/text/diagram.ts'));
   if (!diagrams) return new Set();
-  const app = reach([...chunks.values()].filter(c => c.isEntry), diagrams);
-  return new Set([...reach([diagrams])].filter(f => !app.has(f)));
+  const app = reach([...chunks.values()].filter(c => c.isEntry), diagrams), needed = reach([diagrams]);
+  const own = [...needed].flatMap(f => chunks.get(f)?.moduleIds ?? []).map(slashes).find(id => /\/src\//.test(id) && !/\/node_modules\/|\/src\/text\/diagram\.ts$/.test(id));
+  if (own) throw new Error(`What draws diagrams needs ${own}, so its files would get new names with every update. See ownLoader in vite.config.ts.`);
+  return new Set([...needed].filter(f => !app.has(f)));
+}
+
+/**
+ * What draws diagrams has its own copy of the few lines that load files. With those in the app's main file, all its files
+ * got new names with every update: a window that was still open did not find them any more, and offline they were gone.
+ */
+function ownLoader(): Plugin {
+  const loader = '\0vite/preload-helper.js', own = '\0diagrams/preload-helper.js';
+  return {
+    name: 'own-loader', apply: 'build', enforce: 'pre',
+    resolveId: (id, from) => id === loader && /\/node_modules\/(mermaid|@mermaid-js)\/|\/src\/text\/diagram\.ts$/.test(slashes(from)) ? own : undefined,
+    async load(id) { return id === own ? { code: (await this.load({ id: loader })).code!, map: null } : undefined; },
+  };
 }
 
 /**
@@ -61,7 +78,7 @@ const smallFonts = (): Plugin => ({
 export default defineConfig({
   base: './',   // relative addresses, so the app works from any folder on any host
   define: { __PDFJS__: JSON.stringify(version) },
-  plugins: [react(), smallFonts(), offline()],
+  plugins: [react(), smallFonts(), ownLoader(), offline()],
   build: {
     target: 'safari17', chunkSizeWarningLimit: 700,
     // Some hosts do not know that .mjs files are scripts.

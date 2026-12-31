@@ -207,4 +207,6 @@
 .code.diagram.editing > .diagram-view:not(:empty) { border-top: 1px solid var(--line); }
 .diagram-view svg { max-width: 100%; height: auto; }
 .diagram-view .diagram-error { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--red); cursor: auto; }
+.diagram-view .diagram-wait { margin: 0; font-size: 14px; line-height: 1.5; color: var(--soft); cursor: auto; }
+.diagram-view .diagram-wait .link { margin: -8px 0; padding: 12px 8px; font-weight: 500; }
 .code.diagram.broken > .diagram-view { justify-content: flex-start; padding-top: 4px; }

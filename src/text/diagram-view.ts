@@ -2,6 +2,7 @@
 // the diagram goes there. Mermaid itself is loaded the first time a diagram comes near the screen, and only then.
 import { Plugin, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { saved } from '../data/db';
 
 export const isDiagram = (lang: unknown) => typeof lang === 'string' && /^(mermaid|mmd)$/i.test(lang.trim());
 
@@ -18,6 +19,17 @@ let colours: MutationObserver | null = null;
 /** One watcher for each scrolling page, for what comes near the screen. */
 const watchers = new WeakMap<Element, IntersectionObserver>();
 const near = new WeakMap<Element, DiagramView>();
+
+// What did not load is tried again when the connection returns, when Inkove is shown again, and now and then meanwhile.
+const waiting = new Set<DiagramView>(), SOON = 4000;
+let next = 0, pause = SOON;
+function again() {
+  clearTimeout(next); next = 0;
+  if (document.visibilityState !== 'visible') return;
+  const all = [...waiting]; waiting.clear();
+  all.forEach(d => void d.draw());
+}
+addEventListener('online', again); document.addEventListener('visibilitychange', again);
 
 export class DiagramView {
   readonly dom = document.createElement('div');
@@ -59,11 +71,29 @@ export class DiagramView {
     if (known) { this.shown = key; this.put(known); return; }
     if (!this.close) return;
     this.holder.classList.add('drawing');
-    let d: Drawn;
-    try { d = await (await load()).drawDiagram(text, key[0] === 'd'); keep(key, d); } catch { d = { error: 'The diagram could not be drawn: the part of Inkove that draws diagrams did not load. It loads when there is a connection.' }; }
+    let d: Drawn | null = null, wrong: unknown;
+    try { d = await (await load()).drawDiagram(text, key[0] === 'd'); keep(key, d); pause = SOON; } catch (error) { wrong = error; }
     this.holder.classList.remove('drawing');
     if (this.text.trim() !== text || `${dark() ? 'd' : 'l'}${text}` !== key || !live.has(this)) return;   // changed meanwhile: drawn again then
-    this.shown = key; this.put(d);
+    if (d) { this.shown = key; this.put(d); } else void this.wait(wrong);
+  }
+  /** A part of Inkove that draws it did not load. Nothing is wrong with its code: it is drawn as soon as that part loads. */
+  private async wait(wrong: unknown) {
+    waiting.add(this);
+    if (!next) { next = window.setTimeout(again, pause); pause = Math.min(pause * 2, 60_000); }
+    if (this.shown.slice(1) === this.text.trim()) return;   // still there, in the other colours
+    // With a connection, its file is gone: Inkove was updated, and this window still runs the version before.
+    const updated = await fetch('./sw.js', { cache: 'no-store', signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
+    const says = updated ? 'Inkove was updated. Reload it to draw this diagram.' : 'There is no connection. The diagram is drawn as soon as there is one.';
+    if (!waiting.has(this) || this.dom.firstChild?.firstChild?.textContent === says) return;
+    console.error(wrong);
+    const p = document.createElement('p'); p.className = 'diagram-wait'; p.textContent = says;
+    if (updated) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Reload';
+      b.addEventListener('click', e => { e.stopPropagation(); void saved().then(() => location.reload()); });
+      p.append(b);
+    }
+    this.shown = ''; this.holder.classList.remove('empty'); this.holder.classList.add('broken'); this.dom.replaceChildren(p);
   }
   private put(d: Drawn) {
     const svg = 'svg' in d ? d.svg : '';
@@ -80,7 +110,7 @@ export class DiagramView {
     this.view.focus();
   }
   destroy() {
-    clearTimeout(this.timer); live.delete(this); this.watcher?.unobserve(this.holder);
+    clearTimeout(this.timer); live.delete(this); waiting.delete(this); this.watcher?.unobserve(this.holder);
     this.holder.classList.remove('diagram', 'empty', 'broken', 'drawing'); this.dom.remove();
     if (!live.size) { colours?.disconnect(); colours = null; }
   }
