@@ -70,6 +70,10 @@ Cover the answers, then tap to reveal them.
 </tr>
 </table>
 
+### A whiteboard without edges
+
+Write in any direction, for as long as you like. Inkove finds the places where you wrote, groups them, and shows the way back, so nothing gets lost. Put slides, pages and notebooks on the board, or show a part of it live in your typed notes.
+
 ### Keep track of everything
 
 One set of pages, shown as a table, a board or a calendar. Drag a card and its status changes everywhere.
