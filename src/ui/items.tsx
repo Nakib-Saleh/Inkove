@@ -1,18 +1,19 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { Suspense, useState } from 'react';
-import { ArrowRightLeft, Columns2, Copy, Eye, EyeOff, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, FolderSync, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Presentation, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
-import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trail, trash, update, useItems, withContents } from '../data/library';
+import { ArrowRightLeft, Columns2, Copy, Eye, EyeOff, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, FolderSync, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Presentation, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
+import { create, duplicate, getItem, inTemplate, rename, restore, trail, trash, update, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { beside, go, routeNow, type Route } from '../route';
-import { confirm, Dialog, Menu, notify, part, prompt, type Anchor } from './bits';
+import { confirm, Menu, notify, part, prompt, type Anchor } from './bits';
 import { useDeskItems } from './Desk';
 import { spaceItems } from './space-menu';
 import { InkDialog } from './InkStyles';
-import { ExportDialog, pickFiles } from './pdf';
+import { pickFiles } from './pdf';
 import { openTemplates } from './ask-template';
 import { canLink } from '../folders/status';
 
-const LinkedDialog = part(() => import('./LinkedFrom')), BookColors = part(() => import('./PageLook').then(m => ({ default: m.BookColors })));
+const LinkedDialog = part(() => import('./LinkedFrom')), BookColors = part(() => import('./PageLook').then(m => ({ default: m.BookColors }))), MoveDialog = part(() => import('./MoveDialog'));
+export const ExportDialog = part(() => import('./Export'));
 
 export const nameOf = (item: Item) => item.title || 'Untitled';
 /** The colour of a notebook's cover, when it has one. Anything that is not a colour is left out. */
@@ -124,29 +125,8 @@ export function useItemMenu(openId?: string | null) {
       {coloring && <Suspense fallback={null}><BookColors item={coloring.item} anchor={coloring.anchor} onClose={() => setColoring(null)} /></Suspense>}
       {links && <Suspense fallback={null}><LinkedDialog id={links} onClose={() => setLinks(null)} /></Suspense>}
       {inking && <InkDialog id={inking} onClose={() => setInking(null)} />}
-      {exporting && <ExportDialog item={exporting} onClose={() => setExporting(null)} />}
-      {moving && <MoveDialog item={moving} onClose={() => setMoving(null)} />}
+      {exporting && <Suspense fallback={null}><ExportDialog item={exporting} onClose={() => setExporting(null)} /></Suspense>}
+      {moving && <Suspense fallback={null}><MoveDialog item={moving} onClose={() => setMoving(null)} /></Suspense>}
     </>,
   };
-}
-
-function MoveDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const all = useItems(), rows: { id: string | null; title: string; depth: number; item?: Item }[] = [{ id: null, title: 'All notes', depth: 0 }];
-  const walk = (parent: string | null, depth: number) => {
-    for (const f of childrenOf(all, parent)) if (fits(item.kind, f.kind) && f.id !== item.id) { rows.push({ id: f.id, title: nameOf(f), depth, item: f }); if (f.kind !== 'base') walk(f.id, depth + 1); }
-  };
-  walk(null, 1);
-  return (
-    <Dialog title={`Move "${nameOf(item)}" to`} onClose={onClose} className="small">
-      <div className="picker">
-        {rows.map(r => (
-          <button key={r.id ?? 'top'} disabled={r.id === item.parent || !canMove(item.id, r.id)} style={{ paddingLeft: 12 + r.depth * 18 }}
-            onClick={() => { move(item.id, r.id); onClose(); notify(`Moved to ${r.title}`); }}>
-            {r.item ? <ItemIcon item={r.item} /> : <Home size={17} strokeWidth={1.75} />}<span>{r.title}</span>{r.id === item.parent && <em>it's here now</em>}
-          </button>
-        ))}
-      </div>
-      <div className="row end"><button className="plain" onClick={onClose}>Cancel</button></div>
-    </Dialog>
-  );
 }

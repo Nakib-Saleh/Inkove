@@ -16,9 +16,8 @@ import { DeskButton } from './Desk';
 import { FindBar } from './FindBar';
 import { Missing, Trail } from './Folder';
 import { opened } from './here';
-import { useItemMenu } from './items';
+import { ExportDialog, useItemMenu } from './items';
 import { lastTab, Pages, type PagesTab } from './Pages';
-import { ExportDialog } from './pdf';
 import { nextTo, PasteButton, SelectionBar as Chosen } from './SelectionBar';
 import { ReadButton, isReading, useReading } from './reading';
 import { TapeButtons } from './TapeBar';
@@ -241,7 +240,7 @@ function Open({ doc, kit, item, lead, beside }: { doc: Notebook; kit: Kit | null
         {overview && kit ? <kit.PlaceList doc={doc} s={board()} reading={reading} onExport={() => setExporting(true)} onClose={() => setOverview(null)} /> : overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}
         {shelf && !reading && <Suspense fallback={null}><Stickers onClose={() => setShelf(false)} onPick={inks => { setShelf(false); setTools({ tool: 'lasso' }); s().paste(inks); }} /></Suspense>}
       </div>
-      {exporting && <ExportDialog item={item} onClose={() => setExporting(false)} />}
+      {exporting && <Suspense fallback={null}><ExportDialog item={item} onClose={() => setExporting(false)} /></Suspense>}
       {paper && !reading && <Suspense><PaperMenu anchor={paper} doc={doc} page={page.id} bar={innerHeight - (host.current?.clientHeight ?? innerHeight)} across={across} endless={!!kit}
         onAcross={on => { keep('pages-across', on ? '1' : '0'); setAcross(on); s().across = on; }} onClose={() => setPaper(null)} /></Suspense>}
     </div>

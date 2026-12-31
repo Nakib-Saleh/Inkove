@@ -13,7 +13,7 @@ import type { Box } from './stroke';
 import { typedInk } from './typed';
 
 export const CARD = { w: 240, h: 188 };
-const PICTURE = 134, SIDE = 12, SHARP = 2;   // how tall the picture is, room at the sides, and pixels of the picture for each unit
+const PICTURE = 134, SIDE = 12, BAND = 26, SHARP = 2;   // how tall the picture is, room at the sides, how tall a cover is, and pixels of the picture for each unit
 const ICONS = {   // as in the sidebar
   page: 'M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8',
   pdf: 'M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M11 18h2M12 12v6M9 13v-.5a.5.5 0 0 1 .5-.5h5a.5.5 0 0 1 .5.5v.5',
@@ -88,8 +88,8 @@ export class Card {
     if (this.picture) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(this.picture, 0, 0, w, PICTURE); }
     else {
       ctx.fillStyle = dark ? '#26272a' : '#faf9f7'; ctx.fillRect(0, 0, w, PICTURE);
-      const rows = item.kind === 'base', band = isColor(item.cover) ? 26 : 0;
-      if (band) { ctx.fillStyle = item.cover as string; ctx.fillRect(0, 0, w, band); }
+      const rows = item.kind === 'base', cover = coverOf(ctx, item.cover, w, BAND), band = cover ? BAND : 0;
+      if (cover) { ctx.fillStyle = cover; ctx.fillRect(0, 0, w, band); }
       ctx.font = `10.5px ${font}`; ctx.fillStyle = soft;
       let y = band + 20;
       for (const l of this.lines) for (const part of rows ? [short(ctx, l, w - 2 * SIDE)] : wrapped(ctx, l, w - 2 * SIDE)) {
@@ -117,6 +117,16 @@ export class Card {
   }
 }
 
+/** The cover of a page, a colour or a gradient as it is in `ui/PageLook.tsx`, for a band at the top. It has the slant that CSS gives it. */
+function coverOf(ctx: CanvasRenderingContext2D, cover: unknown, w: number, h: number) {
+  if (isColor(cover)) return cover;
+  const m = typeof cover === 'string' && /^linear-gradient\((\d+)deg((?:, #[0-9a-f]{6}){2,3})\)$/i.exec(cover);
+  if (!m) return null;
+  const a = Number(m[1]) * Math.PI / 180, x = Math.sin(a), y = -Math.cos(a), long = (Math.abs(w * x) + Math.abs(h * y)) / 2, colors = m[2].slice(2).split(', ');
+  const g = ctx.createLinearGradient(w / 2 - x * long, h / 2 - y * long, w / 2 + x * long, h / 2 + y * long);
+  colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
+  return g;
+}
 /** One line, cut off where there is no more room. */
 function short(ctx: CanvasRenderingContext2D, text: string, room: number) {
   if (ctx.measureText(text).width <= room) return text;

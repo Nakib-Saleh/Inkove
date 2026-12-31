@@ -1,4 +1,4 @@
-// Saving a whiteboard as a file: a PDF with a page for each place, a PDF with one big page, or a picture. Loaded when it is used first.
+// Saving a whiteboard as a file: a PDF with a page for each place, a PDF with one big page, or a picture.
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import type { Borrowing } from '../data/borrow';
@@ -7,7 +7,7 @@ import { count, Dialog, notify } from './bits';
 import { handOver, size } from './files';
 import { Getting } from './Getting';
 import { nameOf } from './items';
-import { fileNameOf, whole, Without } from './pdf';
+import { fileNameOf, whole, Without } from './export-file';
 
 type How = 'places' | 'whole' | 'picture';
 const HOW: [How, string][] = [['places', 'A page for each place'], ['whole', 'One big page'], ['picture', 'A picture']];
