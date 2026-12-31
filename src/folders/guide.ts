@@ -4,7 +4,7 @@
 
 const START = '<!-- inkove:start', END = '<!-- inkove:end -->';
 /** Changes whenever the words below change, so that an older guide in a folder is brought up to date. */
-export const GUIDE_VERSION = 2;
+export const GUIDE_VERSION = 3;
 
 export function guide(folder: string) {
   const name = folder.replace(/[*_`[\]]/g, '') || 'Untitled';
@@ -13,7 +13,7 @@ export function guide(folder: string) {
 
 This folder is linked to the folder **"${name}"** in Inkove, the owner's app for typed pages and handwriting. Inkove keeps the two the same, both ways: a file you change here changes the note in Inkove within a few seconds, and it reaches the owner's iPad through sync. What the owner writes in Inkove shows up here.
 
-The owner usually writes by hand, with a pen on an iPad. You can't see or change their pen strokes directly: you see them as pictures. You answer with typed text, and on notebook pages you can also draw, with ink of your own.
+The owner usually writes by hand, with a pen on an iPad. You can't see or change their pen strokes directly: you see them as pictures. You answer with typed text, and on notebook pages and whiteboards you can also draw, with ink of your own.
 
 ## What is in this folder
 
@@ -23,6 +23,8 @@ The owner usually writes by hand, with a pen on an iPad. You can't see or change
 | \`Name/\` next to \`Name.md\` | What belongs to the page "Name": its pictures, the pages inside it, and the notebook beside it | Add pages, notebooks and pictures in it. The pictures of handwriting are read-only. |
 | \`Name.notebook.md\` | A notebook: paper the owner writes on by hand. This file lists its pages and the typed text on them. | Yes: add typed text, drawings, pages and pictures |
 | \`Name.notebook/page-1.png\`, \`page-2.png\`… | How each page of that notebook looks now, with the handwriting | No, read-only |
+| \`Name.whiteboard.md\` | A whiteboard: an endless board the owner writes on by hand. This file lists the places on it and the typed text in them. | Yes: add typed text, drawings, pictures and new places |
+| \`Name.whiteboard/board.png\`, \`place-….png\` (or \`.jpg\`) | How the whole board and each place on it look now | No, read-only |
 | \`Name.database.md\` | A database, as a table | No, read-only |
 | Any other folder | A folder in Inkove | Yes |
 | \`AGENTS.md\`, \`CLAUDE.md\` | This guide | Only outside Inkove's part |
@@ -34,8 +36,9 @@ Inkove ignores all other files.
 - On a typed page, handwriting shows as picture lines, like \`![Handwriting](Name/drawing-1a2b3c.png)\`. Open those pictures to read what was written.
   - \`drawing-…\` is a drawing, or lines written between the paragraphs.
   - \`note-…\` is handwriting in the margin beside the paragraph above it, or marks written over its words.
-  - \`window-…\` is a window onto a notebook page, shown inside the typed page.
+  - \`window-…\` is a window onto a notebook page or a place on a whiteboard, shown inside the typed page.
 - In a notebook, open \`Name.notebook/page-N.png\` to see page N as it looks: the handwriting, the typed text, and the PDF page it shows, if any.
+- On a whiteboard, open the pictures that its file names: one of the whole board, and one of each place.
 - Pictures are brought up to date a few seconds after the owner writes.
 
 ## Typed pages (\`.md\`)
@@ -112,6 +115,47 @@ You can draw on a page with ink of your own: underline, circle or tick the owner
 - **Draw to help, not to replace.** Keep marks few and small, next to or around the owner's work. Don't draw over handwriting to hide it, and don't draw letters: write words as typed text.
 - Once Inkove has drawn it, the drawing is gone from the file and shows in the page picture. It is ink on the page then: you can't change or remove it from here, and the owner can move, reshape or erase it.
 
+## Whiteboards (\`.whiteboard.md\`)
+
+A whiteboard is an endless board that the owner writes on with a pen. Things that are written close together make a **place**. The file has a part for each place:
+
+\`\`\`
+# Physics
+
+![The whole board](Physics.whiteboard/board.png)
+
+## Place 1: Heat
+<!-- place id=mjv2xk3a pixels=1191x858 at=0%,12%,31%,40% -->
+![Place 1](Physics.whiteboard/place-mjv2xk3a.png)
+<!-- shows page 3 of "Lecture 3" (Lecture%203.notebook.md), x=52% y=10% w=44% h=35% -->
+
+<!-- text id=9c1d07 x=4% y=4% w=33% -->
+# Heat
+
+## Place 2
+<!-- place id=mjv31c0q pixels=780x640 at=45%,10%,20%,30% -->
+![Place 2](Physics.whiteboard/place-mjv31c0q.png)
+\`\`\`
+
+- **Look first.** Each place has its own picture, which is sharp enough to read. The picture of the whole board shows how the places lie. It is there when the board has more than one place, and \`at\` says where in it a place is: left, top, width and height.
+- **To write or draw in a place,** use the same lines as on a notebook page, \`<!-- text … -->\`, \`<!-- picture … -->\` and \`<!-- ink -->\`, in the part of that place. Everything is measured in the picture of the place: \`x\`, \`y\` and \`w\` are percent of that picture, and a drawing without a place of its own covers it, so its viewBox is the size from \`pixels\`, here \`viewBox="0 0 1191 858"\`.
+- **Leave out \`y\`** (or all three), and what you add goes under everything that is written in that place, or beside it when another place is in the way. That is the safest choice.
+- **To start a new place,** for a summary, a solution or a diagram of its own, add this at the end of the file. It is put on an empty part of the board, next to the place whose part is above it:
+
+  \`\`\`
+  ## Place: Summary
+  <!-- place -->
+  <!-- text -->
+  Heat flows from hot to cold.
+  \`\`\`
+
+  A new place is measured like an empty A4 page (\`viewBox="0 0 1191 1685"\`), or like a page as big as you say with \`size=WIDTHxHEIGHT\`. It ends up only as big as what you put on it.
+- **The name of a place** is the biggest heading in its typed text. To rename a place, change that text, not the \`## Place\` line. To name a place that has no name, add text that is a heading, such as \`# Heat\`.
+- **Lines that start with \`<!-- shows\`** say which slides and cards lie in a place. A slide is a page of a notebook, shown live. You can't change or move slides and cards from here, but you can open the notebook's own file and pictures to read all of it, and write on that page there.
+- You can't move or delete places, or change the handwriting. A few strokes with nothing near them are not listed.
+- **New whiteboard:** make a new \`Name.whiteboard.md\` with a part for each place, as above. Inkove lays the places out next to each other.
+- **Rename a whiteboard:** change its first line, \`# Name\`.
+
 ## The notebook beside a page
 
 In Inkove a typed page can have a notebook beside it, shown next to the text. It is the first notebook in the page's folder: for the page \`Week 3.md\` it is usually \`Week 3/Week 3.notebook.md\`.
@@ -122,8 +166,8 @@ In Inkove a typed page can have a notebook beside it, shown next to the text. It
 ## Checking the owner's work
 
 - Read their handwriting in the pictures first.
-- Don't rewrite what they wrote. Put your feedback after it: in a \`## Feedback\` section at the end of a typed page, or as typed text on the notebook page next to their work (or on a new page after it).
-- On a notebook page you can also mark their work with ink: circle or underline a mistake, tick what is right, and point an arrow from a remark to the line it is about.
+- Don't rewrite what they wrote. Put your feedback after it: in a \`## Feedback\` section at the end of a typed page, as typed text on the notebook page next to their work (or on a new page after it), or in that place on a whiteboard (or in a new place next to it).
+- On a notebook page or a whiteboard you can also mark their work with ink: circle or underline a mistake, tick what is right, and point an arrow from a remark to the line it is about.
 - Say clearly which line or step each remark is about.
 
 ## Good to know

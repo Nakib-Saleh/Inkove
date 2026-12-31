@@ -12,6 +12,7 @@ import { guide, withGuide } from '../src/folders/guide';
 import { Mirror, undoChange, type Tools } from '../src/folders/mirror';
 import { kindOf, plan, relative, safeName } from '../src/folders/names';
 import { readNotebook, writeNotebook } from '../src/folders/notebook-file';
+import { placeKey, roomIn, spotFor } from '../src/folders/board-file';
 import { fileToPage, pageToFile } from '../src/folders/page-file';
 import { changesOf, getLink, newLink } from '../src/folders/state';
 
@@ -20,6 +21,7 @@ const tools: Tools = {
   ink: async s => new Blob([`ink ${s.map(x => x.id).join()}`]),
   window: async w => new Blob([`window ${w.page}`]),
   page: async (p, jpeg) => new Blob([`page ${p.id} ${jpeg}`]),
+  board: async (p, hide) => async a => new Blob([`board ${p.id} ${[a.x0, a.y0, a.x1, a.y1].map(Math.round).join()}${hide.length ? ` without ${hide.length}` : ''}`]),
   picture: async (data, name) => ({ rec: { id: `pic${data.size}${name.replace(/\W/g, '')}`, name, data: await data.arrayBuffer(), type: 'image/png' }, w: 200, h: 100 }),
   pdf: async (file, parent, into) => {
     const page = (notebook: string, order: number): PageRec => ({ id: newId(), notebook, order, w: 794, h: 1123, paper: DEFAULT_PAPER });
@@ -419,3 +421,130 @@ describe('a linked folder', () => {
 async function Notebook(id: string) { await saved(); return pagesOf(id); }
 const box = (page: string, text: string, x: number, y: number): BoxRec => ({ id: newId(), page, order: 1, x, y, w: 600, h: 28, doc: { type: 'doc', content: [line(text)] }, text });
 void strokesOf;
+
+describe('a whiteboard in a linked folder', () => {
+  /** Rows of writing, as ink that is stored. */
+  const writing = (page: string, x: number, y: number, order: number, w = 400, h = 120): StrokeRec[] => {
+    const out: StrokeRec[] = [];
+    for (let r = 0; r <= h; r += 40) for (let c = 0; c < w; c += 50) out.push({ id: newId(), page, order: order + out.length, pen: 'ball', color: '#1f1f1f', size: 2, pts: Float32Array.from([x + c, y + r, 1.3, x + c + 40, y + r + 9, 1.3]) });
+    return out;
+  };
+  const put = (strokes: StrokeRec[], boxes: BoxRec[] = []) => save(['strokes', 'boxes'], tx => { for (const s of strokes) void tx.objectStore('strokes').put(s); for (const b of boxes) void tx.objectStore('boxes').put(b); });
+  const heading = (page: string, text: string, x: number, y: number): BoxRec => ({ id: newId(), page, order: 50, x, y, w: 260, h: 42, text, doc: { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text }] }] } });
+  /** A board with two places: "Heat", and one without a name to the right of it. */
+  async function board(parent: string) {
+    const item = create('notebook', parent, { title: 'Physics', board: true });
+    await saved();
+    const [page] = await pagesOf(item.id), heat = writing(page.id, 100, 200, 100), other = writing(page.id, 1500, 200, 200);
+    await put([...heat, ...other, { ...writing(page.id, 6000, 6000, 300)[0] }], [heading(page.id, 'Heat', 100, 140)]);
+    return { item, page, heat, other };
+  }
+  const file = 'Physics.whiteboard.md', H = placeKey(50), O = placeKey(200);
+  const sections = (text: string) => text.split(/^## /m).slice(1);
+  const inkOf = async (page: string) => (await strokesOf(page)).sort((a, b) => a.order - b.order);
+
+  it('is a file with a part for each place, a picture of each and of all of it', async () => {
+    const { folder, run, names, disk } = await linked(), { page, item } = await board(folder.id);
+    await run();
+    expect(await names()).toEqual(['AGENTS.md', 'CLAUDE.md', file, 'Physics.whiteboard/board.png', `Physics.whiteboard/place-${H}.png`, `Physics.whiteboard/place-${O}.png`].sort());
+    const text = await disk.text(file), [a, b, ...more] = sections(text);
+    expect(more).toEqual([]);   // the stray stroke is no place
+    expect(a).toMatch(new RegExp(`^Place 1: Heat\\n<!-- place id=${H} pixels=\\d+x\\d+ at=[\\d.,%]+ -->\\n!\\[Place 1\\]\\(Physics\\.whiteboard/place-${H}\\.png\\)\\n\\n<!-- text id=\\w+ x=[\\d.]+% y=[\\d.]+% w=[\\d.]+% -->\\n# Heat\\n`));
+    expect(b.startsWith('Place 2\n')).toBe(true);
+    expect(await disk.text(`Physics.whiteboard/place-${O}.png`)).toMatch(new RegExp(`^board ${page.id} 1466,166,`));
+    // Written on: only the pictures with something new are made again.
+    const before = (await disk.list())!.files; await put(writing(page.id, 1500, 360, 400, 100, 0)); await run();
+    const after = new Map((await disk.list())!.files.map(f => [f.path, f.time])), changed = before.filter(f => after.get(f.path) !== f.time).map(f => f.path);
+    expect(changed.sort()).toEqual([file, 'Physics.whiteboard/board.png', `Physics.whiteboard/place-${O}.png`].sort());
+    expect(getItem(item.id)!.board).toBe(true);
+  });
+
+  it('takes typed text and drawings in a place, where its picture shows it, and leaves the handwriting as it is', async () => {
+    const { folder, run, ai, disk } = await linked(), { page, heat, other } = await board(folder.id), mine = await inkOf(page.id);
+    await run();
+    const text = await disk.text(file), size = /pixels=(\d+)x(\d+)/.exec(sections(text)[1])!;
+    // Place 2 begins at 1466, 166 on the board, and its picture has 1.5 pixels for each unit.
+    await ai(file, `${text}\n<!-- text -->\nCheck the *second* line.\n\n<!-- ink -->\n\`\`\`svg\n<svg viewBox="0 0 ${size[1]} ${size[2]}"><ellipse cx="150" cy="90" rx="60" ry="30"/></svg>\n\`\`\`\n`);
+    await run(false);
+    const [note] = (await boxesOf(page.id)).filter(b => b.text !== 'Heat'), theirs = (await inkOf(page.id)).filter(s => !mine.some(m => m.id === s.id));
+    const right = Math.max(...other.map(s => s.pts[3])), low = Math.max(...other.map(s => s.pts[4]));
+    expect([note.text, note.x >= 1490 && note.x + note.w < right + 40, note.y > low && note.y < low + 60]).toEqual(['Check the second line.', true, true]);
+    expect(theirs.map(s => [s.shape, s.color])).toEqual([['ellipse', AI_INK]]);
+    expect([theirs[0].pts[0], theirs[0].pts[1]].map(Math.round)).toEqual([1466 + 60, 166 + 40]);
+    expect((await inkOf(page.id)).filter(s => mine.some(m => m.id === s.id))).toEqual(mine);
+    // The drawing is gone from the file, and the text has an id. Both can be undone.
+    const now = await disk.text(file); expect(now).not.toContain('<svg'); expect(sections(now)[1]).toMatch(/<!-- text id=\w+ [^\n]*-->\nCheck the \*second\* line\./);
+    await ai(file, now.replace('*second*', '*third*')); await run(false);
+    expect((await boxesOf(page.id)).map(b => b.text).sort()).toEqual(['Check the third line.', 'Heat']);
+    await ai(file, (await disk.text(file)).replace(/<!-- text id=\w+[^\n]*\nCheck the \*third\* line\.\n/, '')); await run(false);
+    expect((await boxesOf(page.id)).map(b => b.text)).toEqual(['Heat']);
+    const changes = await changesOf(folder.id); expect(changes.map(c => c.title)).toEqual(['Wrote in "Physics"', 'Wrote in "Physics"', 'Wrote in "Physics"']);
+    for (const c of changes) { await undoChange(c); await saved(); }
+    expect(await inkOf(page.id)).toEqual(mine); expect((await boxesOf(page.id)).map(b => b.text)).toEqual(['Heat']);
+    expect(heat.length).toBeGreaterThan(3);
+  });
+
+  it('puts things in the right place also when that was moved after its picture was made', async () => {
+    const { folder, run, ai, disk } = await linked(), { page, other } = await board(folder.id);
+    await run();
+    const text = await disk.text(file);
+    // The owner moves the second place far down: moved ink gets new ids, and keeps its order.
+    await save(['strokes'], tx => { for (const s of other) { void tx.objectStore('strokes').delete(s.id); void tx.objectStore('strokes').put({ ...s, id: newId(), pts: s.pts.map((v, i) => i % 3 === 1 ? v + 3000 : v) }); } });
+    await ai(file, `${text}\n<!-- text x=10% y=50% w=40% -->\nHere.\n`); await run(false);
+    const note = (await boxesOf(page.id)).find(b => b.text === 'Here.')!;
+    expect(note.y).toBeGreaterThan(3200); expect(note.y).toBeLessThan(3400); expect(note.x).toBeGreaterThan(1500);
+  });
+
+  it('makes a new place beside the others, with its name on the board', async () => {
+    const { folder, run, ai, disk } = await linked(), { page } = await board(folder.id);
+    await run();
+    await ai(file, `${await disk.text(file)}\n## Place 3: Summary\n<!-- place -->\n<!-- text -->\nHeat flows from hot to cold.\n\n<!-- ink w=40% -->\n<svg viewBox="0 0 100 50"><rect x="5" y="5" width="90" height="40"/></svg>\n`); await run(false);
+    const boxes = await boxesOf(page.id), name = boxes.find(b => b.text === 'Summary')!, note = boxes.find(b => b.text.startsWith('Heat flows'))!, text = await disk.text(file), all = sections(text);
+    expect(all).toHaveLength(3); expect(all[2]).toMatch(/^Place 3: Summary\n/); expect(all[2]).toContain('Heat flows from hot to cold.');
+    expect(name.x).toBeGreaterThan(1900 + 300); expect(note.y).toBeGreaterThan(name.y); expect(name.doc.content![0].type).toBe('heading');
+    const frame = (await inkOf(page.id)).find(s => !!s.shape)!; expect(frame.pts[1]).toBeGreaterThan(note.y + note.h);
+    // Text that is cut from one place and put into another goes along.
+    await ai(file, text.replace(/<!-- text id=\w+[^\n]*\nHeat flows from hot to cold\.\n/, '').replace(/(## Place 2\n[^\n]*\n[^\n]*\n)/, `$1\n<!-- text id=${note.id.replace(/-/g, '').slice(0, 8)} -->\nHeat flows from hot to cold.\n`)); await run(false);
+    const there = (await boxesOf(page.id)).find(b => b.text.startsWith('Heat flows'))!; expect(there.id).toBe(note.id); expect(there.x).toBeLessThan(2000); expect(await boxesOf(page.id)).toHaveLength(3);
+  });
+
+  it('is made from a new file, with its places apart, and stays the same board when its file gets another name', async () => {
+    const { folder, run, ai, gone, disk } = await linked();
+    await run();
+    const part = (n: number) => `## Place ${n}: Part ${n}\n<!-- place -->\n<!-- text -->\nAbout part ${n}.\n`;
+    await ai('Course.whiteboard.md', `# Course\n\n${[1, 2, 3, 4, 5].map(part).join('\n')}`); await run(false);
+    const item = childrenOf(allItems(), folder.id).find(i => i.title === 'Course')!, [page] = await pagesOf(item.id);
+    expect([item.kind, item.board, page.paper.pattern]).toEqual(['notebook', true, 'dotted']);
+    const text = await disk.text('Course.whiteboard.md');
+    expect(sections(text).map(s => s.split('\n')[0])).toEqual([1, 2, 3, 4, 5].map(n => `Place ${n}: Part ${n}`));
+    const names = (await boxesOf(page.id)).filter(b => /^Part/.test(b.text)); expect(new Set(names.map(b => Math.round(b.y))).size).toBe(2);   // two rows
+    await gone('Course.whiteboard.md'); await ai('Thermo.whiteboard.md', text); await run(false);
+    expect(getItem(item.id)!.title).toBe('Thermo'); expect(childrenOf(allItems(), folder.id)).toHaveLength(1);
+  });
+
+  it('says what its slides show, and hides those of notes that are hidden from AI', async () => {
+    const { folder, run, disk } = await linked(), { page } = await board(folder.id), slides = create('notebook', folder.id, { title: 'Lecture 3' }), secret = create('notebook', folder.id, { title: 'Diary' }), card = create('page', folder.id, { title: 'Energy' });
+    await saved(); await saveDoc(card.id, { type: 'doc', content: [line('x')] }, []);
+    const slide = async (book: string, x: number, order: number): Promise<StrokeRec> => ({ id: newId(), page: page.id, order, pen: 'ball', color: '#000000', size: 0, src: 'pic', pts: Float32Array.from([x, 600, 0, x + 300, 800, 0]), link: `#/notebook/${book}/${(await pagesOf(book))[0].id}`, show: 'page' });
+    await put([await slide(slides.id, 1500, 500), await slide(secret.id, 1850, 501), { ...await slide(slides.id, 100, 502), link: `#/page/${card.id}`, show: 'card' }]);
+    update(secret.id, { noAi: true }); await run(); await run();
+    const text = await disk.text(file);
+    expect(text).toMatch(/<!-- shows page 1 of "Lecture 3" \(Lecture%203\.notebook\.md\), x=[\d.]+% y=[\d.]+% w=[\d.]+% h=[\d.]+% -->/); expect(text).toContain('<!-- shows a card for the page "Energy" (Energy.md), ');
+    expect(text).toContain('something that the owner hides from AI'); expect(text).not.toContain('Diary');
+    expect(await disk.text('Physics.whiteboard/board.jpg')).toMatch(/ without 1$/);
+    // Written on a slide in its notebook: the board's pictures are made again.
+    const [first] = await pagesOf(slides.id), was = (await disk.list())!.files.find(f => f.path === 'Physics.whiteboard/board.jpg')!.time; await put([{ ...stroke(), page: first.id }]); await run();
+    expect((await disk.list())!.files.find(f => f.path === 'Physics.whiteboard/board.jpg')!.time).toBeGreaterThan(was);
+    // Reading the file again changes nothing.
+    const kept = await inkOf(page.id); await run(); expect(await inkOf(page.id)).toEqual(kept); expect(await disk.text(file)).toBe(text);
+  });
+
+  it('finds room for what has no place of its own', () => {
+    const place = { x0: 0, y0: 0, x1: 400, y1: 300 }, right = { x0: 900, y0: 0, x1: 1300, y1: 300 }, note = { x0: 0, y0: 324, x1: 300, y1: 380 };
+    expect(roomIn(note, place, [right])).toEqual(note);
+    expect(roomIn(note, place, [right, { x0: 0, y0: 350, x1: 400, y1: 900 }])).toEqual({ x0: 424, y0: 0, x1: 724, y1: 56 });
+    expect(spotFor(300, 200, [], null)).toEqual({ x: 100, y: 100 });
+    const beside = spotFor(300, 200, [place], place); expect(beside.x).toBeGreaterThan(400 + 339); expect(beside.y).toBe(0);
+    const under = spotFor(300, 200, [place, right], place); expect([under.x, under.y > 300 + 339]).toEqual([0, true]);
+  });
+});

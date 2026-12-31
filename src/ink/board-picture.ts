@@ -80,13 +80,13 @@ async function contentOf(page: PageRec) {
   return { inks, typed, text };
 }
 /** Draws a part of a board on its paper, sharply, as a file. `strips` is how much tape is on its slides. */
-async function pngOf(page: PageRec, { inks, text }: Awaited<ReturnType<typeof contentOf>>, area: Box, tape: boolean): Promise<{ file: Blob; w: number; h: number; strips: number }> {
-  const w = area.x1 - area.x0, h = area.y1 - area.y0, res = pictureScale(w, h, 2), canvas = document.createElement('canvas');
+async function pngOf(page: PageRec, { inks, text }: Awaited<ReturnType<typeof contentOf>>, area: Box, tape: boolean, sharp = 2, jpeg = false, hide?: Set<string>): Promise<{ file: Blob; w: number; h: number; strips: number }> {
+  const w = area.x1 - area.x0, h = area.y1 - area.y0, res = pictureScale(w, h, sharp), canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(w * res)); canvas.height = Math.max(1, Math.round(h * res));
   const ctx = canvas.getContext('2d')!, t = { ctx, res, x: -area.x0 * res, y: -area.y0 * res }, { color } = page.paper;
   ctx.setTransform(res, 0, 0, res, t.x, t.y);
-  drawGround(t, page.paper, area, res / 2);
-  const near = inks.filter(i => hits(i.box, area)), some = near.filter(i => !isTape(i.rec)), shown = await shownOn(some, color === 'dark', tape ? 'all' : 'none');
+  drawGround(t, page.paper, { ...area, x1: area.x0 + Math.ceil(canvas.width / res), y1: area.y0 + Math.ceil(canvas.height / res) }, res / 2);   // also under the last row, which can be a part of a pixel
+  const all = inks.filter(i => hits(i.box, area)), near = hide?.size ? all.filter(i => !hide.has(i.rec.id)) : all, some = near.filter(i => !isTape(i.rec)), shown = await shownOn(some, color === 'dark', tape ? 'all' : 'none');
   let until = performance.now() + 30;
   const run = async (list: Ink[], shows = shown?.steps) => {
     for (const step of inkSteps(t, list, color, shows, area)) {
@@ -94,6 +94,7 @@ async function pngOf(page: PageRec, { inks, text }: Awaited<ReturnType<typeof co
       if (performance.now() > until) { await new Promise(r => setTimeout(r)); until = performance.now() + 30; }   // the screen goes on meanwhile
     }
   };
+  if (near !== all) for (const { rec, box: b } of all) if (hide!.has(rec.id)) { ctx.fillStyle = '#9b9a9733'; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
   // Pictures lie under everything else. Each slide is drawn sharply, and let go before the next.
   if (shown) for (const i of some) if (i.rec.src) { await shown.sharpen(i, res); await run([i]); shown.blunt(i); }
   if (shown) await run(some.filter(i => !i.rec.src || i.rec.show), (_, i) => ({ steps: [], paper: shown.on(i)?.page.paper.color })); else await run(some);
@@ -101,7 +102,7 @@ async function pngOf(page: PageRec, { inks, text }: Awaited<ReturnType<typeof co
   shown?.destroy();
   text?.(ctx);
   if (tape) for (const i of near) if (isTape(i.rec)) drawTape(ctx, i.rec, shownColor(i.rec.color, color), false);
-  const file = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/png')), size = { w: canvas.width, h: canvas.height };
+  const file = await new Promise<Blob | null>(done => jpeg ? canvas.toBlob(done, 'image/jpeg', 0.85) : canvas.toBlob(done, 'image/png')), size = { w: canvas.width, h: canvas.height };
   free(canvas);
   if (!file) throw new Error('A picture of the whiteboard could not be made');
   return { file, ...size, strips };
@@ -117,4 +118,9 @@ export async function pngOfBoard(page: PageRec, tape: boolean): Promise<{ file: 
 export async function pngOfPlace(page: PageRec, win: { place?: number; area?: Box }): Promise<Blob> {
   const all = await contentOf(page), { inks, typed } = all, p = placeFor(placesIn(inks, typed), inks.concat(typed), win), b = p?.box, PAD = 16;
   return (await pngOf(page, all, b ? { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD } : win.area ?? { x0: 0, y0: 0, x1: page.w, y1: 300 }, false)).file;
+}
+/** Draws parts of a board as it is now, for AI tools: without tape, and with an empty grey box for each of these strokes. */
+export async function picturesOf(page: PageRec, hide: Set<string>) {
+  const all = await contentOf(page);
+  return async (area: Box, res: number, jpeg: boolean) => (await pngOf(page, all, area, false, res, jpeg, hide)).file;
 }

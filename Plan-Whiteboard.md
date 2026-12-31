@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (31 December 2026):** steps 0 to 3 and the first half of step 4 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (31 December 2026):** all steps are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
@@ -162,7 +162,7 @@ Every step is tried on your iPad first, and goes online when you say so.
 ### Step 4: the board everywhere (12, 17)
 
 - [x] A place from a board in a typed page, which grows with it
-- [ ] Whiteboards in linked folders, and the guide that tells AI tools how to use them
+- [x] Whiteboards in linked folders, and the guide that tells AI tools how to use them
 
 **Done when:** a typed page shows a place, and writing in either shows in both. An AI tool adds a diagram next to your writing, and your writing is unchanged.
 
@@ -212,7 +212,7 @@ Not chosen for now, and easy to add afterwards:
 - Places are worked out in a file of their own without any screen code, so unit tests can check them: gaps, strays, dividing, places that grow together, and erasing.
 - A box on the board is a picture with a `link`, and `show` says what of it is shown: a page, a part or a card. `src/ink/shown.ts` keeps the notebooks of all boxes open and draws them. Undo goes across both, with `src/data/book-change.ts`.
 - A window in a typed page has the order of the oldest stroke of the place it shows, which stays the same when the place is moved or grows. When that stroke is gone, it shows the place that lies where it was. `src/text/window-board.ts` finds the place and decides when the window gets bigger.
-- In linked folders: `Name.whiteboard.md`, with a part for each place, and `Name.whiteboard/` with the pictures. Places in the file are given in the pixels of those pictures, as for notebook pages now.
+- In linked folders: `Name.whiteboard.md`, with a part for each place, and `Name.whiteboard/` with the pictures. Everything in a place is measured in the picture of that place, as on notebook pages. `src/folders/board-file.ts` has the form of the file, and `src/folders/mirror.ts` puts new text beside or under what is there, never over it.
 - Tests: `tests/browser/board*.mjs` for each step, and a timed one on the full board next to `crowded` and `long`.
 
 ## Sources

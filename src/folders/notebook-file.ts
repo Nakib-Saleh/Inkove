@@ -13,7 +13,7 @@ export interface PicturePart { x?: Pos; y?: Pos; w?: Pos; src: string; alt: stri
 /** A drawing in SVG, made into ink on the page (drawing.ts). Once drawn, it is not in the file any more. */
 export interface InkPart { x?: Pos; y?: Pos; w?: Pos; svg: string }
 /** A page as the file has it. Without `id` it is new. */
-export interface PagePart { id?: string; paper?: Pattern; size?: { w: number; h: number }; texts: TextPart[]; pictures: PicturePart[]; drawings?: InkPart[] }
+export interface PagePart { id?: string; /** On a whiteboard: the name a place has in its heading. */ name?: string; paper?: Pattern; size?: { w: number; h: number }; texts: TextPart[]; pictures: PicturePart[]; drawings?: InkPart[] }
 /** `title` is null when the file has no `# Name` line. `before` is what came before the first page line. */
 export interface NotebookText { title: string | null; pages: PagePart[]; before: PagePart }
 
@@ -40,9 +40,16 @@ export function pixelsOf(w: number, h: number) { const k = pictureScale(w, h, PI
 
 /** The short form of an id used in the file. */
 export const short = (id: string) => id.replace(/-/g, '').slice(0, 8);
-const pct = (v: number, of: number) => `${Math.round(v / of * 1000) / 10}%`;
+export const pct = (v: number, of: number) => `${Math.round(v / of * 1000) / 10}%`;
 /** Spaces at line ends and empty lines around don't count as a change. */
 export const tidy = (s: string) => s.replace(/[ \t]+$/gm, '').trim();
+
+/** Typed text as the file has it: the line that says where it is, and the text. */
+export function textLine(t: { id: string; x: number; y: number; w: number; doc: DocJson }, w: number, h: number) {
+  let md = '';
+  try { md = writeMarkdown(schema.nodeFromJSON(t.doc)).trimEnd(); } catch { md = ''; }
+  return { line: `<!-- text id=${short(t.id)} x=${pct(t.x, w)} y=${pct(t.y, h)} w=${pct(t.w, w)} -->`, md };
+}
 
 export interface PageOut { id: string; n: number; w: number; h: number; paper: Pattern; slide: boolean; picture: string | null; texts: { id: string; x: number; y: number; w: number; doc: DocJson }[] }
 /** The file, and each piece of typed text as written, by its id. */
@@ -52,9 +59,7 @@ export function writeNotebook(title: string, pages: PageOut[]): { text: string; 
     out.push('', `## Page ${p.n}`, `<!-- page id=${short(p.id)} size=${sizeName(p.w, p.h)} paper=${p.paper}${p.slide ? ' pdf' : ''} pixels=${pixelsOf(p.w, p.h)} -->`);
     if (p.picture) out.push(`![Page ${p.n}](${p.picture})`);
     for (const t of p.texts) {
-      let md = '';
-      try { md = writeMarkdown(schema.nodeFromJSON(t.doc)).trimEnd(); } catch { md = ''; }
-      const line = `<!-- text id=${short(t.id)} x=${pct(t.x, p.w)} y=${pct(t.y, p.h)} w=${pct(t.w, p.w)} -->`;
+      const { line, md } = textLine(t, p.w, p.h);
       out.push('', line, md);
       texts[t.id] = { line, md: tidy(md) };
     }
@@ -62,7 +67,7 @@ export function writeNotebook(title: string, pages: PageOut[]): { text: string; 
   return { text: `${out.join('\n')}\n`, texts };
 }
 
-const MARK = /^\s*<!--\s*(page|text|picture|ink)\b(.*?)-->\s*$/i;
+const MARK = /^\s*<!--\s*(page|place|text|picture|ink)\b(.*?)-->\s*$/i;
 const FENCE = /^\s*(```|~~~)/, SVG_START = /<svg\b/i, SVG_END = /<\/svg\s*>/i;
 function attrs(s: string) {
   const out: Record<string, string> = {};
@@ -74,10 +79,12 @@ function attrs(s: string) {
 const posOf = (v: string | undefined): Pos | undefined => { const x = v === undefined ? null : /^(-?\d+(?:\.\d+)?)\s*(%)?$/.exec(v.trim()); return x ? { v: Number(x[1]), pct: !!x[2] } : undefined; };
 const IMAGE = /^\s*!\[([^\]]*)\]\(\s*<?([^)>\s]+)>?(?:\s+"[^"]*")?\s*\)\s*$/;
 
-const HEADING = /^##\s+Page\s+\d+\s*$/i;
-export function readNotebook(source: string): NotebookText {
+const PAGE = /^##\s+Page\s+\d+\s*$/i, PLACE = /^##\s+Place(?:\s+\d+)?\s*(?::\s*(.*?))?\s*$/i;
+/** What the file of a notebook says, or of a `board`, where every place counts as a page. */
+export function readNotebook(source: string, board = false): NotebookText {
+  const HEADING = board ? PLACE : PAGE;
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n'), pages: PagePart[] = [], before: PagePart = { texts: [], pictures: [] };
-  let title: string | null = null, page = before, heading = false;
+  let title: string | null = null, page = before, heading = false, name = '';
   let open: { part: TextPart; lines: string[]; line: string } | null = null, picture: Omit<PicturePart, 'src' | 'alt'> | null = null;
   // A drawing: its place, and its lines once `<svg` was there. `fence`: the line that ends the code block around it comes next.
   let ink: { at: Omit<InkPart, 'svg'>; lines: string[] | null } | null = null, fence = false;
@@ -89,7 +96,7 @@ export function readNotebook(source: string): NotebookText {
     open = null;
   };
   // A page heading without a page line after it starts a new page all the same.
-  const newPage = (part: PagePart = { texts: [], pictures: [] }) => { heading = false; page = part; pages.push(part); };
+  const newPage = (part: PagePart = { texts: [], pictures: [] }) => { heading = false; page = part; if (name) part.name = name; name = ''; pages.push(part); };
   for (const line of lines) {
     if (ink) {
       const got = ink.lines;
@@ -104,7 +111,7 @@ export function readNotebook(source: string): NotebookText {
     if (m) {
       close(); picture = null;
       const a = attrs(m[2]), kind = m[1].toLowerCase();
-      if (kind === 'page') { newPage({ ...(a.id && { id: a.id }), ...(patternOf(a.paper) && { paper: patternOf(a.paper) }), ...(sizeOf(a.size) && { size: sizeOf(a.size) }), texts: [], pictures: [] }); continue; }
+      if (kind === 'page' || kind === 'place') { newPage({ ...(a.id && { id: a.id }), ...(patternOf(a.paper) && { paper: patternOf(a.paper) }), ...(sizeOf(a.size) && { size: sizeOf(a.size) }), texts: [], pictures: [] }); continue; }
       if (heading) newPage();
       const place = { ...(posOf(a.x) && { x: posOf(a.x) }), ...(posOf(a.y) && { y: posOf(a.y) }), ...(posOf(a.w ?? a.width) && { w: posOf(a.w ?? a.width) }) };
       if (kind === 'text') open = { part: { ...(a.id && { id: a.id }), ...place, md: '', line: '' }, lines: [], line: line.trim() };
@@ -112,7 +119,8 @@ export function readNotebook(source: string): NotebookText {
       else picture = place;
       continue;
     }
-    if (HEADING.test(line)) { close(); picture = null; heading = true; continue; }
+    const head = HEADING.exec(line);
+    if (head) { close(); picture = null; heading = true; name = head[1] ?? ''; continue; }
     if (heading && line.trim()) newPage();
     if (picture) {
       const img = IMAGE.exec(line);
@@ -125,7 +133,7 @@ export function readNotebook(source: string): NotebookText {
     if (title === null && !pages.length && /^#\s+\S/.test(line)) { title = line.replace(/^#\s+/, '').replace(/\s+#*\s*$/, '').trim(); continue; }
     if (!line.trim() || /^\s*<!--.*-->\s*$/.test(line)) continue;
     const img = IMAGE.exec(line);
-    if (img && /\.notebook\//i.test(img[2])) continue;
+    if (img && /\.(notebook|whiteboard)\//i.test(img[2])) continue;
     open = { part: { md: '', line: '' }, lines: [line], line: '' };
   }
   close();

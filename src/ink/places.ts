@@ -19,6 +19,8 @@ export interface Place {
   last: number; at: Box;
   /** The highest typed heading in it, and how big its letters are. */
   name?: string; size?: number;
+  /** The typed text in it. */
+  texts?: string[];
   /** Only a few strokes, with nothing near them. */
   stray: boolean;
 }
@@ -37,7 +39,7 @@ const sizeOf = (d: DocJson) => HEAD[Math.min(HEAD.length, Number(d.attrs?.level)
 function wideOf(d: DocJson, wide: number, size = 16.5): number {
   if (d.type === 'doc' || /_?(list|item)$/i.test(d.type ?? '')) return Math.max(0, ...(d.content ?? []).map(c => wideOf(c, wide, size))) + (d.type === 'doc' ? 0 : 14);
   if (d.type !== 'paragraph' && d.type !== 'heading') return wide;
-  return Math.min(wide, wordsIn(d).length * (d.type === 'heading' ? sizeOf(d) : size) * 0.56 + 10);
+  return Math.min(wide, lettersIn(d) * (d.type === 'heading' ? sizeOf(d) : size) * 0.56 + 10);
 }
 /** Where something is seen: typed text ends where its words do. */
 export function seenBox({ rec, box: b }: Ink): Box { return rec.typed ? { ...b, x1: Math.min(b.x1, b.x0 + Math.max(30, wideOf(rec.typed.doc, b.x1 - b.x0))) } : b; }
@@ -67,7 +69,9 @@ function connects({ rec, box: b }: Ink) {
   return long < far * 1.5;
 }
 
-const wordsIn = (d: DocJson): string => d.text ?? (d.content ?? []).map(wordsIn).join('');
+const wordsIn = (d: DocJson): string => d.text ?? (d.type === 'math' ? String(d.attrs?.tex ?? '') : (d.content ?? []).map(wordsIn).join(''));
+/** How many letters wide a line is. A formula has fewer letters than its source, and they are wider. */
+const lettersIn = (d: DocJson): number => d.text?.length ?? (d.type === 'math' ? wordsIn(d).replace(/\\([a-z]+|.)/gi, 'x').replace(/[{}^_&\s]/g, '').length * 1.4 : (d.content ?? []).reduce((n, c) => n + lettersIn(c), 0));
 /** The first heading in typed text, and how big it is: 1 is the biggest. */
 export function headingOf(ink: Ink): { text: string; level: number; size: number } | null {
   let best: { text: string; level: number; size: number } | null = null;
@@ -142,6 +146,7 @@ export class Places {
       const n = label.get(ink.square!)!, head = headingOf(ink);
       put(ink, n);
       const p = made[n]!;
+      (p.texts ??= []).push(ink.rec.id);
       if (head && (head.level < p.level || (head.level === p.level && ink.box.y0 < p.top))) { p.name = head.text; p.size = head.size; p.level = head.level; p.top = ink.box.y0; }
     }
     let next = patches.length;
@@ -150,7 +155,7 @@ export class Places {
       const a = near(all[0]), b = near(all[all.length - 1]), n = a ?? b;
       if (n === undefined) put(ink, next++); else put(ink, n, a === b || a === undefined || b === undefined);
     }
-    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, first: p.first, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), stray: p.count <= FEW && !p.name && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
+    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, first: p.first, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), ...(p.texts && { texts: p.texts }), stray: p.count <= FEW && !p.name && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
     return this.known = out.sort((a, b) => +a.stray - +b.stray || b.last - a.last);
   }
 }

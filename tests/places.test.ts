@@ -98,6 +98,13 @@ describe('the places on a whiteboard', () => {
     expect(ends('short')).toBeLessThan(80);
     expect(ends('a line that is long enough to fill all of its box, and more than that')).toBeGreaterThan(299);
   });
+  it('count a formula as it looks, not as it is written down', () => {
+    const line = (type: string, tex: string) => typedInk({ id: newId(), page: 'p', order: ++order, x: 0, y: 0, w: 600, h: 30, text: '', doc: { type: 'doc', content: [{ type, attrs: { level: 1 }, content: [{ type: 'math', attrs: { tex } }] }] } });
+    const ends = (tex: string) => find([], [line('paragraph', tex)])[0].box.x1;
+    expect(ends('Q = mc\\Delta T')).toBeGreaterThan(80); expect(ends('Q = mc\\Delta T')).toBeLessThan(110);   // it is 90 wide on the screen
+    expect(ends('\\mathrm{\\alpha}_{\\beta}')).toBeLessThan(60);
+    expect(headingOf(line('heading', 'E = mc^2'))?.text).toBe('E = mc^2');
+  });
   it('are found on a very full board without delay', () => {
     const inks = Array.from({ length: 20 }, (_, n) => writing((n % 5) * 1500, Math.floor(n / 5) * 1500, 900, 1000)).flat();
     const p = new Places(); inks.forEach(i => p.add(i));

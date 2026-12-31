@@ -24,6 +24,7 @@ const tools: Tools = {
     if (!blob) throw new Error('A picture of the page could not be made');
     return blob;
   },
+  board: async (page, hide) => (await import('../ink/board-picture')).picturesOf(page, new Set(hide)),
   picture: async (data, name) => {
     const rec = await pictureRec(data, name);
     if (!rec) return null;
@@ -120,7 +121,7 @@ async function linkWith(folder: string, handle: FileSystemDirectoryHandle, addWh
   if (await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') return 'Inkove needs permission to change the files in that folder.';
   const listing = await new HandleDisk(handle).list();
   if (!listing) return `"${handle.name}" has too many files. Choose an empty folder, or one only for notes.`;
-  const notes = listing.files.filter(f => ['page', 'notebook', 'pdf'].includes(kindOf(f.path)));
+  const notes = listing.files.filter(f => ['page', 'notebook', 'board', 'pdf'].includes(kindOf(f.path)));
   const add = notes.length > 0 && await addWhatIsThere(notes.length, handle.name);
   running.get(folder)?.stop(); running.delete(folder);
   await newLink({ id: folder, handle, name: handle.name, made: Date.now() }, listing, !add);   // what an earlier link of this folder knew goes
@@ -167,7 +168,7 @@ if (import.meta.env.MODE !== 'production') {
       /** Every file in the folder, with its size, and the first bytes of pictures. */
       files: async (name: string) => (await new HandleDisk(await dirOf(name)).list())?.files.map(f => f.path).sort() ?? null,
       read: async (name: string, path: string) => { const [d, f] = split(path); return (await (await (await dirOf(name, d)).getFileHandle(f)).getFile()).text(); },
-      bytes: async (name: string, path: string) => { const [d, f] = split(path); return [...new Uint8Array(await (await (await (await dirOf(name, d)).getFileHandle(f)).getFile()).arrayBuffer())].slice(0, 8); },
+      bytes: async (name: string, path: string, most = 8) => { const [d, f] = split(path); return [...new Uint8Array(await (await (await (await dirOf(name, d)).getFileHandle(f)).getFile()).arrayBuffer())].slice(0, most); },
       size: async (name: string, path: string) => { const [d, f] = split(path); return (await (await (await dirOf(name, d)).getFileHandle(f)).getFile()).size; },
       /** What an AI tool does: writes a file whole. */
       write: async (name: string, path: string, text: string) => { const [d, f] = split(path), w = await (await (await dirOf(name, d)).getFileHandle(f, { create: true })).createWritable(); await w.write(text); await w.close(); },

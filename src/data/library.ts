@@ -136,8 +136,8 @@ export async function addPdfNotebook(title: string, parent: string | null, file:
 }
 
 /** Adds a notebook and saves what `fill` writes together with it: either all of it, or nothing. */
-export async function addNotebook(title: string, parent: string | null, paper: Paper, fill: (tx: Tx, id: string) => void, id: string = newId()) {
-  const now = Date.now(), item: Item = { id, kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper };
+export async function addNotebook(title: string, parent: string | null, paper: Paper, fill: (tx: Tx, id: string) => void, id: string = newId(), more: Partial<Item> = {}) {
+  const now = Date.now(), item: Item = { id, kind: 'notebook', parent, title, order: now, created: now, updated: now, trashed: null, paper, ...more };
   if (!await save(['items', 'pages', 'strokes', 'boxes'], tx => { void tx.objectStore('items').put(item); fill(tx, item.id); })) return null;
   items.set(item.id, item);
   changed();

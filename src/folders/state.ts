@@ -2,6 +2,7 @@
 // what Inkove knows about every file there, and the list of changes made there, to undo them. It stays on this device.
 import { openDB, type DBSchema } from 'idb';
 import type { BoxRec, DocJson, PageRec, StrokeRec } from '../data/types';
+import type { Box } from '../ink/stroke';
 import type { PageVersion } from '../sync/merge';
 import type { Listing } from './disk';
 import { kindOf, type Kind } from './names';
@@ -29,6 +30,8 @@ export interface BookWritten {
   title: string;
   /** Its pages in order, with the short id used in the file. */
   pages: { id: string; short: string }[];
+  /** Of a whiteboard, whose `pages` are its places: what the picture of each one showed, and where its oldest stroke was. */
+  places?: Record<string, { area: Box; at: [number, number] }>;
   /** The typed text on its pages as written: the line before it and the Markdown. */
   boxes: Record<string, { short: string; page: string; line: string; md: string; doc: DocJson }>;
 }
@@ -52,7 +55,7 @@ export interface Known {
   book?: BookWritten | null;
   /** A page's links to other notes, to write it again when their files get other names. */
   links?: string[];
-  /** The notebook pages that a page shows in windows. */
+  /** The notebook pages that a page shows in windows, or a whiteboard as slides. */
   windows?: string[];
   /** A picture: what was drawn, so that it is drawn again only when that changes. */
   key?: string;

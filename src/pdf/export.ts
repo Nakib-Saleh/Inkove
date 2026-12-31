@@ -10,7 +10,8 @@ import { EDGE, fillPath, gapOf, layered, ownBox, PAPER, rulesOf, shownColor, tin
 import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
 import { isOther } from '../ink/board-draw';
-import { cardOf, pageOf, placeOn } from '../ink/shown';
+import { cardOf, pageOf } from '../ink/box-link';
+import { placeOn } from '../ink/shown';
 import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import type { BoardPart, How } from './board';

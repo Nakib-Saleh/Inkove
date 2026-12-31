@@ -7,11 +7,11 @@
 import { onMoved } from '../data/coming';
 import { database, queued } from '../data/db';
 import { getItem, inTrash, onLibrary } from '../data/library';
-import { targetOf } from '../data/links';
 import { Notebook, type InkChange } from '../data/notebook';
 import type { PageRec, PaperColor, Slide, StrokeRec } from '../data/types';
 import { Slides, thumbOf, type Want } from '../pdf/pdf';
 import { inkSteps, isOther, type Shows } from './board-draw';
+import { cardOf, pageOf } from './box-link';
 import { Card } from './card';
 import { drawInk, drawSheet, drawTapes, goesOnTop, type Target } from './draw';
 import type { Ink } from './ink';
@@ -22,12 +22,6 @@ import { allCovered, isTape, onTape, tapesOf } from './tape';
 const THUMB = 400, MANY = 60;      // how wide the small picture of a slide is, and from how many on they are kept half as wide
 const WHOLE = 8e6;                 // pixels: a slide that is bigger on the screen is drawn in parts
 
-/** The page of a notebook that a box on a board shows. */
-export function pageOf({ link, show }: StrokeRec) {
-  const to = show && show !== 'card' ? targetOf(link) : null;
-  return to?.page ? { book: to.id, page: to.page } : null;
-}
-export const cardOf = ({ link, show }: StrokeRec) => show === 'card' ? targetOf(link)?.id : undefined;
 
 /** Where a page is on the board, in the box of this stroke: see `OnBoard`. */
 export function placeOn(rec: StrokeRec, page: PageRec) {
