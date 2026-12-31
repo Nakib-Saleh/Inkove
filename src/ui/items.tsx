@@ -118,6 +118,8 @@ export function useItemMenu(openId?: string | null) {
   const [menu, setMenu] = useState<{ item: Item; anchor: Anchor } | null>(null), [moving, setMoving] = useState<Item | null>(null), [exporting, setExporting] = useState<Item | null>(null), [inking, setInking] = useState<string | null>(null), [links, setLinks] = useState<string | null>(null), [coloring, setColoring] = useState<{ item: Item; anchor: Anchor } | null>(null);
   const [linked, setLinked] = useState<string | null>(null);
   return {
+    /** Whose menu is open. */
+    at: menu?.item.id,
     open: (item: Item, anchor: Anchor) => setMenu(m => m?.item.id === item.id ? null : { item, anchor }),
     element: <>
       {menu && <ItemMenu {...menu} openId={openId} onClose={() => setMenu(null)} onMove={() => setMoving(menu.item)} onExport={() => setExporting(menu.item)} onInk={() => setInking(menu.item.id)} onLinks={() => setLinks(menu.item.id)} onColor={() => setColoring(menu)} onLinked={() => setLinked(menu.item.id)} />}

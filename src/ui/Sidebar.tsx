@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronRight, ChevronsLeft, Cloud, CloudOff, Ellipsis, Home, Plus, Search, Settings, SquarePen, Trash2, Zap } from 'lucide-react';
 import { childrenOf, folderOf, trail, getItem, useShelf } from '../data/library';
 import type { Item } from '../data/types';
@@ -8,11 +8,13 @@ import { holdMenu } from './hold';
 import { ItemIcon, nameOf, newItem, NewMenu, routeOf, useItemMenu } from './items';
 import { connectNow, useSyncLine } from './sync-line';
 
+const FOLD_MS = 160;   // as long as the animation in styles.css
+
 function readOpen(): string[] { try { return JSON.parse(localStorage.getItem('open') ?? '[]') as string[]; } catch { return []; } }
 
 export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: () => void; onSearch: () => void; onSettings: () => void; onPick: () => void }) {
   const all = useShelf(), route = useRoute(), openId = route.at === 'trash' ? null : route.id;
-  const [open, setOpen] = useState(() => new Set(readOpen()));
+  const [open, setOpen] = useState(() => new Set(readOpen())), [folding, setFolding] = useState<string | null>(null), timer = useRef(0);
   const menu = useItemMenu(openId), [adding, setAdding] = useState<{ anchor: Anchor; target: string | null } | null>(null);
   // New things go into the folder on screen, or next to the open notebook or page.
   const here = openId ? getItem(openId) : undefined, target = folderOf(here);
@@ -21,6 +23,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
     const next = new Set(open);
     if (to) next.add(id); else next.delete(id);
     setOpen(next);
+    setFolding(id); clearTimeout(timer.current); timer.current = window.setTimeout(() => setFolding(null), FOLD_MS);
     localStorage.setItem('open', JSON.stringify([...next]));
   };
   const add = (to: string | null, anchor: Anchor) => setAdding(a => a && a.target === to ? null : { anchor, target: to });
@@ -29,7 +32,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
     const holds = item.kind === 'folder' || item.kind === 'page', name = nameOf(item);
     return (
       <li key={item.id}>
-        <div className={`tree-row ${item.id === openId ? 'on' : ''} ${!expanded && !pinned && inside.has(item.id) ? 'holds' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}
+        <div className={`tree-row ${item.id === openId ? 'on' : ''} ${item.id === menu.at ? 'menu-open' : ''} ${!expanded && !pinned && inside.has(item.id) ? 'holds' : ''}`} style={{ paddingLeft: 4 + depth * 14 }}
           {...holdMenu(at => menu.open(item, at))}>
           {folder
             ? <button className="twist" aria-label={expanded ? `Close ${name}` : `Open ${name}`} aria-expanded={expanded} onClick={() => toggle(item.id, !expanded)}><ChevronRight size={15} /></button>
@@ -40,7 +43,7 @@ export function Sidebar({ onClose, onSearch, onSettings, onPick }: { onClose: ()
           <IconButton icon={Ellipsis} size={17} label={`Actions for ${name}`} className="more" onClick={e => menu.open(item, anchorOf(e.currentTarget))} />
           {holds && !pinned && <IconButton icon={Plus} size={17} label={`Add inside ${name}`} className="more" onClick={e => add(item.id, anchorOf(e.currentTarget))} />}
         </div>
-        {expanded && <ul>{childrenOf(all, item.id).map(c => row(c, depth + 1))}</ul>}
+        {(expanded || (folder && folding === item.id)) && <ul className={folding !== item.id ? undefined : expanded ? 'unfolds' : 'folds'}>{childrenOf(all, item.id).map(c => row(c, depth + 1))}</ul>}
       </li>
     );
   };
