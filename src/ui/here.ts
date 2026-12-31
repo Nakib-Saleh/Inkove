@@ -4,10 +4,10 @@
 import type { ToPut } from '../sync/desk';
 
 /**
- * A place in something. In a notebook: a page, and how far it is scrolled. In a typed page: a place in the text, and how far below
+ * A place in something. In a notebook: a page, and how far it is scrolled. On a whiteboard: what is in the middle (`x`, `y`), and the scale (`s`). In a typed page: a place in the text, and how far below
  * the top of the screen it is. In a database: the view. `top` is how far a list is scrolled.
  */
-export interface Spot { page?: string; offset?: number; pos?: number; down?: number; view?: string; top?: number }
+export interface Spot { page?: string; offset?: number; x?: number; y?: number; s?: number; pos?: number; down?: number; view?: string; top?: number }
 /** `put`: a typed page puts what another device sent at its cursor, as one step. False when it can't, such as while it is read. */
 export interface Open { readonly id: string; where(): Spot | null; show(at: Spot): void; put?(wish: ToPut): boolean }
 

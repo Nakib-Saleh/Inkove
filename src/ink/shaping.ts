@@ -68,8 +68,10 @@ export class Shaping {
 /** What a scribble goes over, when scribbling erases: nearly all of a stroke has to be under it. */
 export function scribbled(pen: Pen, line: Point[], inks: Ink[], toScreen: (p: Point) => Point): Ink[] {
   if (!tools().writing.scribble || pen === 'marker' || pen === 'pencil' || pen === 'tape' || !isScribble(line)) return [];
-  const over = coverOf(line), tapes = tapesOf(inks).filter(i => !isPeeled(i.rec));
+  const over = coverOf(line), tapes = tapesOf(inks).filter(i => !isPeeled(i.rec)), xs = line.map(p => p.x), ys = line.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   return inks.filter(({ rec, box }) => {
+    const a = toScreen({ x: box.x0, y: box.y0 }), b = toScreen({ x: box.x1, y: box.y1 });
+    if (a.x > x1 || b.x < x0 || a.y > y1 || b.y < y0) return false;
     if (rec.src || rec.pen === 'tape' || tapes.some(t => hits(t.box, box))) return false;   // never something that is hidden
     const points = linesOf(rec).flat(), step = Math.max(1, Math.floor(points.length / 60)), some = points.filter((_, i) => i % step === 0);
     return some.filter(p => over(toScreen(p))).length >= some.length * 0.75;

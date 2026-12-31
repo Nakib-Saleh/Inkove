@@ -45,7 +45,7 @@ function spot(v: unknown): Spot | undefined {
   if (!isObject(v)) return undefined;
   const out: Record<string, unknown> = {};
   for (const k of ['page', 'view']) if (isId(v[k])) out[k] = v[k];
-  for (const k of ['offset', 'pos', 'down', 'top']) if (isNumber(v[k])) out[k] = v[k];
+  for (const k of ['offset', 'pos', 'down', 'top', 'x', 'y', 's']) if (isNumber(v[k])) out[k] = v[k];
   return Object.keys(out).length ? out as Spot : undefined;
 }
 /** A stroke, with a new id: the one it had belongs to the handwriting that stays on the other device. A link on it is only followed when it is tapped, and is checked again then. */

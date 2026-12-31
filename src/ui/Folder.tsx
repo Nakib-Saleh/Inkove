@@ -92,7 +92,7 @@ function LinkChip({ item }: { item: Item }) {
 /** How much is in it, for the line under its name. */
 function useSize(item: Item, all: Item[]) {
   const rows = useRowsIn(item.id), [pages, setPages] = useState(0);
-  const size = item.kind === 'folder' ? count(childrenOf(all, item.id).length, 'item') : item.kind === 'base' ? count(rows.filter(r => !r.trashed).length, 'row') : item.kind === 'notebook' && pages ? count(pages, 'page') : '';
+  const size = item.kind === 'folder' ? count(childrenOf(all, item.id).length, 'item') : item.kind === 'base' ? count(rows.filter(r => !r.trashed).length, 'row') : item.board ? 'Whiteboard' : item.kind === 'notebook' && pages ? count(pages, 'page') : '';
   return [size, setPages] as const;
 }
 
@@ -108,7 +108,7 @@ function Card({ item, all, onMenu }: { item: Item; all: Item[]; onMenu: (item: I
       <a className="stage" href={link(routeOf(item))} aria-label={name} {...holdMenu(at => onMenu(item, at))}>
         {item.kind === 'folder' ? <span className="folder-tile"><FolderIcon size={22} strokeWidth={1.5} /></span>
           : item.kind === 'page' ? <PageCover item={item} /> : item.kind === 'base' ? <BaseCover item={item} />
-          : bookColor(item) ? <BookCover item={item} onPages={setPages} /> : <Cover notebook={item.id} changed={item.updated} onPages={setPages} />}
+          : bookColor(item) ? <BookCover item={item} onPages={setPages} /> : <Cover item={item} onPages={setPages} />}
       </a>
       <button className="caption" aria-label={`Actions for ${name}`} onClick={e => onMenu(item, anchorOf(e.currentTarget))}><strong>{name}</strong><ChevronDown size={14} strokeWidth={2} /></button>
       <small className="about">{item.kind === 'folder' ? size : `${when(item.updated)}${size ? ` · ${size}` : ''}`}<Away item={item} /></small>

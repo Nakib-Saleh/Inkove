@@ -22,6 +22,8 @@ export interface Item {
   size?: { w: number; h: number };
   /** True for a notebook that was made from a PDF. */
   pdf?: boolean;
+  /** A whiteboard: a notebook with one page that has no edges. An older version shows the middle of it as an ordinary page. */
+  board?: true;
   /** Where the pen writes on a typed page. Pages without it write in the page. */
   ink?: InkStyle;
   /** A template: it is only copied, and shows under Templates instead of in its folder. */
@@ -92,8 +94,9 @@ export interface StoredRec {
   /** Someone took it off this device. It comes back when something that shows it is opened. */
   off?: true;
 }
-/** A small JPEG of a slide, or of a picture: then w and h are how big the picture itself is. They are shown while the file is not on this device. */
-export interface ThumbRec { id: string; data: ArrayBuffer; w?: number; h?: number }
+/** A small JPEG of a slide, or of a picture: then w and h are how big the picture itself is. They are shown while the file is not on this device.
+ *  Or a PNG of a whole whiteboard, without its paper: `area` is the part of it that is shown, in page units, and `stamp` when the board had last changed. */
+export interface ThumbRec { id: string; data: ArrayBuffer; w?: number; h?: number; area?: { x0: number; y0: number; x1: number; y1: number }; stamp?: number }
 
 /** What is on a typed page, in the shape that `src/text/schema.ts` describes. `files` lists the pictures in it, and `jots` the handwriting that is not in the text itself. */
 export interface DocRec { id: string; doc: DocJson; files: string[]; jots?: Jot[] }
@@ -137,6 +140,8 @@ export interface BoxRec { id: string; page: string; order: number; x: number; y:
 export interface StickerRec { id: string; order: number; w: number; h: number; strokes: StrokeRec[] }
 
 export const A4 = { w: 794, h: 1123 };
+/** How far a whiteboard goes in every direction, in page units: about a thousand pages. Further out, lines would lose their sharpness. */
+export const BOARD_END = 1_000_000;
 /** How tall a page is, or one sheet of it when it is a long page. */
 export const sheetOf = (p: { h: number; sheet?: number }) => p.sheet ?? p.h;
 export const newId = () => crypto.randomUUID();

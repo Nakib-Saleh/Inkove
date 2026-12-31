@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (31 December 2026):** planned, nothing is built yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (31 December 2026):** steps 0 and 1 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
@@ -86,7 +86,7 @@ So finding your way back is not an extra here. It is in the first version. Three
 
 ### Staying smooth
 
-- **The same writing code as notebooks.** What makes the pen feel right there (smoothing, palm protection, drawing only what is new) is not touched.
+- **The same writing code as notebooks.** What makes the pen feel right there (smoothing, palm protection, drawing only what is new) is the same code.
 - **Drawn in squares.** Only what is on the screen and just around it is drawn, a little in every frame, and it waits while the pen is down.
 - **A small picture of the whole board is always ready.** It is kept up to date while you write, and saved on the device. It shows at once when you open a board, and wherever the sharp drawing isn't ready yet. So zooming out never shows an empty screen.
 - **Simple lines from far away.** Where a stroke is thinner than a dot on the screen, a thin line is enough.
@@ -120,24 +120,34 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 ### Step 0: a very full board to try
 
-- [ ] The endless board itself: moving, zooming, writing, the edge that moves on, and the small picture that is always ready
-- [ ] In the trial version, a button that fills it with 30,000 strokes in 20 places
+- [x] The endless board itself: moving, zooming, writing, the edge that moves on, and the small picture that is always ready
+- [x] In the trial version, a button in Places that fills it with 30,000 strokes in 20 places
 
 **Done when:** on your iPad, the pen writes on the full board as smoothly as in a notebook, moving and zooming never stop or show an empty screen, and the board opens within a second. If not, I fix that before anything else is built.
 
+**On the laptop,** with its processor slowed down 4 times and 30,000 strokes on the board (the time from one picture on the screen to the next, which should stay below 17 ms):
+
+| | 95 of 100 are below |
+|---|---|
+| Writing, highlighting, erasing | 7 to 12 ms |
+| Moving, zooming | 6 to 12 ms |
+| Flying to the whole board | 18 ms |
+| Opening the board | something shows after 0.1 s, sharp after 0.8 s |
+
+
 ### Step 1: a board you can't get lost on (1, 3, 4, 5, 6, 7)
 
-- [ ] Whiteboard in the New menu, with its small picture on the shelf
-- [ ] Places with the small map, and stray marks apart
-- [ ] Arrows, "Back to my writing", the whole board in one tap, Back after every jump
-- [ ] It opens where you left it, one tap to your writing size, and the lock
+- [x] Whiteboard in the New menu, with its small picture on the shelf
+- [x] Places with the small map, and stray marks apart
+- [x] Arrows, "Back to my writing", the whole board in one tap, Back after every jump
+- [x] It opens where you left it, one tap to your writing size, and the lock
 
 **Done when:** you swipe and zoom around for ten seconds without looking, and one tap brings you back to your writing. This is the first version for everyday use.
 
 ### Step 2: the big picture (2, 8, 9)
 
-- [ ] Names that stay readable from far away
-- [ ] The pen that gets thicker when you are far out
+- [x] Names that stay readable from far away
+- [x] The pen that gets thicker when you are far out
 - [ ] Export as a PDF with a page for each place, as one big page, or as a picture
 
 **Done when:** you can read the names of ten places on the whole board, tap one and write on, and the PDF has one good page for each of them.

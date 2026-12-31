@@ -17,7 +17,7 @@ import { PagePick } from './LinkDialog';
 export default function WindowPick({ owner, onPick, onClose }: { owner: string; onPick: (win: Win) => void; onClose: () => void }) {
   const all = useItems(), [text, setText] = useState(''), [book, setBook] = useState<Item | null>(null), [page, setPage] = useState<PageRec | null>(null);
   const own = ownBook(owner)?.id, words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = all.filter(i => i.kind === 'notebook' && !i.template && !inTrash(i) && words.every(w => nameOf(i).toLowerCase().includes(w))).sort((a, b) => +(b.id === own) - +(a.id === own) || b.updated - a.updated).slice(0, 60);
+  const found = all.filter(i => i.kind === 'notebook' && !i.board && !i.template && !inTrash(i) && words.every(w => nameOf(i).toLowerCase().includes(w))).sort((a, b) => +(b.id === own) - +(a.id === own) || b.updated - a.updated).slice(0, 60);
   if (book && page) return <PartDialog title="Show all of it, or a part" page={page} onBack={() => setPage(null)} onClose={onClose} onPick={area => { onClose(); onPick({ book: book.id, page: page.id, ...(area && { area }) }); }} />;
   if (book) return (
     <Dialog title={`Which page of "${nameOf(book)}"?`} onClose={onClose}>

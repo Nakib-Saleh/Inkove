@@ -25,7 +25,7 @@ export interface Size { w: number; h: number }
 const NEAR_END = 0.3, MOST_SHEETS = 30;
 
 /** What changed on a page. `added` is set when ink was only put on top of what was there. */
-export interface InkChange { page: string; box: Box; added?: Ink[] }
+export interface InkChange { page: string; box: Box; added?: Ink[]; /** What is new on the page, and what is gone from it. Missing when it only has to be drawn again. */ put?: Ink[]; gone?: Ink[] }
 /** A place on a page, so the screen can go there. */
 export interface Place { page: string; box?: Box }
 /** `key` names a step that was made somewhere else, such as in a window on a typed page, which has a list of its own of what to undo. */
@@ -129,7 +129,7 @@ export class Notebook {
     let wait = this.loading.get(page);
     if (!wait) this.loading.set(page, wait = strokesOf(page).then(recs => {
       const list = recs.map(r => new Ink(r));
-      this.order = Math.max(this.order, ...recs.map(r => r.order));
+      for (const r of recs) this.order = Math.max(this.order, r.order);   // there can be more of them than a call can have values
       this.inks.set(page, list);
       this.loading.delete(page);
       return list;
@@ -197,15 +197,16 @@ export class Notebook {
       }
       const top = list.length ? list[list.length - 1].rec.order : -Infinity;
       const onTop = !lost.length && mine.every(i => i.rec.order >= top);
-      const old = lost.length ? list.filter(i => gone.has(i.rec.id)) : lost;
-      let next = old.length ? list.filter(i => !gone.has(i.rec.id)) : list;
+      const old: Ink[] = [];
+      let next = list;
+      if (lost.length) { const stay: Ink[] = []; for (const i of list) (gone.has(i.rec.id) ? old : stay).push(i); if (old.length) next = stay; }
       if (mine.length) {
         next = next.concat(mine);
         if (!onTop) next.sort((a, b) => a.rec.order - b.rec.order);
       }
       this.inks.set(page, next);
       const box = [...lost, ...old, ...mine].map(i => i.box).reduce(join);
-      this.onInk.forEach(f => f({ page, box, ...(onTop && { added: mine }) }));
+      this.onInk.forEach(f => f({ page, box, put: mine, gone: old, ...(onTop && { added: mine }) }));
     }
   }
   private store(removed: Ink[], added: Ink[]) {
@@ -323,7 +324,7 @@ export class Notebook {
     if (!list) { void this.loading.get(page)?.then(() => this.remoteInk(page, put, gone), () => {}); return; }
     const ids = new Set(put.map(s => s.id)), removed = list.filter(i => gone.has(i.rec.id) || ids.has(i.rec.id));
     if (!removed.length && !put.length) return;
-    this.order = Math.max(this.order, ...put.map(s => s.order));
+    for (const s of put) this.order = Math.max(this.order, s.order);
     this.swap(removed, put.map(s => new Ink(s)));
   }
 
@@ -474,7 +475,7 @@ export class Notebook {
   setPaper(ids: string[], paper: Paper) {
     this.reshape(ids, p => ({ paper: p.slide ? besideSlide(paper) : paper }));
     if (paper.file) return;   // a worksheet belongs to these pages, not to every new notebook
-    rememberPaper(paper);
+    rememberPaper(paper, getItem(this.id)?.board);
     update(this.id, { paper });
   }
   /** Uses a stored picture as the paper. The pages get its shape. */

@@ -64,11 +64,12 @@ export function drawingNow(page: PageRec, ink: Ink): Drawing {
   const out = host();
   try { return note(ink, page, lay(out, page, [ink])[0]); } finally { out.remove(); }
 }
-/** Something that draws all the typed text of a page, on a canvas that is set to page units. It goes over the ink, and `drawTapes` in ink/draw.ts over that. */
-export async function pagePainter(page: PageRec, inks: Ink[]): Promise<Draw> {
+/** Something that draws all the typed text of a page, on a canvas that is set to page units. It goes over the ink, and `drawTapes` in ink/draw.ts over that. A whiteboard is `endless`: nothing on it is outside the page. */
+export async function pagePainter(page: PageRec, inks: Ink[], endless = false): Promise<Draw> {
   const all = await drawingsOf(page, inks);
   return ctx => {
-    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, page.w, page.h); ctx.clip();
+    ctx.save();
+    if (!endless) { ctx.beginPath(); ctx.rect(0, 0, page.w, page.h); ctx.clip(); }
     all.forEach((d, i) => { const { x, y } = boxOf(inks[i]); ctx.save(); ctx.translate(x, y); d.draw(ctx); ctx.restore(); });
     ctx.restore();
   };

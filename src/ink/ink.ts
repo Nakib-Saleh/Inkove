@@ -12,6 +12,8 @@ export class Ink {
   private body?: Ink;
   /** How wide the words in typed text are, once somebody looked: its box is mostly wider. */
   wide?: number;
+  /** On a whiteboard: the first square it is in, as `places.ts` counts them. */
+  square?: number;
 
   constructor(readonly rec: StrokeRec) {
     this.box = newBox();

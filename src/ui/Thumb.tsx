@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { onMoved } from '../data/coming';
 import { boxesOf, filesOfPage, filesOfStrokes, pagesOf, strokesOf } from '../data/db';
 import { startOf } from '../data/docs';
@@ -11,9 +11,10 @@ import { Ink } from '../ink/ink';
 import { typedInk } from '../ink/typed';
 import { join } from '../ink/stroke';
 import { thumbOf } from '../pdf/pdf';
+import { part } from './bits';
 
 /** Calls `draw` when the element first comes near the screen. */
-function whenSeen(el: Element, draw: () => void) {
+export function whenSeen(el: Element, draw: () => void) {
   const seen = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) { seen.disconnect(); draw(); } }, { rootMargin: '300px' });
   seen.observe(el);
   return () => seen.disconnect();
@@ -25,8 +26,12 @@ const allReady = (page: PageRec, recs: StrokeRec[]) => Promise.all([ready(recs),
 /** What draws the typed text of a page, if there is any. */
 const typedOn = async (page: PageRec, inks: Ink[]) => inks.length ? (await import('../text/box-paint')).pagePainter(page, inks) : null;
 
-/** The first page of a notebook, at its own shape. `changed` is when the notebook was last edited. `onPages` hears how many pages it has. */
-export function Cover({ notebook, changed, onPages }: { notebook: string; changed: number; onPages?: (n: number) => void }) {
+const BoardCover = part(() => import('./BoardCover'));
+/** The first page of a notebook, at its own shape, or all of a whiteboard. `onPages` hears how many pages it has. */
+export const Cover = ({ item, onPages }: { item: Item; onPages?: (n: number) => void }) => item.board ? <Suspense fallback={<canvas className="cover board" width={200} height={148} />}><BoardCover item={item} /></Suspense>
+  : <FirstPage notebook={item.id} changed={item.updated} onPages={onPages} />;
+/** `changed` is when the notebook was last edited. */
+function FirstPage({ notebook, changed, onPages }: { notebook: string; changed: number; onPages?: (n: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null), told = useRef(onPages);
   told.current = onPages;
   useEffect(() => {

@@ -43,7 +43,7 @@ export default function Templates({ asking, onClose }: { asking: Asking; onClose
         <h3>Your templates</h3>
         <ul className="books">{mine.map(t => (
           <li key={t.id}>
-            <button className="card" aria-label={nameOf(t)} disabled={busy} onClick={() => void own(t)}>{t.kind === 'page' ? <PageCover item={t} /> : t.kind === 'base' ? <BaseCover item={t} /> : <Cover notebook={t.id} changed={t.updated} />}</button>
+            <button className="card" aria-label={nameOf(t)} disabled={busy} onClick={() => void own(t)}>{t.kind === 'page' ? <PageCover item={t} /> : t.kind === 'base' ? <BaseCover item={t} /> : <Cover item={t} />}</button>
             <div><p><strong>{nameOf(t)}</strong></p><IconButton icon={Ellipsis} size={18} label={`Change ${nameOf(t)}`} pressed={more === t.id} onClick={() => setMore(more === t.id ? null : t.id)} /></div>
             {more === t.id && <div className="change">
               <IconButton icon={SquareArrowOutUpRight} size={18} label="Open to change it" onClick={() => { onClose(); go(routeOf(t)); }} />

@@ -1,6 +1,6 @@
 // Actions on folders, notebooks and pages, used by the sidebar and the folder view.
 import { Suspense, useState } from 'react';
-import { ArrowRightLeft, Columns2, Copy, Eye, EyeOff, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, FolderSync, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Columns2, Copy, Eye, EyeOff, FileDown, FileText, FileType, FileUp, Folder, FolderPlus, FolderSync, Home, LayoutTemplate, Link2, Notebook, NotebookPen, Palette, Pencil, Pin, Presentation, Signature, SquarePen, Table2, Trash2 } from 'lucide-react';
 import { canMove, childrenOf, create, duplicate, fits, getItem, inTemplate, move, rename, restore, trail, trash, update, useItems, withContents } from '../data/library';
 import type { Item } from '../data/types';
 import { beside, go, routeNow, type Route } from '../route';
@@ -20,11 +20,12 @@ export const bookColor = (item: Item) => item.kind === 'notebook' && typeof item
 export const routeOf = (item: Item): Route => ({ at: item.kind, id: item.id });
 export function ItemIcon({ item, size = 17 }: { item: Item; size?: number }) {
   if (item.icon) return <span className="emoji" style={{ '--size': `${size}px`, width: size, height: size } as React.CSSProperties} aria-hidden>{item.icon}</span>;
-  const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : item.kind === 'base' ? Table2 : item.pdf ? FileType : Notebook, color = bookColor(item);
+  const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : item.kind === 'base' ? Table2 : item.pdf ? FileType : item.board ? Presentation : Notebook, color = bookColor(item);
   return <Icon size={size} strokeWidth={1.75} style={color ? { color } : undefined} />;
 }
 
-export async function newItem(kind: Item['kind'], parent: string | null) {
+export async function newItem(kind: Item['kind'] | 'board', parent: string | null) {
+  if (kind === 'board') { go(routeOf(create('notebook', parent, { board: true }))); return; }
   if (kind === 'base') { go(routeOf((await import('../base/data')).makeBase(parent))); return; }
   if (kind !== 'folder') { go(routeOf(create(kind, parent))); return; }
   const title = await prompt('New folder', '', 'Create');
@@ -38,6 +39,7 @@ export function NewMenu({ anchor, target, onClose, onPick = () => {} }: { anchor
   return <Menu anchor={anchor} onClose={onClose} label="New" className="new-menu" items={[
     { label: 'Page', name: 'New page', icon: FileText, run: done(() => void newItem('page', target)) },
     { label: 'Notebook', name: 'New notebook', icon: NotebookPen, run: done(() => void newItem('notebook', target)) },
+    { label: 'Whiteboard', name: 'New whiteboard', icon: Presentation, run: done(() => void newItem('board', target)) },
     { label: 'Database', name: 'New database', icon: Table2, run: done(() => void newItem('base', target)) },
     ...(inPage ? [] : [{ label: 'Folder', name: 'New folder', icon: FolderPlus, run: () => void newItem('folder', target) }]),
     null,
@@ -48,7 +50,7 @@ export function NewMenu({ anchor, target, onClose, onPick = () => {} }: { anchor
 export const pin = (item: Item) => update(item.id, { pinned: item.pinned ? null : Date.now() });
 
 export async function askRename(item: Item) {
-  const title = await prompt(`Rename ${item.template ? 'template' : item.kind === 'base' ? 'database' : item.kind}`, item.title);
+  const title = await prompt(`Rename ${item.template ? 'template' : item.kind === 'base' ? 'database' : item.board ? 'whiteboard' : item.kind}`, item.title);
   if (title !== null) rename(item.id, title);
 }
 /** Moves to the trash. `openId` is what is on screen, so we can leave it if it goes too. */
@@ -76,18 +78,18 @@ async function saveAsTemplate(item: Item) {
 
 export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onInk, onLinks, onColor, onLinked }: { item: Item; anchor: Anchor; openId?: string | null; onClose: () => void; onMove: () => void; onExport: () => void; onInk: () => void; onLinks: () => void; onColor: () => void; onLinked: () => void }) {
   const fromTemplate = { label: 'New from template…', icon: LayoutTemplate, run: () => openTemplates({ parent: item.id, pages: item.kind === 'page' }) }, desk = useDeskItems(item), now = routeNow();
+  const inside = ([['notebook', 'notebook', NotebookPen], ['board', 'whiteboard', Presentation], ['base', 'database', Table2]] as const).map(([kind, name, icon]) => ({ label: `New ${name} inside`, icon, run: () => void newItem(kind, item.id) }));
   return (
     <Menu anchor={anchor} onClose={onClose} items={[
       ...(item.kind === 'folder' ? [
         { label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate,
-        { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) },
-        { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) },
+        ...inside,
         { label: 'Import files here', icon: FileUp, run: () => pickFiles(item.id) },
         { label: 'New folder inside', icon: FolderPlus, run: () => void newItem('folder', item.id) }, null,
-      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate, { label: 'New notebook inside', icon: NotebookPen, run: () => void newItem('notebook', item.id) }, { label: 'New database inside', icon: Table2, run: () => void newItem('base', item.id) }, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
+      ] : item.kind === 'page' ? [{ label: 'New page inside', icon: SquarePen, run: () => void newItem('page', item.id) }, fromTemplate, ...inside, { label: 'Handwriting style…', icon: Signature, run: onInk }, null] : []),
       ...(item.template ? [] : [{ label: item.pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar', icon: Pin, run: () => pin(item) }]),
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
-      ...(item.kind === 'notebook' && !item.template ? [{ label: 'Cover colour…', icon: Palette, run: onColor }] : []),
+      ...(item.kind === 'notebook' && !item.board && !item.template ? [{ label: 'Cover colour…', icon: Palette, run: onColor }] : []),
       ...(item.template ? [] : [{ label: 'Move to…', icon: ArrowRightLeft, run: onMove }]),
       ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       ...(item.kind === 'notebook' || item.kind === 'base' ? [{ label: 'Linked from…', icon: Link2, run: onLinks }] : []),   // a page shows it below its text

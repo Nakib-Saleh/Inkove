@@ -87,10 +87,11 @@ export const inTrash = (item: Item) => !!item.trashed || trail(item).some(f => f
 export const inTemplate = (item: Item) => !!item.template || trail(item).some(f => f.template);
 
 export const DEFAULT_PAPER: Paper = { pattern: 'lined', color: 'white' };
-export const lastPaper = (): Paper => {
-  try { return JSON.parse(localStorage.getItem('paper') ?? '') as Paper; } catch { return DEFAULT_PAPER; }
+/** The paper that was chosen last. Whiteboards have theirs apart. */
+export const lastPaper = (board = false): Paper => {
+  try { return JSON.parse(localStorage.getItem(board ? 'board-paper' : 'paper') ?? '') as Paper; } catch { return board ? { pattern: 'dotted', color: 'white' } : DEFAULT_PAPER; }
 };
-export const rememberPaper = (paper: Paper) => keep('paper', JSON.stringify(paper));
+export const rememberPaper = (paper: Paper, board = false) => keep(board ? 'board-paper' : 'paper', JSON.stringify(paper));
 /** The page size chosen last, or null for A4 upright. New notebooks start with it. */
 export function lastSize(): { w: number; h: number } | null {
   try { const s = JSON.parse(localStorage.getItem('page-size') ?? 'null') as { w: number; h: number } | null; return s && s.w > 0 && s.h > 0 ? { w: s.w, h: s.h } : null; } catch { return null; }
@@ -104,10 +105,10 @@ export function lastInk(): InkStyle {
 export function setInk(id: string, ink: InkStyle) { keep('ink-style', ink); update(id, { ink }); }
 
 export function create(kind: Item['kind'], parent: string | null, more: Partial<Item> = {}): Item {
-  const now = Date.now(), size = kind === 'notebook' ? lastSize() : null;
+  const now = Date.now(), size = kind === 'notebook' && !more.board ? lastSize() : null;
   const item: Item = {
     id: newId(), kind, parent, title: '', order: now, created: now, updated: now, trashed: null,
-    ...(kind === 'notebook' && { paper: lastPaper() }), ...(size && { size }), ...(kind === 'page' && { ink: lastInk() }), ...more,
+    ...(kind === 'notebook' && { paper: lastPaper(more.board) }), ...(size && { size }), ...(kind === 'page' && { ink: lastInk() }), ...more,
   };
   items.set(item.id, item);
   changed();
@@ -212,7 +213,7 @@ export async function destroy(ids: string[]) {
   let unused: string[] = [];
   const ok = await save(['items', 'pages', 'strokes', 'files', 'stored', 'thumbs', 'docs', 'texts', 'boxes', 'stickers'], tx => {
     for (const id of gone) { void tx.objectStore('items').delete(id); void tx.objectStore('docs').delete(id); void tx.objectStore('texts').delete(id); }
-    for (const p of pages) void tx.objectStore('pages').delete(p.id);
+    for (const p of pages) { void tx.objectStore('pages').delete(p.id); void tx.objectStore('thumbs').delete(`board:${p.id}`); }
     for (const s of strokes) void tx.objectStore('strokes').delete(s);
     for (const b of boxes) void tx.objectStore('boxes').delete(b);
     // PDFs and pictures go too, once nothing shows them.

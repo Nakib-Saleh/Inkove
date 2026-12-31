@@ -36,7 +36,7 @@ addEventListener('hashchange', moved);
 // Going back between two visits to the same page of a notebook: the address stays the same then.
 addEventListener('popstate', () => { if (location.hash === here) moved(); });
 /** The place that was left through a link, when Back brought us here. */
-export const placeLeft = () => (history.state as { at?: { page: string; offset: number } } | null)?.at;
+export const placeLeft = () => (history.state as { at?: { page: string; offset: number; x?: number; y?: number; s?: number } } | null)?.at;
 /** Shows something else in place of what the address says. The way back stays the same. */
 export function instead(r: Route) { history.replaceState(history.state, '', link(r)); moved(); }
 export const routeNow = () => current;

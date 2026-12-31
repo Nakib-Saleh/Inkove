@@ -36,8 +36,8 @@ export default function LinkDialog({ now, onPick, onClose }: { now?: string; onP
       </form>
       <div className="picker">
         {web && <button onClick={() => pick(web)}><Globe size={17} strokeWidth={1.75} /><span>{wordsFor(web)}</span><em>website</em></button>}
-        {mine && !text && <button onClick={() => setBook(mine)}><Book size={17} strokeWidth={1.75} /><span>A page of this notebook…</span></button>}
-        {found.map(i => <button key={i.id} onClick={() => { if (i.kind === 'notebook') setBook(i); else pick(`#/${i.kind}/${i.id}`); }}><ItemIcon item={i} /><span>{nameOf(i)}</span><em>{trail(i).map(nameOf).join(' / ')}</em></button>)}
+        {mine && !mine.board && !text && <button onClick={() => setBook(mine)}><Book size={17} strokeWidth={1.75} /><span>A page of this notebook…</span></button>}
+        {found.map(i => <button key={i.id} onClick={() => { if (i.kind === 'notebook' && !i.board) setBook(i); else pick(`#/${i.kind}/${i.id}`); }}><ItemIcon item={i} /><span>{nameOf(i)}</span><em>{trail(i).map(nameOf).join(' / ')}</em></button>)}
         {!found.length && !web && text && <p className="quiet">Nothing found. For a website, type its whole address, such as example.com.</p>}
       </div>
       <div className="row end"><button className="plain" onClick={onClose}>Cancel</button></div>

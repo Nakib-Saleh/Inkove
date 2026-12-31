@@ -38,6 +38,8 @@ interface Session { id: string; page: PageRec; order: number; x: number; y: numb
 }
 
 const NARROW = 240, SIDE = 12;
+/** On a whiteboard: how wide new text is, and how wide it can get. */
+const WIDE = 420, WIDEST = 1600;
 
 export class Boxes implements TextLayer {
   private sheets = new Map<string, Sheet>();
@@ -88,7 +90,7 @@ export class Boxes implements TextLayer {
       this.cover(s);
       if (!s.stale) continue;
       if (performance.now() - began > 5) return true;   // the rest in the next frame, so that scrolling stays smooth
-      this.fill(s);
+      if (this.fill(s, this.surface.endless ? began + 6 : undefined)) return true;
     }
     for (const [id, s] of this.sheets) if (!close.has(id) && this.on?.page.id !== id) s.el.remove();
     return false;
@@ -117,13 +119,15 @@ export class Boxes implements TextLayer {
     s.el.append(el);
     s.tape = { el, key };
   }
-  private fill(s: Sheet) {
+  /** On a whiteboard there can be very much text: then some in every frame. True when there is more. */
+  private fill(s: Sheet, until = Infinity) {
     const inks = this.doc.typed(s.page.id), ids = new Set(inks.map(i => i.rec.id));
     s.stale = false;
     for (const [id, had] of s.shown) if (!ids.has(id) || id === this.on?.id) { had.el.remove(); s.shown.delete(id); }
     for (const ink of inks) {
       const { id } = ink.rec, had = s.shown.get(id), { x, y, w } = boxOf(ink);
       if (id === this.on?.id || had?.ink === ink) continue;
+      if (performance.now() > until) { s.stale = true; break; }
       const el = had && had.ink.rec.typed!.doc === ink.rec.typed!.doc ? had.el : boxEl(x, y, w);
       if (el !== had?.el) { el.append(renderBox(ink.rec.typed!)); if (had) had.el.replaceWith(el); else s.el.append(el); }
       placeBox(el, x, y, w);
@@ -131,6 +135,7 @@ export class Boxes implements TextLayer {
       s.shown.set(id, { ink, el });
     }
     this.measure(s);
+    return s.stale;
   }
   private measure(s: Sheet) {
     if (!s.el.isConnected) return;
@@ -212,6 +217,7 @@ export class Boxes implements TextLayer {
 
   /* ---------- typing ---------- */
   private begin({ page, x, y }: TapAt) {
+    if (this.surface.endless) { this.start({ id: newId(), page, order: this.doc.nextOrder(), x: x - 2, y: y - 17, w: WIDE }, null); this.on?.editor.focus(); return; }
     // In line with other text that starts nearly here.
     const same = this.doc.typed(page.id).map(i => boxOf(i).x).find(v => Math.abs(v - x) < 16), least = Math.min(NARROW, page.w - 2 * SIDE);
     const at = Math.max(SIDE, Math.min(same ?? x - 2, page.w - SIDE - least)), w = Math.max(least, page.w - at - Math.min(40, page.w * 0.05));
@@ -407,6 +413,7 @@ export class Boxes implements TextLayer {
       if (this.on !== s || (x === s.x && y === s.y)) return;
       const r = s.el.getBoundingClientRect(), to = this.surface.placeAt(r.left + 4, r.top + 4), page = to?.page ?? s.page;
       if (to && page.id !== s.page.id) { x = to.x - 4 / this.surface.scale; y = to.y - 4 / this.surface.scale; }
+      if (this.surface.endless) { this.put({ x, y }); return; }
       x = Math.max(0, Math.min(page.w - 60, x));
       // Words that would be beside the paper go to the next line instead.
       const over = x + s.w > page.w + 1;
@@ -417,7 +424,7 @@ export class Boxes implements TextLayer {
     const s = this.on;
     if (!s) return;
     let { w } = s;
-    this.drag(e, dx => { w = Math.max(60, Math.min(s.page.w - s.x, s.w + dx)); placeBox(s.el, s.x, s.y, w); }, () => { if (this.on === s && w !== s.w) this.put({ w }); });
+    this.drag(e, dx => { w = Math.max(60, Math.min(this.surface.endless ? WIDEST : s.page.w - s.x, s.w + dx)); placeBox(s.el, s.x, s.y, w); }, () => { if (this.on === s && w !== s.w) this.put({ w }); });
   }
   remove() {
     const s = this.on;
@@ -438,8 +445,8 @@ export class Boxes implements TextLayer {
     this.step();
     const s = this.on, ink = s?.ink;
     if (!s || !ink) return;
-    const b = boxOf(ink), below = b.y + b.h + 8, y = below + b.h < s.page.h || s.page.grows ? below : b.y + 14;
-    const copy: BoxRec = { ...b, id: newId(), order: this.doc.nextOrder(), x: y === below ? b.x : Math.min(b.x + 14, s.page.w - 60), y: Math.min(onLine(s.page, y), s.page.h - 30) }, next = typedInk(copy);
+    const b = boxOf(ink), { endless } = this.surface, below = b.y + b.h + 8, y = below + b.h < s.page.h || s.page.grows || endless ? below : b.y + 14;
+    const copy: BoxRec = { ...b, id: newId(), order: this.doc.nextOrder(), x: y === below ? b.x : Math.min(b.x + 14, s.page.w - 60), y: endless ? y : Math.min(onLine(s.page, y), s.page.h - 30) }, next = typedInk(copy);
     this.leave();
     this.doc.change([], [next]);
     this.open(next);

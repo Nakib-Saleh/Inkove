@@ -2,6 +2,7 @@
 import type { StrokeRec } from '../data/types';
 import { inside, pickAt, type Ink } from './ink';
 import { isBox, isClosed, isShape, tiltOf, type Point } from './shapes';
+import { hits, type Box } from './stroke';
 import { tools } from './tools';
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -69,7 +70,9 @@ export const canErase = (r: StrokeRec) => { const { only } = tools().eraser; ret
 
 /** What a loop chooses. A tap chooses the shape or picture under it, and so does a loop that is drawn inside a filled shape without anything else in it. */
 export function pickedBy(inks: Ink[], loop: Point[], tap: boolean, reach: number): Ink[] {
-  const can = inks.filter(i => canPick(i.rec)), found = tap ? [] : can.filter(i => inside(i, loop));
+  // Only what the loop goes around at all is looked at closely: a whiteboard can have very much on it.
+  const xs = loop.map(p => p.x), ys = loop.map(p => p.y), area: Box = { x0: Math.min(...xs) - reach, y0: Math.min(...ys) - reach, x1: Math.max(...xs) + reach, y1: Math.max(...ys) + reach };
+  const can = inks.filter(i => hits(i.box, area) && canPick(i.rec)), found = tap ? [] : can.filter(i => inside(i, loop));
   if (found.length) return found;
   const mid = loop.reduce((m, p) => ({ x: m.x + p.x / loop.length, y: m.y + p.y / loop.length }), { x: 0, y: 0 });
   const one = tap ? pickAt(can, loop[0].x, loop[0].y, reach) : pickAt(can.filter(i => i.rec.fill), mid.x, mid.y, 0);

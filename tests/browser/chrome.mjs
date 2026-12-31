@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const found = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** What is in the New menu, in the sidebar and above a folder. */
-const NEW = ['New page', 'New notebook', 'New database', 'New folder', 'New from template', 'Import'];
+const NEW = ['New page', 'New notebook', 'New whiteboard', 'New database', 'New folder', 'New from template', 'Import'];
 /** What is only in the sidebar, which a notebook keeps tucked away. */
 const SIDE = ['Settings and backup', 'Trash', 'Search', 'New', ...NEW];
 /** What opens a window over the notebook: the sidebar shown to reach it goes away again behind the window, as the paper was. */

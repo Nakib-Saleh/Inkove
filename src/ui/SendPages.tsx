@@ -10,7 +10,7 @@ import { ItemIcon, nameOf } from './items';
 
 export default function SendPages({ doc, ids, move, place, onClose, onDone }: { doc: Notebook; ids: string[]; move: boolean; place: () => unknown; onClose: () => void; onDone: () => void }) {
   const all = useItems(), [text, setText] = useState(''), [busy, setBusy] = useState(false), what = count(ids.length, 'page');
-  const books = all.filter(i => i.kind === 'notebook' && i.id !== doc.id && !inTrash(i) && nameOf(i).toLowerCase().includes(text.trim().toLowerCase())).sort((a, b) => b.updated - a.updated);
+  const books = all.filter(i => i.kind === 'notebook' && !i.board && i.id !== doc.id && !inTrash(i) && nameOf(i).toLowerCase().includes(text.trim().toLowerCase())).sort((a, b) => b.updated - a.updated);
   const send = async (to: { id: string } | null) => {
     let target: { id: string } | { title: string } | null = to;
     if (!to) { const title = await prompt('New notebook', '', 'Create'); target = title === null ? null : { title: title.trim() }; }
