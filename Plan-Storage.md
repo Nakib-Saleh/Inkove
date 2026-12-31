@@ -2,7 +2,7 @@
 
 How Inkove can hold a large library without filling the iPad.
 
-**Status (31 December 2026):** steps 1, 2 and 3 are built on the branch `storage` and pass all tests on the laptop. Nothing of it is online yet. Before that, it has to be tried on the iPad: see [Trying it](#trying-it).
+**Status (31 December 2026):** steps 1, 2 and 3 are online, after a try on the iPad. Still to check with the real Google Drive: that a file which is taken off the iPad really leaves. See [Trying it](#trying-it).
 
 ## The problem
 
@@ -162,14 +162,16 @@ This is the biggest change to how ink is saved. It comes last, and only if Setti
 
 ## Trying it
 
-`npm run ipad` on the laptop starts the version from this branch, with a test Drive that only exists on the laptop. It has its own library, so your real notes are not touched. Open the address it shows on both devices, with Chrome or Edge on the laptop. The first time, both browsers warn about the certificate.
+`npm run ipad` on the laptop starts a trial version, with a test Drive that only exists on the laptop. It has its own library, so your real notes are not touched. Open the address it shows on both devices, with Chrome or Edge on the laptop. The first time, both browsers warn about the certificate.
 
 - [x] Step 0: open the address with `/space-test.html` at the end on the iPad, and tap Start
-- [ ] In Settings, choose "Use the test Drive on this laptop" on both. Import a big PDF on the laptop, and see it come to the iPad
-- [ ] On the iPad, choose "Remove from this iPad" in the menu of that notebook. A cloud shows on it within a minute at most
-- [ ] Open it again: the first page shows at once, a little blurry, and the pen works. The PDF follows
+- [x] In Settings, choose "Use the test Drive on this laptop" on both. Import a big PDF on the laptop, and see it come to the iPad
+- [x] On the iPad, choose "Remove from this iPad" in the menu of that notebook. A cloud shows on it within a minute at most
+- [x] Open it again: the first page shows at once, a little blurry. The PDF follows
+- [ ] Write on the iPad while the PDF comes back, and see it on the laptop. It works in the engine that Safari is built on, but in the trial all the strokes were made on the laptop
+- [ ] With the real Google Drive: remove one notebook from the iPad, and see the cloud
 
-Only the real Google Drive can show one thing: whether it also gives the fingerprints of files in Inkove's hidden folder. Its documentation promises them for files stored in Drive, but says nothing about that folder. If it doesn't give them, nothing is lost, but nothing leaves the iPad either. Settings then keeps saying "Leaving", and Inkove needs another way to check. So after it goes online, the first thing to do is to remove one notebook from the iPad and see that the cloud appears.
+Only the real Google Drive can show one thing: whether it also gives the fingerprints of files in Inkove's hidden folder. Its documentation promises them for files stored in Drive, but says nothing about that folder. If it doesn't give them, nothing is lost, but nothing leaves the iPad either. Settings then keeps saying "Leaving", and Inkove needs another way to check. That is why the last point on the list matters.
 
 ## Left out on purpose
 
