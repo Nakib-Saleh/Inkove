@@ -4,8 +4,8 @@
 .surface.endless[data-paper=dark] { background: #202124; }
 .surface.hand { cursor: grab; }
 .surface.holds { cursor: grabbing; }
-.endless .ground, .endless .tiles, .endless .tile, .endless .far { position: absolute; left: 0; top: 0; pointer-events: none; }
-.endless .tile, .endless .far { max-width: none; }
+.endless .ground, .endless .board-squares, .endless .board-square, .endless .far { position: absolute; left: 0; top: 0; pointer-events: none; }
+.endless .board-square, .endless .far { max-width: none; }
 .endless .sheet { box-shadow: none; pointer-events: none; }
 .endless .sheet[data-mark]::after { display: none; }
 .endless .marks { overflow: visible; }

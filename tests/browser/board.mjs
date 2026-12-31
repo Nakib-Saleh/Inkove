@@ -17,23 +17,46 @@ await sleep(1300); t.ok('and an empty board has no arrows', !await c.js(`!!docum
 await c.draw(wave(400, 300), 200); await c.draw(wave(400, 360), 200); await c.draw(wave(400, 420), 200); await c.draw(wave(640, 300, 120), 200); await c.draw(wave(640, 360, 120), 200);
 await sleep(200);
 t.ok('the pen writes', await inks() === 5 && await dark(380, 270, 400, 180) > 800, `${await inks()} strokes`);
+// What is drawn while the pen is down lies exactly where the ink is afterwards: on the wet layer, and on the squares.
+const rows = layer => c.js(`(() => { let from = 1e9, to = -1; const look = (k, test) => { const r = k.getBoundingClientRect(), s = k.width / r.width, x0 = Math.max(0, Math.round((600 - r.left) * s)), x1 = Math.min(k.width, Math.round((700 - r.left) * s)), y0 = Math.max(0, Math.round((560 - r.top) * s)), y1 = Math.min(k.height, Math.round((700 - r.top) * s)); if (x1 <= x0 || y1 <= y0) return; const d = k.getContext('2d').getImageData(x0, y0, x1 - x0, y1 - y0).data; for (let i = 0; i < d.length; i += 4) if (test(d, i)) { const y = r.top + (y0 + Math.floor(i / 4 / (x1 - x0))) / s; from = Math.min(from, y); to = Math.max(to, y); } };
+  if (${JSON.stringify(layer)} === 'wet') look(surface.wet, (d, i) => d[i + 3] > 128); else for (const q of surface.tiles.values()) look(q.canvas, (d, i) => d[i] < 110); return [from, to]; })()`);
+for (const zoom of [1, 1.13]) {
+  await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: 900.3, y: 700.7, s: surface.home * ${zoom} })`); await sleep(200); await still();
+  await c.pen('mousePressed', 560, 620); for (let i = 1; i <= 30; i++) { await c.pen('mouseMoved', 560 + i * 6, 620); await sleep(6); } await sleep(80);
+  const down = await rows('wet'); await c.pen('mouseReleased', 740, 620); await sleep(250); const up = await rows('squares');
+  t.ok(`the ink stays where it was drawn when the pen lifts, at ${Math.round(zoom * 100)}%`, down[1] > down[0] && Math.abs(down[0] - up[0]) <= 0.5 && Math.abs(down[1] - up[1]) <= 0.5, JSON.stringify([down, up]));
+  await c.click('Undo'); await sleep(200);
+}
+await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: 397, y: 561, s: surface.home })`); await sleep(200); await still();
 await c.click('Highlighter'); await c.draw(c.line(390, 300, 620, 302), 200); await c.click('Ballpoint'); await sleep(200);
 const home = await view();
 await c.shot('board-1-writing.png');
 
 // Lost
-for (let i = 0; i < 4; i++) { await c.fingers([c.line(900, 500, 200, 440)], 120); await sleep(250); }
-await c.until('!surface.motion', 'the board to stop'); await still();
-const far = await view();
-t.ok('a finger moves the board, which ends about one screen past the writing', far.x > home.x + 500 && far.x < home.x + 2200, JSON.stringify([home, far]));
+const swipes = async (n, line) => { const all = [(await view())]; for (let i = 0; i < n; i++) { await c.fingers([line], 120); await sleep(250); all.push(await view()); } await c.until('!surface.motion', 'the board to stop'); await still(); all.push(await view()); return all; };
+const way = await swipes(9, c.line(900, 500, 200, 440)), far = way[way.length - 1], steps = way.slice(1, -1).map((v, i) => v.x - way[i].x);
+t.ok('a finger moves the board, and it never comes to an end', far.x > home.x + 5000 && steps.every(s => s > 400), JSON.stringify([home, far, steps.map(Math.round)]));
 await c.until(`document.querySelector('.way-back')`, 'the arrows to come', 3000);
 t.ok('an empty screen has an arrow that points to the writing', await c.js(`(() => { const w = document.querySelector('.way'), r = w.getBoundingClientRect(); return document.querySelectorAll('.way').length === 1 && r.left < 160; })()`));
 await c.shot('board-2-lost.png');
+await c.fingers([c.line(600, 300, 560, 640)], 200); await c.fingers([c.line(300, 400, 1000, 400)], 40); await sleep(200);
+{ // the arrows and the button never cover each other, wherever the writing is
+  const bad = []; for (const [dx, dy] of [[0, -4000], [300, -4000], [-900, -4000], [0, 4000], [4000, 0], [4000, -4000], [-4000, -2600]]) {
+    await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x} + ${dx}, y: ${home.y} + ${dy}, s: surface.home })`); await c.until(`document.querySelector('.way-back .way')`, 'the arrows', 4000); await sleep(80);
+    const over = await c.js(`(() => { const all = [...document.querySelectorAll('.way-back button'), document.querySelector('.board-bar')].map(b => b.getBoundingClientRect()); return all.some((a, i) => all.some((b, j) => j > i && a.left < b.right + 3 && b.left < a.right + 3 && a.top < b.bottom + 3 && b.top < a.bottom + 3)) || all.some(r => r.left < 0 || r.right > innerWidth || r.bottom > innerHeight); })()`); if (over) bad.push([dx, dy]);
+    if (dx === 300) await c.shot('board-2-lost-above.png');
+  }
+  t.ok('the arrows and "Back to my writing" never cover each other', !bad.length, JSON.stringify(bad)); }
+await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x} + 9000, y: ${home.y}, s: surface.home })`); await sleep(200); await still();
+for (let i = 0; i < 7; i++) { await c.fingers([c.line(300, 400, 560, 400), c.line(900, 400, 620, 400)], 160); await sleep(120); } await sleep(300); await still();
+t.ok('from far away you can zoom out until the writing is on the screen', await c.js(`(() => { const b = doc.ink(doc.pages[0].id)[0].box, s = surface.seen(); return b.x0 > s.x0 && b.x1 < s.x1 && b.y0 > s.y0 && b.y1 < s.y1; })()`), JSON.stringify(await view()));
+await c.shot('board-2-zoomed.png');
+await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${far.x}, y: ${far.y}, s: ${far.s} })`); await sleep(200); await still(); await c.until(`document.querySelector('.way-back')`, 'the arrows', 3000);
 await c.click('Back to my writing'); await sleep(900); await still();
 t.ok('and a button back to it', await dark(100, 100, 980, 620) > 800 && !await c.js(`!!document.querySelector('.way-back')`) && Math.abs((await view()).s / home.s - 1) < 0.002, JSON.stringify(await view()));
 await c.click('Back to where you were'); await sleep(900); await still();
 t.ok('Back leads to where you were before', near(await view(), far), JSON.stringify([await view(), far]));
-await c.until(`document.querySelector('.way-back')`, 'the arrows to come again', 3000);
+await c.js(`surface.jumpTo({ page: doc.pages[0].id, x: ${home.x} + 1500, y: ${home.y}, s: ${home.s} })`); await sleep(200); await still(); await c.until(`document.querySelector('.way-back')`, 'the arrows to come again', 3000);
 await c.draw(wave(800, 300, 60), 120); await sleep(100);
 t.ok('writing in the empty part makes the arrows go away', !await c.js(`!!document.querySelector('.way-back')`));
 await c.draw(wave(800, 340, 60), 120); await c.draw(wave(800, 380, 60), 120); await c.draw(wave(880, 300, 60), 120); await sleep(150);
@@ -75,7 +98,7 @@ t.ok('one tap brings back the size you write at', await shown('Back to the size 
 await c.draw(wave(500, 640, 160, 14), 200); await sleep(200);
 t.ok('far out the pen is thicker', await c.js(`doc.ink(doc.pages[0].id).at(-1).rec.size > doc.ink(doc.pages[0].id)[0].rec.size * 1.9`), await c.js(`doc.ink(doc.pages[0].id).at(-1).rec.size`));
 await c.click('Undo'); await c.click('Back to the size you write at'); await sleep(500); await still();
-t.ok('which is where it was', Math.abs((await view()).s / home.s - 1) < 0.002);
+t.ok('which is where it was', Math.abs((await view()).s / home.s - 1) < 0.002, JSON.stringify([await view(), home.s, await c.js('surface.sizes.map(v => Math.round(v * 1000) / 1000)')]));
 for (let i = 0; i < 2; i++) { await c.fingers([c.line(300, 400, 500, 400), c.line(900, 400, 680, 400)], 300); await sleep(400); } await still();
 const spot = await c.js(`(() => { const b = document.querySelector('.place-name b').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
 await c.fingers([() => spot], 60, { steps: 1 }); await sleep(1000); await still();

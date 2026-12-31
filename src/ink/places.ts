@@ -246,7 +246,9 @@ export function squeeze(spans: [number, number][], most: number): { at: (v: numb
   };
 }
 
-/** Where to show an arrow to a place that is off the screen, and which way it points. Only the nearest places, and never two in the same direction. */
+/** About how wide the arrow to a place is on the screen, with its name: see `.way` in ui/board.css. */
+const wayWide = (p: Place) => p.name ? Math.min(200, 56 + p.name.length * 8.5) : 44;
+/** Where to show an arrow to a place that is off the screen, and which way it points. Only the nearest places, never two in the same direction, and none over another. */
 export function arrows(places: Place[], seen: Box, s: number, inset: { x: number; top: number; bottom: number }, most = 4): { place: Place; x: number; y: number; turn: number }[] {
   const mx = (seen.x0 + seen.x1) / 2, my = (seen.y0 + seen.y1) / 2, w = (seen.x1 - seen.x0) * s, h = (seen.y1 - seen.y0) * s;
   const all = places.map(place => {
@@ -257,7 +259,9 @@ export function arrows(places: Place[], seen: Box, s: number, inset: { x: number
     if (out.length === most) break;
     if (out.some(o => Math.abs(Math.atan2(Math.sin(o.turn - turn), Math.cos(o.turn - turn))) < 0.45)) continue;
     const c = Math.cos(turn), n = Math.sin(turn), kx = (w / 2 - inset.x) / Math.max(1e-6, Math.abs(c)), ky = (h / 2 - (n < 0 ? inset.top : inset.bottom)) / Math.max(1e-6, Math.abs(n)), k = Math.min(kx, ky);
-    out.push({ place, x: w / 2 + c * k, y: h / 2 + n * k, turn });
+    const wide = wayWide(place), x = Math.max(10 + wide / 2, Math.min(w - 10 - wide / 2, w / 2 + c * k)), y = h / 2 + n * k;
+    if (out.some(o => Math.abs(o.x - x) < (wayWide(o.place) + wide) / 2 + 8 && Math.abs(o.y - y) < 52)) continue;
+    out.push({ place, x, y, turn });
   }
   return out;
 }

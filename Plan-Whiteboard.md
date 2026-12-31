@@ -49,7 +49,7 @@ So finding your way back is not an extra here. It is in the first version. Three
         an empty part of the board, after about a second
 ```
 
-- **You can't drift off into nothing (5).** The board ends one screen past your writing. Write there, and the edge moves on. So there is always more room, but never an endless nothing.
+- **It never ends (5).** The board goes on in every direction, and nothing stops you. First it ended one screen past your writing, but that did not feel endless on the iPad. However far you go, the arrows and "Back to my writing" are there, and you can zoom out until your writing is on the screen.
 - **It opens where you left it (6),** on each device.
 - **The arrows wait** until the board has been empty and still for about a second, and go away when the pen touches it. So they don't flicker, and they are not in the way when you start something new there.
 - **There is no map that is always on the screen.** In a [study with 32 people](https://interactions.acm.org/archive/view/january-february-2003/navigation-patterns-usability-of-zoomable-user-interfaces1), people were faster on a map where the important names were bigger, and liked it better. A separate small map slowed them down, although they liked having one. So the names come first, and the small map is in the Places list.
@@ -120,7 +120,7 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 ### Step 0: a very full board to try
 
-- [x] The endless board itself: moving, zooming, writing, the edge that moves on, and the small picture that is always ready
+- [x] The endless board itself: moving, zooming, writing, and the small picture that is always ready
 - [x] In the trial version, a button in Places that fills it with 30,000 strokes in 20 places
 
 **Done when:** on your iPad, the pen writes on the full board as smoothly as in a notebook, moving and zooming never stop or show an empty screen, and the board opens within a second. If not, I fix that before anything else is built.
@@ -170,7 +170,6 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 These are easy to change once you have felt them:
 
-- The board ends one screen past your writing.
 - A new place starts after a gap about as wide as a hand.
 - The arrows come after one second.
 - Below half of your writing size the pen gets 2, 4 or 8 times thicker. It goes in steps, so that two headings written at nearly the same zoom match.

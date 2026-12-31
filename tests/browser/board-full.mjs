@@ -15,7 +15,7 @@ await c.js(`import('data:text/javascript,').then(() => {
   requestAnimationFrame(function f(n) {
     if (p) t.push(n - p); p = n;
     // Something is there on every part of the screen: sharp squares, or the coarse picture below them.
-    const s = surface, b = s.seen(), a = s.far?.area, r = { x0: Math.max(b.x0, s.reach.x0), y0: Math.max(b.y0, s.reach.y0), x1: Math.min(b.x1, s.reach.x1), y1: Math.min(b.y1, s.reach.y1) };
+    const s = surface, b = s.seen(), a = s.far?.area, r = b;
     if (!s.covered() && !(a && a.x0 <= Math.max(r.x0, 0) && a.y0 <= Math.max(r.y0, 0) && a.x1 >= Math.min(r.x1, 9000) && a.y1 >= Math.min(r.y1, 7000))) window.bare++;
     if (window.frameTimes === t) requestAnimationFrame(f);
   }); })`);

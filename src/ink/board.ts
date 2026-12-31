@@ -61,10 +61,9 @@ export class Board extends Surface {
   private origin: Point = { x: 0, y: 0 };
   private seenThrough = true;                     // the squares don't cover the whole screen
   private side = 0;                         // of a square, in canvas pixels
+  private rim = 1;                          // how far a square goes on under the next one, in canvas pixels. A whole point, because Safari puts a canvas that begins at half a point one pixel off
   private far: FarPicture | null = null; private farDue = true;
   private work: Work | null = null;
-  /** All that is written, and room to begin. It never gets smaller while the board is open, so that erasing moves nothing. */
-  private reach: Box | null = null;
   private ready = false;
   private shows = false;                    // where to begin is known
   private sizes: number[] = []; private lock = 0;
@@ -73,7 +72,7 @@ export class Board extends Surface {
   private flying = false;
   private trail: Middle[] = [];
   private wholeAt: Middle | null = null;
-  private lost: Place[] | null = null; private lostTimer = 0; private calmTimer = 0; private wakeTimer = 0;
+  private lost: Place[] | null = null; private looked = false; private lostTimer = 0; private calmTimer = 0; private wakeTimer = 0;
   private changed = false;                  // since the picture was saved
   /** Slides and cards: pictures on the board, and what they show, which lives elsewhere. */
   private boxes: Ink[] = []; private guests: Shown | null = null;
@@ -94,7 +93,7 @@ export class Board extends Surface {
     const { host, world, doc } = this;
     host.classList.add('endless');
     this.ground.className = 'ground'; host.prepend(this.ground);
-    this.layer.className = 'tiles'; world.prepend(this.layer);
+    this.layer.className = 'board-squares'; world.prepend(this.layer);
     this.end.remove();
     this.labels.className = 'place-names'; world.after(this.labels);
     this.tags.className = 'box-names';
@@ -106,7 +105,7 @@ export class Board extends Surface {
     this.shows = start?.x !== undefined || !!start?.box;
     this.goBack(start);
     this.apply();
-    const typed = (pages: Set<string>) => { if (pages.has(id) && this.ready) { this.places.changed(); this.changed = true; for (const i of doc.typed(id)) this.reach = join(this.reach!, i.box); this.later(); } };
+    const typed = (pages: Set<string>) => { if (pages.has(id) && this.ready) { this.places.changed(); this.changed = true; this.later(); } };
     doc.onTyped.add(typed);
     const hidden = () => { if (document.hidden) this.save(); };
     document.addEventListener('visibilitychange', hidden);
@@ -136,8 +135,6 @@ export class Board extends Surface {
     this.takeBoxes([], inks);
     this.found = this.places.find(inks, this.doc.typed(id));
     this.ready = true;
-    const { x, y } = this.shows ? this.middle() : NEW, all = this.found.map(p => p.box);
-    this.reach = [...all, { x0: x, y0: y, x1: x, y1: y }].reduce(join);
     if (!this.shows) { this.shows = true; if (this.found.length) this.put(this.lastView()); }
     this.sign(this.v);
     this.apply();
@@ -163,7 +160,7 @@ export class Board extends Surface {
     const was = this.dpr;
     super.measure();
     const { ground, dpr } = this;
-    if (dpr !== was || !this.side) { this.side = Math.round(SIDE * dpr); this.dropWork(); for (const t of [...this.tiles.values()]) this.dropTile(t, false); this.spare.forEach(free); this.spare = []; }
+    if (dpr !== was || !this.side) { this.side = Math.round(SIDE * dpr); this.rim = Number.isInteger(dpr) ? dpr : 1; this.dropWork(); for (const t of [...this.tiles.values()]) this.dropTile(t, false); this.spare.forEach(free); this.spare = []; }
     ground.width = Math.round((this.W + 210) * dpr); ground.height = Math.round((this.H + 210) * dpr);
     ground.style.width = `${ground.width / dpr}px`; ground.style.height = `${ground.height / dpr}px`;
     this.groundKey = '';
@@ -177,7 +174,13 @@ export class Board extends Surface {
     return all.length < 5 ? this.fitScale() : all[all.length >> 1];
   }
   private out(s = this.view.s) { return s < this.home * OUT * 0.999; }
-  protected override get minScale() { const b = wholeOf(this.found) ?? this.reach; return Math.min(this.home * OUT * 0.8, b ? this.fitView(b).s * 0.8 : 1); }
+  /** However far you went, you can zoom out until your writing is on the screen. */
+  protected override get minScale() {
+    const b = wholeOf(this.found), least = this.home * OUT * 0.8;
+    if (!b) return least;
+    const { x, y } = this.middle(), far = (a: number, z: number, m: number) => Math.max(1, Math.abs(a - m), Math.abs(z - m));
+    return Math.min(least, this.fitView(b).s * 0.8, this.W * 0.42 / far(b.x0, b.x1, x), this.H * 0.42 / far(b.y0, b.y1, y));
+  }
   protected override buildPages(page = this.doc.pages[0]) {
     let v = this.views[0];
     if (!v) {
@@ -206,15 +209,15 @@ export class Board extends Surface {
   }
   /** Puts everything near the zero point of the world again. */
   private anchor() {
-    this.origin = { x: -this.snap(this.view.tx), y: -this.snap(this.view.ty) };
+    this.origin = { x: -Math.round(this.view.tx), y: -Math.round(this.view.ty) };   // whole points: see `rim`
     this.v.el.style.left = `${-this.origin.x}px`; this.v.el.style.top = `${-this.origin.y}px`;
     for (const t of this.tiles.values()) this.placeTile(t);
     this.placeFar();
   }
   private placeTile({ canvas: { style }, s, i, j }: Tile) {
-    const k = this.S / s / this.dpr, { side, origin } = this;
-    style.left = `${(i * side - 1) * k - origin.x}px`; style.top = `${(j * side - 1) * k - origin.y}px`;
-    style.width = style.height = `${(side + 2) * k}px`;
+    const k = this.S / s / this.dpr, { side, rim, origin } = this;
+    style.left = `${(i * side - rim) * k - origin.x}px`; style.top = `${(j * side - rim) * k - origin.y}px`;
+    style.width = style.height = `${(side + 2 * rim) * k}px`;
   }
   private placeFar() {
     const { far, S, origin } = this;
@@ -247,11 +250,10 @@ export class Board extends Surface {
     this.later();
     this.schedule();
   }
-  /** The board ends one screen past the writing. */
+  /** The board goes on without an end. Only where numbers get too big to be exact, hundreds of screens away, it stops. */
   private keepIn(v: View) {
-    const end = { x0: -BOARD_END, y0: -BOARD_END, x1: BOARD_END, y1: BOARD_END }, r = this.reach ?? end, { W, H } = this;
-    v.tx = Math.max(-r.x1 * v.s, Math.min(W - r.x0 * v.s, v.tx));
-    v.ty = Math.max(-r.y1 * v.s - this.hidden, Math.min(H - r.y0 * v.s, v.ty));
+    const far = BOARD_END * v.s;
+    v.tx = Math.max(-far, Math.min(far + this.W, v.tx)); v.ty = Math.max(-far, Math.min(far + this.H, v.ty));
   }
   /** The part of the board that is on the screen, or within so many points of it. */
   private seen({ s, tx, ty } = this.view, more = 0): Box { return { x0: (-tx - more) / s, y0: (-ty - more) / s, x1: (this.W - tx + more) / s, y1: (this.H - ty + more) / s }; }
@@ -293,8 +295,8 @@ export class Board extends Surface {
     for (let i = Math.floor((-tx - more) / w); i * w < this.W - tx + more; i++) for (let j = Math.floor((-ty - more) / w); j * w < this.H - ty + more; j++) out.push([i, j]);
     return out.sort((a, b) => Math.hypot(a[0] - mx, a[1] - my) - Math.hypot(b[0] - mx, b[1] - my));
   }
-  private areaOf(s: number, i: number, j: number): Box { const k = 1 / (s * this.dpr), { side } = this; return { x0: (i * side - 1) * k, y0: (j * side - 1) * k, x1: ((i + 1) * side + 1) * k, y1: ((j + 1) * side + 1) * k }; }
-  private targetFor(canvas: HTMLCanvasElement, s: number, i: number, j: number): Target { return { ctx: canvas.getContext('2d', { alpha: false })!, res: s * this.dpr, x: 1 - i * this.side, y: 1 - j * this.side }; }
+  private areaOf(s: number, i: number, j: number): Box { const k = 1 / (s * this.dpr), { side, rim } = this; return { x0: (i * side - rim) * k, y0: (j * side - rim) * k, x1: ((i + 1) * side + rim) * k, y1: ((j + 1) * side + rim) * k }; }
+  private targetFor(canvas: HTMLCanvasElement, s: number, i: number, j: number): Target { return { ctx: canvas.getContext('2d', { alpha: false })!, res: s * this.dpr, x: this.rim - i * this.side, y: this.rim - j * this.side }; }
 
   protected override pump() {
     const inks = this.doc.ink(this.v.page.id), moving = this.motion !== 0 || (this.gesture?.moved ?? false) || this.view.s !== this.S;
@@ -341,7 +343,7 @@ export class Board extends Surface {
     return this.coarse(inks);
   }
   private square(s: number, i: number, j: number, inks: Ink[]): Work {
-    const canvas = this.spare.pop() ?? Object.assign(document.createElement('canvas'), { className: 'tile', width: this.side + 2, height: this.side + 2 });
+    const canvas = this.spare.pop() ?? Object.assign(document.createElement('canvas'), { className: 'board-square', width: this.side + 2 * this.rim, height: this.side + 2 * this.rim });
     const t = this.targetFor(canvas, s, i, j), area = this.areaOf(s, i, j), key = `${s}:${i}:${j}`, { paper } = this.v.page;
     const work: Work = {
       key, area, t, at: 0, drop: () => this.keepSpare(canvas),
@@ -378,7 +380,7 @@ export class Board extends Surface {
     if (c.page !== v.page.id || !inks) return;
     if (this.ready && c.put) {
       for (const i of c.gone!) this.places.drop(i);
-      for (const i of c.put) { this.places.add(i); this.reach = join(this.reach!, i.box); }
+      for (const i of c.put) this.places.add(i);
       this.changed = true;
       this.takeBoxes(c.gone!, c.put);
     }
@@ -455,7 +457,7 @@ export class Board extends Surface {
   protected override penned() { this.sizes.push(this.S); if (this.sizes.length > 40) this.sizes.shift(); }
   protected override seenAt(_v: PageView, x: number, y: number) {
     const k = this.S * this.dpr / this.side, i = Math.floor(x * k), j = Math.floor(y * k), t = this.tiles.get(`${this.S}:${i}:${j}`);
-    return t ? pixelOf(t.canvas, x * this.S * this.dpr - i * this.side + 1, y * this.S * this.dpr - j * this.side + 1) : null;
+    return t ? pixelOf(t.canvas, x * this.S * this.dpr - i * this.side + this.rim, y * this.S * this.dpr - j * this.side + this.rim) : null;
   }
   protected override roomOn() { return { w: this.W / this.home, h: this.H / this.home }; }
   protected override shrinkFor() { return 1; }
@@ -742,12 +744,12 @@ export class Board extends Surface {
   }
 
   protected override report() {
-    const { s } = this.view;
+    const { s } = this.view, seen = this.seen();
     this.say({
       page: 0, pages: 1, scale: Math.round(s / this.fitScale() * 100) / 100, fit: false,
       board: {
         off: Math.abs((this.aim ?? this.view).s / this.home - 1) > SAME, whole: this.isWhole, back: this.trail.length > 0, locked: this.locked,
-        lost: this.lost && arrows(this.lost, this.seen(), s, { x: 70, top: 46, bottom: 110 }).map(({ place, x, y, turn }) => ({ id: place.id, name: place.name, x: Math.round(x), y: Math.round(y), turn: Math.round(turn * 100) / 100 })),
+        lost: this.lost && arrows(this.lost, { ...seen, x1: seen.x1 - this.panel / s }, s, { x: 70, top: 46, bottom: 144 }).map(({ place, x, y, turn }) => ({ id: place.id, name: place.name, x: Math.round(x), y: Math.round(y), turn: Math.round(turn * 100) / 100 })),
       },
     });
   }
@@ -758,13 +760,14 @@ export class Board extends Surface {
     const busy = () => !!this.live || !!this.motion || !!this.gesture?.moved;
     this.calmTimer = window.setTimeout(() => { if (busy()) { this.later(); return; } this.allPlaces(); this.placeNames(); this.report(); this.watch?.(); }, this.out() || this.watch ? 250 : 2500);
     this.lostTimer = window.setTimeout(() => {
+      this.looked = true;
       if (busy() || this.selected || this.typed?.typing) return;
       const seen = this.seen(), { id } = this.v.page;
       if (this.doc.ink(id)?.some(i => hits(i.box, seen)) || this.doc.typed(id).some(i => hits(i.box, seen))) return;
       const all = this.allPlaces(), real = all.filter(p => !p.stray);
       this.lost = real.length ? real : all.length ? all : null;
       this.report();
-    }, LOST_MS);
+    }, this.looked ? LOST_MS : 150);   // opened where nothing is: the way back is there at once
   }
 
   /* ---------- from far away ---------- */

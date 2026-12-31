@@ -181,6 +181,12 @@ describe('the arrows to places', () => {
     expect(all).toHaveLength(4);
     expect(all.map(a => a.place.id)).toEqual(['500,-900', '3000,360', '-3000,350', '500,5000']);
   });
+  it('with names stay on the screen, and lie beside each other', () => {
+    const named = (x: number, y: number, name: string) => ({ ...place(x, y), name });
+    const [a] = arrows([named(-9000, 350, 'The second law of thermodynamics')], seen, 1, inset); expect(a.x).toBe(110);
+    const all = arrows([named(500, 3000, 'Heat and temperature'), named(1300, 3000, 'Work and energy'), named(3200, 3000, 'Waves')], seen, 1, inset);
+    expect(all.map(o => o.place.name)).toEqual(['Heat and temperature', 'Waves']);   // the one in the middle would lie over the first
+  });
 });
 
 describe('the way to another place', () => {

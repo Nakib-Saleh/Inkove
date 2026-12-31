@@ -65,7 +65,7 @@ export function WayBack({ state, s }: { state: SurfaceState; s: () => Board }) {
   if (!lost) return null;
   const tap = (f: () => void) => () => { if (!s().writing) f(); };
   return <div className="way-back">
-    {lost.map(p => <button key={p.id} className="way" style={{ left: p.x, top: p.y }} aria-label={p.name ? `Go to ${p.name}` : 'Go to a place'} onClick={tap(() => s().toPlace(p.id))}><ArrowUp size={17} strokeWidth={2.2} style={{ transform: `rotate(${p.turn + Math.PI / 2}rad)` }} />{p.name && <span>{p.name}</span>}</button>)}
+    {lost.map(p => <button key={p.id} className="way" style={{ left: p.x, top: `min(${p.y}px, 100% - 144px - env(safe-area-inset-bottom, 0px))` }} aria-label={p.name ? `Go to ${p.name}` : 'Go to a place'} onClick={tap(() => s().toPlace(p.id))}><ArrowUp size={17} strokeWidth={2.2} style={{ transform: `rotate(${p.turn + Math.PI / 2}rad)` }} />{p.name && <span>{p.name}</span>}</button>)}
     <button className="solid to-writing" onClick={tap(() => s().toWriting())}>Back to my writing</button>
   </div>;
 }
