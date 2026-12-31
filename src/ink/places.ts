@@ -176,6 +176,19 @@ function divide(squares: number[]): [number[], number[]] | null {
   return left.length && right.length ? [left, right] : null;
 }
 
+/** The places in ink that isn't open on the screen. */
+export function placesIn(inks: Ink[], typed: Ink[]): Place[] { const p = new Places(); for (const i of inks) p.add(i); return p.find(inks, typed); }
+/** In the order in which you would read them: row by row, and in a row from left to right. */
+export function readingOrder(places: Place[]): Place[] {
+  const rest = [...places].sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0), out: Place[] = [];
+  while (rest.length) {
+    const { y0, y1 } = rest[0].box, row = rest.filter(p => (p.box.y0 + Math.min(p.box.y1, p.box.y0 + (y1 - y0))) / 2 < y1);   // it begins beside the first one, not below it
+    out.push(...row.sort((a, b) => a.box.x0 - b.box.x0));
+    for (const p of row) rest.splice(rest.indexOf(p), 1);
+  }
+  return out;
+}
+
 /** All places together, without stray marks when there is anything else. */
 export function wholeOf(places: Place[]): Box | null {
   const real = places.filter(p => !p.stray), all = real.length ? real : places;

@@ -1,12 +1,12 @@
 // Adding PDFs and Markdown files to the library, and saving notebooks and pages as files.
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import type { Borrowing } from '../data/borrow';
 import { withContents } from '../data/library';
 import { HERE } from '../data/room';
 import type { Item } from '../data/types';
 import { go } from '../route';
-import { count, Dialog, notify, prompt } from './bits';
+import { count, Dialog, notify, part, prompt } from './bits';
 import { handOver, size } from './files';
 import { Getting } from './Getting';
 import { nameOf, routeOf } from './items';
@@ -62,13 +62,14 @@ export async function addFiles(files: File[], parent: string | null) {
 }
 
 /** Makes a file of an item with everything in it, once the pictures and PDFs that are not on this device have come. `left` is how many could not be had. */
-async function whole<T>(item: Item, make: () => Promise<T>, tell: (b: Borrowing | null) => void, stop: AbortSignal): Promise<T & { left: number }> {
+export async function whole<T>(item: Item, make: () => Promise<T>, tell: (b: Borrowing | null) => void, stop: AbortSignal): Promise<T & { left: number }> {
   const [{ borrow }, { filesOf }] = await Promise.all([import('../data/borrow'), import('../data/shows')]);
   return borrow(await filesOf(withContents(item.id).flatMap(i => i.trashed ? [] : i.id)), async without => ({ ...await make(), left: without.size }), b => { if (!stop.aborted) tell(b); }, stop);
 }
-const Without = ({ n, what }: { n: number; what: string }) => <p>{n === 1 ? `One ${what} is` : `${n} ${what} are`} not on {HERE} and could not be had now. In the file {n === 1 ? 'it is' : 'they are'} only a small copy, or missing. Export it again when you are online.</p>;
+export const Without = ({ n, what }: { n: number; what: string }) => <p>{n === 1 ? `One ${what} is` : `${n} ${what} are`} not on {HERE} and could not be had now. In the file {n === 1 ? 'it is' : 'they are'} only a small copy, or missing. Export it again when you are online.</p>;
 
-export const ExportDialog = (props: { item: Item; onClose: () => void }) => props.item.kind !== 'notebook' ? <ExportPage {...props} /> : <ExportPdf {...props} />;
+const ExportBoard = part(() => import('./ExportBoard'));
+export const ExportDialog = (props: { item: Item; onClose: () => void }) => props.item.board ? <Suspense><ExportBoard {...props} /></Suspense> : props.item.kind !== 'notebook' ? <ExportPage {...props} /> : <ExportPdf {...props} />;
 
 function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
   const [done, setDone] = useState<{ file: Blob; name: string; pages: number; marks: number; left: number } | null>(null), [failed, setFailed] = useState(false), [getting, setGetting] = useState<Borrowing | null>(null);
@@ -91,6 +92,7 @@ function ExportPage({ item, onClose }: { item: Item; onClose: () => void }) {
   );
 }
 
+export const fileNameOf = (item: Item, type: string) => `${nameOf(item).replace(/[\\/:*?"<>|]/g, '-')}.${type}`;
 /** Makes the PDF as soon as it opens, then offers to save it. */
 function ExportPdf({ item, onClose }: { item: Item; onClose: () => void }) {
   const [done, setDone] = useState<{ file: Blob; pictures: number; tape: number; left: number } | null>(null), [at, setAt] = useState(''), [failed, setFailed] = useState(false), [tape, setTape] = useState(true), [getting, setGetting] = useState<Borrowing | null>(null);
@@ -102,7 +104,7 @@ function ExportPdf({ item, onClose }: { item: Item; onClose: () => void }) {
     return () => stop.abort();
   }, [item.id, tape]);
   // A second tap, because iPadOS only opens the share sheet directly from a tap.
-  const keep = async () => { if (done && await handOver(done.file, `${nameOf(item).replace(/[\\/:*?"<>|]/g, '-')}.pdf`)) { onClose(); notify('PDF saved'); } };
+  const keep = async () => { if (done && await handOver(done.file, fileNameOf(item, 'pdf'))) { onClose(); notify('PDF saved'); } };
   return (
     <Dialog title="Export as PDF" onClose={onClose} className="small">
       <p role="status">{failed ? 'The PDF could not be made. Your notebook is unchanged.' : done ? `"${nameOf(item)}" is ready, with everything you wrote on it.` : getting ? <Getting is={getting} /> : `Making the PDF… ${at}`}</p>

@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (31 December 2026):** steps 0 and 1 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (31 December 2026):** steps 0 to 2 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
@@ -148,7 +148,7 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 - [x] Names that stay readable from far away
 - [x] The pen that gets thicker when you are far out
-- [ ] Export as a PDF with a page for each place, as one big page, or as a picture
+- [x] Export as a PDF with a page for each place, as one big page, or as a picture
 
 **Done when:** you can read the names of ten places on the whole board, tap one and write on, and the PDF has one good page for each of them.
 

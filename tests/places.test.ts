@@ -4,7 +4,7 @@ import { newId, type DocJson } from '../src/data/types';
 import { flight } from '../src/ink/board';
 import { dotsAt } from '../src/ink/board-draw';
 import { Ink } from '../src/ink/ink';
-import { arrows, headingOf, Places, SQUARE, squeeze, wholeOf, type Place } from '../src/ink/places';
+import { arrows, headingOf, Places, placesIn, readingOrder, SQUARE, squeeze, wholeOf, type Place } from '../src/ink/places';
 import { typedInk } from '../src/ink/typed';
 
 let order = 0;
@@ -104,6 +104,15 @@ describe('the places on a whiteboard', () => {
     const began = performance.now(), all = p.find(inks);
     expect(all).toHaveLength(20);
     expect(performance.now() - began).toBeLessThan(400);
+  });
+});
+
+describe('the pages of a PDF', () => {
+  it('are in the order in which you would read the places', () => {
+    const at: [string, number, number, number, number][] = [['c', 40, 2000, 900, 500], ['b', 1500, 60, 400, 200], ['a', 0, 0, 900, 700], ['d', 1700, 1900, 300, 200], ['e', 0, 3500, 400, 200]];
+    const inks = at.flatMap(([, x, y, w, h]) => writing(x, y, w, h)), names = readingOrder(placesIn(inks, [])).map(p => at.find(([, x, y]) => Math.abs(p.box.x0 - x) < 20 && Math.abs(p.box.y0 - y) < 20)![0]);
+    expect(names.join('')).toBe('abcde');
+    expect(readingOrder([])).toEqual([]);
   });
 });
 

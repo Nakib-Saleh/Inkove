@@ -1,6 +1,6 @@
 // Turns a notebook into a PDF. Slides are copied from the original file, so their text can still
 // be selected and searched, and ink is written as shapes, so it stays sharp at any zoom.
-import { PDFDocument, PDFName, type PDFImage, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, type PDFImage, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, pagesOf, strokesOf } from '../data/db';
 import { storedFile } from '../data/files';
@@ -11,6 +11,7 @@ import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
 import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
+import type { BoardPart, How } from './board';
 import { cutsOf } from './cuts';
 import { addGrain, pencilShape } from './pencil';
 import { engine, expected, scaleOf, thumbId, withPdf } from './pdf';
@@ -48,9 +49,11 @@ class Shape implements Path {
   closePath() { this.out.push('h'); this.open = false; }
 }
 
-/** `wide` and `tall` are the size of a sheet, which some papers fit themselves to. */
-function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
-  const look = PAPER[paper.color], gap = gapOf(paper), w = box.x1 - box.x0, h = box.y1 - box.y0, rules = rulesOf(paper, wide, tall);
+/** `wide` and `tall` are the size of a sheet, which some papers fit themselves to. A whiteboard is `endless`: its dots go on in all directions, and are further apart on a very big page. */
+function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1, endless = false) {
+  let gap = gapOf(paper);
+  if (endless && gap) while ((box.x1 - box.x0) * (box.y1 - box.y0) / gap ** 2 > 20_000) gap *= 2;
+  const look = PAPER[paper.color], w = box.x1 - box.x0, h = box.y1 - box.y0, rules = rulesOf(paper, wide, tall);
   const area = `${n(box.x0)} ${n(box.y0)} ${n(w)} ${n(h)} re\n`, out = [`q\n${area}W n\n${rgb(look.page)}${area}f\n`];
   if (rules) {
     for (const strong of [false, true]) {
@@ -61,7 +64,7 @@ function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
     }
   } else if (gap) {
     out.push(rgb(look.rule));
-    const first = (v: number) => Math.max(1, Math.ceil(v / gap)) * gap;
+    const first = (v: number) => Math.max(endless ? -Infinity : 1, Math.ceil(v / gap)) * gap;
     if (paper.pattern === 'dotted') {
       for (let y = first(box.y0); y < box.y1; y += gap) for (let x = first(box.x0); x < box.x1; x += gap) out.push(`${n(x - 0.8)} ${n(y - 0.8)} 1.6 1.6 re\n`);
     } else {
@@ -75,7 +78,7 @@ function paperShapes(paper: Paper, box: Box, wide = box.x1, tall = box.y1) {
 /** The name of the look that makes a fill see-through. */
 const tintName = (rec: StrokeRec, page: PageRec) => `InkoveTint${Math.round(tintOf(rec, page.paper.color) * 100)}`;
 function inkShapes(inks: Ink[], page: PageRec, area: Box, grain: Set<number>) {
-  const out = [`q\n0 ${n(area.y0)} ${n(page.w)} ${n(area.y1 - area.y0)} re\nW n\n`];
+  const out = [`q\n${n(area.x0)} ${n(area.y0)} ${n(area.x1 - area.x0)} ${n(area.y1 - area.y0)} re\nW n\n`];
   let marker = false, color = '';
   for (const ink of layered(inks)) {
     const { rec } = ink;
@@ -98,11 +101,20 @@ function inkShapes(inks: Ink[], page: PageRec, area: Box, grain: Set<number>) {
   return `${out.join('')}${marker ? 'Q\n' : ''}Q\n`;
 }
 
-/** `pictures` counts slides that could only be added as a picture, and `tape` strips of tape, also when they were left out. */
-export interface Exported { file: Blob; pictures: number; tape: number }
-/** Makes the PDF, with the tape or with what is under it. */
-export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal, withTape = true): Promise<Exported> {
-  const pages = await pagesOf(notebook), { Util } = await engine();
+/** The contents of the PDF, which readers show beside it: the names of the places on a whiteboard. */
+function addContents(out: PDFDocument, entries: { title: string; dest: (PDFRef | string | number)[] }[]) {
+  if (!entries.length) return;
+  const { context } = out, root = context.nextRef(), refs = entries.map(() => context.nextRef());
+  entries.forEach(({ title, dest }, i) => context.assign(refs[i], context.obj({ Title: PDFHexString.fromText(title), Parent: root, Dest: dest, ...(i > 0 && { Prev: refs[i - 1] }), ...(i < refs.length - 1 && { Next: refs[i + 1] }) })));
+  context.assign(root, context.obj({ Type: 'Outlines', First: refs[0], Last: refs[refs.length - 1], Count: refs.length }));
+  out.catalog.set(PDFName.of('Outlines'), root);
+}
+
+/** `pictures` counts slides that could only be added as a picture, and `tape` strips of tape, also when they were left out. `sheets` are the pages in the PDF, and `stray` the stray marks of a whiteboard that are not in it. */
+export interface Exported { file: Blob; pictures: number; tape: number; sheets: number; stray: number }
+/** Makes the PDF, with the tape or with what is under it. A whiteboard gets a page for each place, or one big page. */
+export async function exportPdf(notebook: string, progress: (done: number, all: number) => void, stop: AbortSignal, withTape = true, how: How = 'places'): Promise<Exported> {
+  const board = getItem(notebook)?.board ? await (await import('./board')).boardParts(notebook, how) : null, pages = board ? [board.parts[0].page] : await pagesOf(notebook), { Util } = await engine();
   const out = await PDFDocument.create(), { context } = out;
   out.setTitle(getItem(notebook)?.title || 'Untitled'); out.setCreator('Inkove'); out.setProducer('Inkove');
   const looks: [string, PDFRef][] = [
@@ -142,18 +154,22 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   };
 
   // A long page becomes several pages of the usual size.
-  const parts: { page: PageRec; from: number; to: number }[] = [];
+  const parts: (BoardPart | { page: PageRec; from: number; to: number; area?: undefined })[] = board?.parts ?? [];
   const typed = new Map<string, Placed[]>(), text = new TypedPages(out);
   for (const page of pages) typed.set(page.id, await typedOn(page));
-  for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, [...(await strokesOf(page.id)).map(r => new Ink(r).box), ...textLines(typed.get(page.id)!)]) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
+  if (!board) for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, [...(await strokesOf(page.id)).map(r => new Ink(r).box), ...textLines(typed.get(page.id)!)]) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
 
-  let pictures = 0, tape = 0;
-  for (const [i, { page, from, to }] of parts.entries()) {
+  let pictures = 0, tape = 0, read = { page: '', strokes: [] as StrokeRec[] };
+  const contents: Parameters<typeof addContents>[1] = [];
+  for (const [i, part] of parts.entries()) {
+    const { page, from, to } = part, on = part.area ? part : null;
     stop.throwIfAborted();
     progress(i, parts.length);
-    const all = await strokesOf(page.id), strips = all.filter(isTape).length, inks = all.filter(r => withTape || !isTape(r)).map(r => new Ink(r)), { slide, w, h } = page, tall = slide ? h : sheetOf(page);
+    if (read.page !== page.id) read = { page: page.id, strokes: await strokesOf(page.id) };
+    // Of a place there is what lies in it, and nothing of its neighbours.
+    const near = on?.only, lies = (b: Box) => !near || hits(b, near), all = on ? read.strokes.filter(r => lies(new Ink(r).box)) : read.strokes, strips = all.filter(isTape).length, inks = all.filter(r => withTape || !isTape(r)).map(r => new Ink(r)), { slide, w, h } = page, tall = slide ? h : sheetOf(page);
     tape += strips;
-    let sheet = copies.get(page.id), place: Matrix = [POINT, 0, 0, -POINT, 0, (from + tall) * POINT];   // page units to PDF points
+    let sheet = copies.get(page.id), place: Matrix = on ? [on.k, 0, 0, -on.k, -on.area.x0 * on.k, to * on.k] : [POINT, 0, 0, -POINT, 0, (from + tall) * POINT];   // page units to PDF points
     let shapes = '';
     if (slide && sheet) {
       place = await withPdf(slide.file, async doc => {
@@ -166,6 +182,10 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
         const [ax, ay] = at(0, 0), [bx, by] = at(w, h), box = [Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay)] as const;
         sheet.setMediaBox(...box); sheet.setCropBox(...box);
       }
+    } else if (on) {
+      sheet = out.addPage([(on.area.x1 - on.area.x0) * on.k, (to - from) * on.k]);
+      const at = (x: number, y: number) => [Math.round(place[0] * x + place[4]), Math.round(place[3] * y + place[5])];
+      for (const { title, box: b } of on.links) contents.push({ title, dest: b ? [sheet.ref, 'FitR', ...at(b.x0 - 24, b.y1 + 24), ...at(b.x1 + 24, b.y0 - 24)] : [sheet.ref, 'Fit'] });
     } else {
       sheet = out.addPage([w * POINT, tall * POINT]);
       if (slide) {
@@ -174,8 +194,9 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
         if (jpeg) sheet.drawImage(await out.embedJpg(jpeg), { x: 0, y: (h - slide.h) * POINT, width: slide.w * POINT, height: slide.h * POINT });
       }
     }
-    const own = !slide && page.paper.file ? await imageFor(page.paper.file) : null, area: Box = { x0: 0, y0: from, x1: w, y1: to };
-    if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: from, x1: w, y1: from + tall }, w, tall);
+    const own = !slide && page.paper.file ? await imageFor(page.paper.file) : null, area: Box = on?.area ?? { x0: 0, y0: from, x1: w, y1: to };
+    if (on) shapes += paperShapes(page.paper, area, undefined, undefined, true);
+    else if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: from, x1: w, y1: from + tall }, w, tall);
     else if (w > slide.w) shapes += `${paperShapes(page.paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n`;
     else if (h > slide.h) shapes += `${paperShapes(page.paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n`;
     if (own) {
@@ -186,10 +207,10 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
       const image = await imageFor(rec.src), b = pictureBox(rec);
       const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, c = Math.cos(rec.turn ?? 0), s = Math.sin(rec.turn ?? 0);
       const turn = rec.turn ? `${[c, s, -s, c, mx - mx * c + my * s, my - mx * s - my * c].map(v => v.toFixed(5)).join(' ')} cm ` : '';
-      if (image) shapes += `q 0 ${n(from)} ${n(w)} ${n(to - from)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
+      if (image) shapes += `q ${n(area.x0)} ${n(area.y0)} ${n(area.x1 - area.x0)} ${n(area.y1 - area.y0)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
     }
     const grain = new Set<number>();
-    const words = await text.shapes(sheet, typed.get(page.id)!, area), over = words ? inks.filter(i => isTape(i.rec)) : [];   // tape hides typed text too
+    const words = await text.shapes(sheet, typed.get(page.id)!.filter(p => lies({ x0: p.x, y0: p.y, x1: p.x + p.d.w, y1: p.y + p.d.h })), area), over = words ? inks.filter(i => isTape(i.rec)) : [];   // tape hides typed text too
     if (inks.length) shapes += inkShapes(inks, page, area, grain);
     shapes += words;
     if (over.length) shapes += inkShapes(over, page, area, grain);
@@ -202,9 +223,9 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     if (i % 4 === 3) await new Promise(r => setTimeout(r));   // let the screen update
   }
   progress(parts.length, parts.length);
-  text.finish();
+  text.finish(); addContents(out, contents);
   const bytes = await out.save({ objectsPerTick: 200 });
-  return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures, tape };
+  return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures, tape, sheets: parts.length, stray: board?.stray ?? 0 };
 }
 
 /** A slide as a picture, for files that can be shown but not copied from. */

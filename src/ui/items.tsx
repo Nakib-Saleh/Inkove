@@ -91,7 +91,7 @@ export function ItemMenu({ item, anchor, openId, onClose, onMove, onExport, onIn
       { label: 'Rename', icon: Pencil, run: () => void askRename(item) },
       ...(item.kind === 'notebook' && !item.board && !item.template ? [{ label: 'Cover colour…', icon: Palette, run: onColor }] : []),
       ...(item.template ? [] : [{ label: 'Move to…', icon: ArrowRightLeft, run: onMove }]),
-      ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
+      ...(item.kind !== 'folder' ? [{ label: 'Duplicate', icon: Copy, run: () => void duplicate(item.id) }, ...(inTemplate(item) ? [] : [{ label: 'Save as template', icon: LayoutTemplate, run: () => void saveAsTemplate(item) }]), { label: item.kind !== 'notebook' ? 'Export as Markdown' : item.board ? 'Export…' : 'Export as PDF', icon: FileDown, run: onExport }] : []),
       ...(item.kind === 'notebook' || item.kind === 'base' ? [{ label: 'Linked from…', icon: Link2, run: onLinks }] : []),   // a page shows it below its text
       ...(item.kind === 'notebook' && now.at === 'page' && now.book !== item.id ? [{ label: 'Open beside this page', icon: Columns2, run: () => beside(now.id, item.id) }] : []),
       // A folder linked to one on the computer, where AI tools can work on its notes; and what they don't see.
