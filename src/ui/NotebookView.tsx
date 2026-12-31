@@ -32,7 +32,8 @@ import type { Win } from '../data/window-id';
 /** What is chosen, as a window onto that part of its page, with a little room around it. */
 function partOf(doc: Notebook, s: Surface): Win | null {
   const part = s.chosenPart(), EDGE = 16, p = part && doc.page(part.page);
-  if (!part || !p || s.endless) return null;
+  if (part && s.endless) return (s as Board).windowOn(p ? part.box : (s as Board).boxOf(part.page) ?? part.box);
+  if (!part || !p) return null;
   const b = part.box;
   return { book: doc.id, page: p.id, area: { x0: Math.max(0, b.x0 - EDGE), y0: Math.max(0, b.y0 - EDGE), x1: Math.min(p.w, b.x1 + EDGE), y1: Math.min(p.h, b.y1 + EDGE) } };
 }
@@ -111,12 +112,12 @@ function Open({ doc, kit, item, lead, beside }: { doc: Notebook; kit: Kit | null
   const undo = () => { if (!text.current?.undo()) surface.current?.reveal(doc.undo()); }, redo = () => { if (!text.current?.redo()) surface.current?.reveal(doc.redo()); };
   const reading = useReading(doc.id), [across, setAcross] = useState(isAcross);
   useComing();
-  const away = [...new Set(doc.pages.flatMap(p => p.slide?.file ?? p.paper.file ?? []))].filter(comingNow);
+  const away = [...new Set([...doc.pages.flatMap(p => p.slide?.file ?? p.paper.file ?? []), ...(kit && (surface.current as Board | null)?.files) || []])].filter(comingNow);
   useEffect(() => { if (surface.current) surface.current.reading = reading; }, [reading]);
 
   useEffect(() => {
     const to = placeIn(doc, route), here = readPlace(doc.id);
-    const s = surface.current = kit ? new kit.Board(host.current!, doc, setState, to?.x === undefined ? here : { ...here, ...to }) : new Surface(host.current!, doc, setState, to ?? here, add, isAcross());
+    const s = surface.current = kit ? new kit.Board(host.current!, doc, setState, to?.x === undefined && !to?.box ? here : { ...here, ...to }) : new Surface(host.current!, doc, setState, to ?? here, add, isAcross());
     s.openLink = to => openLink(to, doc.id, s.position());
     s.noText = () => notify('There is no text to select here. Scanned pages are pictures.');
     // Opened large from a window on a typed page: pinching closed, or Escape, goes back to the same place there.
@@ -199,7 +200,7 @@ function Open({ doc, kit, item, lead, beside }: { doc: Notebook; kit: Kit | null
   }, [doc, add]);
   useEffect(() => { const at = placeIn(doc, route); if (at) surface.current?.jumpTo(at); }, [route, doc]);
 
-  const s = () => surface.current!, board = () => surface.current as Board, page = doc.pages[state?.page ?? 0] ?? doc.pages[0], tape = { pages: doc.pages.map(p => p.id) };
+  const s = () => surface.current!, board = () => surface.current as Board, pictures = () => pickPictures(files => void addPictures(files, s())), page = doc.pages[state?.page ?? 0] ?? doc.pages[0], tape = { pages: doc.pages.map(p => p.id) };
   const resting = useResting(`${state?.page}:${state?.pages}:${state?.fit}:${state && Math.round(state.scale * 100)}`);
   // The notebook's own menu, as on the shelf: with the sidebar tucked away, this is where renaming, moving and the rest are.
   const menu = useItemMenu(item.id);
@@ -212,7 +213,7 @@ function Open({ doc, kit, item, lead, beside }: { doc: Notebook; kit: Kit | null
           {!reading && <>
             <IconButton icon={Undo2} label="Undo" disabled={!doc.canUndo && !inText?.canUndo} onClick={undo} />
             <IconButton icon={Redo2} label="Redo" disabled={!(inText ? inText.canRedo : doc.canRedo)} onClick={redo} />
-            <IconButton icon={ImagePlus} label="Add a picture" onClick={() => pickPictures(files => void addPictures(files, s()))} />
+            {kit ? <kit.AddButton id={doc.id} s={board} onPictures={pictures} /> : <IconButton icon={ImagePlus} label="Add a picture" onClick={pictures} />}
             <span className="bar" />
           </>}
           <DeskButton item={item} />
@@ -234,7 +235,7 @@ function Open({ doc, kit, item, lead, beside }: { doc: Notebook; kit: Kit | null
         </div>}
         {state?.tape && (reading || tool === 'tape') && <TapeButtons on={tape} />}
         {typing && surface.current && <Suspense><Typing surface={surface.current} doc={doc} item={item} first={typing.first} text={text} onUndo={undo} onState={setInText} /></Suspense>}
-        {state && !reading && <SelectionBar state={state} s={s} onPut={beside && !kit ? () => putInPage(doc, s()) : undefined} send={() => partOf(doc, s())} />}
+        {state && !reading && <SelectionBar state={state} s={s} onPut={beside ? () => putInPage(doc, s()) : undefined} send={() => partOf(doc, s())} />}
         {state?.words && !reading && <WordsBar words={state.words} s={s} />}
         {find && findable && <FindBar start={words} doc={doc} s={() => surface.current} page={state?.page ?? 0} onClose={() => setFind(false)} />}
         {overview && kit ? <kit.PlaceList doc={doc} s={board()} reading={reading} onExport={() => setExporting(true)} onClose={() => setOverview(null)} /> : overview && <Pages doc={doc} current={state?.page ?? 0} onGo={i => s().goTo(i)} onExport={() => setExporting(true)} onClose={() => setOverview(null)} reading={reading} tab={overview} onTab={setOverview} place={() => s().position()} />}

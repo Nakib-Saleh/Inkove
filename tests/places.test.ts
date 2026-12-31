@@ -4,7 +4,7 @@ import { newId, type DocJson } from '../src/data/types';
 import { flight } from '../src/ink/board';
 import { dotsAt } from '../src/ink/board-draw';
 import { Ink } from '../src/ink/ink';
-import { arrows, headingOf, Places, placesIn, readingOrder, SQUARE, squeeze, wholeOf, type Place } from '../src/ink/places';
+import { arrows, headingOf, placeFor, placeIn, Places, placesIn, readingOrder, roomAround, SQUARE, squeeze, wholeOf, type Place } from '../src/ink/places';
 import { typedInk } from '../src/ink/typed';
 
 let order = 0;
@@ -107,6 +107,34 @@ describe('the places on a whiteboard', () => {
   });
 });
 
+describe('the place that a window on a typed page shows', () => {
+  const a = writing(0, 0), b = writing(2000, 0), of = (w: Ink[]) => find(w).find(p => p.first === w[0].rec.order)!;
+  const win = { place: of(b).first, area: roomAround(of(b).box) }, move = (w: Ink[], dx: number, dy: number) => w.map(i => new Ink({ ...i.rec, id: newId(), pts: i.rec.pts.map((v, n) => v + [dx, dy, 0][n % 3]) }));
+  it('is the one it was made for, also after more was written, and after it was moved', () => {
+    const more = [...a, ...b, ...writing(2000, 240)], far = [...a, ...move(b, 5000, 900)];
+    expect(placeFor(find(more), more, win)!.box.y1).toBeGreaterThan(400);
+    expect(placeFor(find(far), far, win)!.box.x0).toBeGreaterThan(6900);
+    const over = [...move(a, 2000, 0), ...move(b, 5000, 900)];   // something else lies where it was
+    expect(placeFor(find(over), over, win)!.box.x0).toBeGreaterThan(6900);
+  });
+  it('is the bigger one, when it grew together with another place', () => {
+    const all = [...a, ...writing(400, 0, 1600), ...b], p = placeFor(find(all), all, win)!;
+    expect(find(all)).toHaveLength(1); expect(p.first).toBe(a[0].rec.order);
+  });
+  it('is what lies there when its first stroke was erased, and nothing when all of it was', () => {
+    const rest = [...a, ...b.slice(1)];
+    expect(placeFor(find(rest), rest, win)!.first).toBe(b[1].rec.order);
+    expect(placeFor(find(a), a, win)).toBeNull();
+    expect(placeFor([], [], win)).toBeNull();
+    expect(placeFor(find(rest), rest, { area: { x0: -50, y0: -50, x1: 500, y1: 100 } })!.first).toBe(a[0].rec.order);   // made by an app that did not say which place
+  });
+  it('is the one that most of what is selected belongs to', () => {
+    const all = find([...a, ...b]);
+    expect(placeIn(all, { x0: 300, y0: 0, x1: 2050, y1: 200 })!.first).toBe(a[0].rec.order);
+    expect(placeIn(all, { x0: 900, y0: 0, x1: 1000, y1: 200 })).toBeNull();
+  });
+});
+
 describe('the pages of a PDF', () => {
   it('are in the order in which you would read the places', () => {
     const at: [string, number, number, number, number][] = [['c', 40, 2000, 900, 500], ['b', 1500, 60, 400, 200], ['a', 0, 0, 900, 700], ['d', 1700, 1900, 300, 200], ['e', 0, 3500, 400, 200]];
@@ -132,7 +160,7 @@ describe('the small map', () => {
 });
 
 describe('the arrows to places', () => {
-  const place = (x: number, y: number): Place => ({ id: `${x},${y}`, box: { x0: x - 50, y0: y - 50, x1: x + 50, y1: y + 50 }, count: 9, last: 1, at: { x0: x, y0: y, x1: x, y1: y }, stray: false }), seen = { x0: 0, y0: 0, x1: 1000, y1: 700 }, inset = { x: 70, top: 46, bottom: 110 };
+  const place = (x: number, y: number): Place => ({ id: `${x},${y}`, box: { x0: x - 50, y0: y - 50, x1: x + 50, y1: y + 50 }, count: 9, first: 1, last: 1, at: { x0: x, y0: y, x1: x, y1: y }, stray: false }), seen = { x0: 0, y0: 0, x1: 1000, y1: 700 }, inset = { x: 70, top: 46, bottom: 110 };
   it('are at the edge of the screen, and point to where a place is', () => {
     const [a] = arrows([place(9000, 350)], seen, 1, inset);
     expect([a.x, a.y, a.turn]).toEqual([930, 350, 0]);

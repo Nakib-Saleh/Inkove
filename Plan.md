@@ -22,7 +22,7 @@ One free, open-source app for typed notes and handwriting, made for an iPad with
 | Look and feel | One New button, a shelf of real covers, page icons and covers, a pen tray, paper on a desk, dark mode | Online, to try on the iPad: see below |
 | AI folders | Your AI tools (Claude Code, Antigravity and others) read, add and change notes in Inkove folders you link to folders on the laptop; free | Online, to try on the laptop: [AI folders](#ai-folders) |
 | Space on the iPad | All your notes are always there, while PDFs and pictures come when you need them and leave when space runs short | Online, to check with the real Google Drive: [Plan-Storage.md](Plan-Storage.md) |
-| Whiteboard | An endless board with the same pens as notebooks, on which you always find your writing again | Planned, not started: [Plan-Whiteboard.md](Plan-Whiteboard.md) |
+| Whiteboard | An endless board with the same pens as notebooks, on which you always find your writing again | Being built on the branch `whiteboard`, not online yet: [Plan-Whiteboard.md](Plan-Whiteboard.md) |
 
 Each phase ends with something you can use every day. We don't start the next one until its "Done when" is true on your iPad.
 

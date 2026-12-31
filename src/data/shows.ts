@@ -1,6 +1,7 @@
 // Which notes show each stored picture and PDF. Read in parts, so that the pen and a finger never wait for it.
 import { coverFile, filesOfPage, filesOfStrokes, reading } from './db';
 import { allItems, getItem } from './library';
+import { targetOf } from './links';
 import type { Item, PageRec, StrokeRec } from './types';
 import { shownMark } from './window-id';
 
@@ -33,11 +34,13 @@ export async function whoShows(): Promise<Shows> {
   await reading(async db => { for (let at = await db.transaction('docs').store.index('files').openKeyCursor(); at; at = await at.continue()) add(at.key, at.primaryKey); });
   return { by, stickers, book, placed };
 }
-/** What the windows on these typed pages show of notebooks. */
+/** What the windows on these typed pages, and the slides on these whiteboards, show of notebooks. */
 export async function inWindows(pages: string[], { book, placed }: Shows): Promise<Set<string>> {
   const out = new Set<string>();
   if (!pages.length) return out;
-  const links = new Set(await reading(async db => { const s = db.transaction('texts').store; return (await Promise.all(pages.map(p => s.get(p)))).flatMap(t => t?.links ?? []); })), seen = [...book.keys()].filter(id => links.has(shownMark(id)));
+  const mine = new Set(pages), links = new Set<string>(await reading(async db => { const s = db.transaction('texts').store; return (await Promise.all(pages.map(p => s.get(p)))).flatMap(t => t?.links ?? []); }));
+  for (const s of placed) if (s.show && mine.has(book.get(s.page) ?? '')) { const page = targetOf(s.link)?.page; if (page) links.add(shownMark(page)); }
+  const seen = [...book.keys()].filter(id => links.has(shownMark(id)));
   if (!seen.length) return out;
   for (const p of await reading(async db => { const s = db.transaction('pages').store; return Promise.all(seen.map(id => s.get(id))); })) if (p) filesOfPage(p).forEach(f => out.add(f));
   for (const s of placed) if (links.has(shownMark(s.page))) out.add(s.src!);

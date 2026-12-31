@@ -8,13 +8,9 @@
 import type { Node } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { Step, StepMap, StepResult } from 'prosemirror-transform';
-import { database, queued } from '../data/db';
-import { getItem } from '../data/library';
-import { Notebook } from '../data/notebook';
-import { putPage, takePage, type Made } from '../data/own-notebook';
-import type { StrokeRec } from '../data/types';
+import type { BookChange } from '../data/book-change';
 
-export interface BookChange { book: string; page: string; key: string; removed: StrokeRec[]; added: StrokeRec[]; made?: Made; back?: boolean }
+export { perform } from '../data/book-change';
 export class BookStep extends Step {
   constructor(readonly change: BookChange) { super(); }
   apply(doc: Node) { return StepResult.ok(doc); }
@@ -31,21 +27,3 @@ export const DONE = 'book-done';
 export const booksIn = (tr: Transaction) => tr.steps.filter(s => s instanceof BookStep);
 /** Whether a transaction changes only notebooks, and nothing on the page. */
 export const onlyBooks = (tr: Transaction) => tr.steps.length > 0 && tr.steps.every(s => s instanceof BookStep);
-
-let queue: Promise<unknown> = Promise.resolve();
-const later = (f: () => Promise<unknown>) => { queue = queue.then(f).catch((error: unknown) => console.error(error)); };
-/** Makes the change. False when there was nothing left to do. */
-export function perform({ book, page, key, removed, added, made, back }: BookChange): boolean {
-  if (made) { later(() => back ? takePage(made, added) : putPage(made, added)); return true; }
-  const doc = Notebook.holding(page);
-  if (doc) return doc.outside(page, removed, added, key, back);
-  later(async () => {   // no window shows it any more, or its page moved to a notebook that isn't open
-    await queued();
-    const home = (await (await database()).get('pages', page))?.notebook ?? book;
-    if (!getItem(home)) return;
-    const there = await Notebook.open(home);
-    await there.load(page); there.outside(page, removed, added, key, back);
-    there.close();
-  });
-  return true;
-}

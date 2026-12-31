@@ -10,7 +10,7 @@
 // Slides from a PDF are drawn once as a separate picture, by `Slides`, away from the pen. That
 // picture is then part of the paper, so everything else works the same on slides and on paper.
 import type { InkChange, Notebook, Place } from '../data/notebook';
-import { newId, sheetOf, type PageRec, type Pen, type StrokeRec } from '../data/types';
+import { newId, sheetOf, type PageRec, type PaperColor, type Pen, type StrokeRec } from '../data/types';
 import { Slides, type Crop, type Want } from '../pdf/pdf';
 import { boxesOf, placeAt, textOf, wordAt, type PageText } from '../pdf/text';
 import { onGlass } from './pen';
@@ -57,6 +57,8 @@ export interface PageView extends Strip {
   mid: number;                 // page units from the middle of the first page, when pages are side by side
   x: number; y: number;        // position in CSS pixels at the current layout scale
   version: number;             // goes up whenever the page needs a different picture
+  /** A page that is shown on a whiteboard: how big one unit of it is there, its own notebook, which part of it is shown, and the picture on the board that stands for it. */
+  k?: number; doc?: Notebook; part?: Box; slide?: Ink;
 }
 /** A page being drawn in small steps. `pv` is null for the sharp canvas. */
 interface Job { pv: PageView | null; strip: Strip | null; canvas: HTMLCanvasElement; base: HTMLCanvasElement | null; steps: (() => void)[]; at: number; version: number; done: () => void }
@@ -78,7 +80,8 @@ export interface SurfaceState { page: number; pages: number; scale: number; fit:
 /** On a whiteboard. `off`: not at the size you write at. `whole`: all of it is shown, and a tap on the zoom goes back. `back`: there was a jump to go back from. `lost`: nothing is on the screen, and these places are the nearest. */
 export interface BoardState { off: boolean; whole: boolean; back: boolean; locked: boolean; lost: { id: string; name?: string; x: number; y: number; turn: number }[] | null }
 /** A page, and how far it is scrolled. Its top when `offset` is missing. On a whiteboard, `x` and `y` are in the middle of the screen, `s` is the scale, `sizes` are the scales at which was written last, and `lock` is the scale that is kept. */
-export interface Spot { page: string; offset?: number; x?: number; y?: number; s?: number; sizes?: number[]; lock?: number }
+/** `box` is a part of a whiteboard to go to, at the size you write at. */
+export interface Spot { page: string; box?: Box; offset?: number; x?: number; y?: number; s?: number; sizes?: number[]; lock?: number }
 /** A place where searched words were found. */
 export interface Hit { page: string; boxes: Box[] }
 
@@ -140,7 +143,7 @@ export class Surface {
   set reading(on: boolean) {
     if (on === this.reads) return;
     this.reads = on;
-    if (on) { this.live?.action.end(true); this.live = null; this.slides.pen(false); this.clearWet(); this.clearSelection(); }
+    if (on) { this.live?.action.end(true); this.live = null; this.pen(false); this.clearWet(); this.clearSelection(); }
   }
   private fingers = new Map<number, Point>();
   protected gesture: Gesture | null = null;
@@ -272,7 +275,7 @@ export class Surface {
     this.locate();
     if (Math.round(r.width) === this.W && Math.round(r.height) === this.H && devicePixelRatio === this.dpr) return;
     if (!r.width || !r.height) return;
-    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
+    if (this.live) { this.live.action.end(true); this.live = null; this.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.measure();
@@ -611,13 +614,14 @@ export class Surface {
   /** Undo and erasing can take away ink that is selected. */
   protected stillChosen(page: string) {
     if (this.selected?.page !== page || this.lifted) return;
-    const all = new Set(this.doc.things(page));
+    const v = this.viewOf(page), all = new Set(v && this.thingsOn(v));
     if (!this.selected.inks.every(i => all.has(i))) this.select(null);
   }
+  protected linked(v: PageView) { return linksOf(this.docOf(v).ink(v.page.id) ?? [], i => i); }
   /** Shows which handwriting is a link. */
   protected sign(v: PageView) {
     const { w, h } = v.page, part = (a: number, all: number) => `${a / all * 100}%`;
-    signLinks(v.el, linksOf(this.doc.ink(v.page.id) ?? [], i => i), b => ({ left: part(b.x0, w), top: part(b.y0, h), width: part(b.x1 - b.x0, w), height: part(b.y1 - b.y0, h) }));
+    signLinks(v.el, this.linked(v), b => ({ left: part(b.x0, w), top: part(b.y0, h), width: part(b.x1 - b.x0, w), height: part(b.y1 - b.y0, h) }));
   }
   /** Returns false when a slide's picture is not ready, so that the page has to be drawn again later. */
   protected repaint(v: PageView, box: Box | null, added?: Ink[]) {
@@ -752,7 +756,7 @@ export class Surface {
   get across() { return this.sideways; }
   set across(on: boolean) {
     if (on === this.sideways) return;
-    if (this.live) { this.live.action.end(true); this.live = null; this.slides.pen(false); }
+    if (this.live) { this.live.action.end(true); this.live = null; this.pen(false); }
     this.stopMotion();
     const at = this.position(), fitting = this.fitting;
     this.sideways = on; this.loose = false;
@@ -896,8 +900,8 @@ export class Surface {
   reframe() {
     const sel = this.selected;
     if (!sel || this.lifted) return;
-    const all = new Set(this.doc.things(sel.page));
-    if (sel.inks.every(i => all.has(i))) this.select(sel.inks); else if (this.doc.ink(sel.page)) this.select(null);
+    const v = this.viewOf(sel.page), all = new Set(v && this.thingsOn(v));
+    if (sel.inks.every(i => all.has(i))) this.select(sel.inks); else if (!v || this.docOf(v).ink(sel.page)) this.select(null);
   }
   /** With the mouse a click is for typing, so a pen only starts to write once the mouse moves, or is held still for a moment. */
   private orTap(e: PointerEvent, start: () => Action | null): Action {
@@ -1002,7 +1006,7 @@ export class Surface {
     if (this.panPen !== null) { const id = this.panPen; this.panPen = null; this.loseFinger(id); }
     if (!this.live) return;
     const { action } = this.live;
-    this.live = null; this.slides.pen(false);
+    this.live = null; this.pen(false);
     action.end(false);
     this.schedule();
   }
@@ -1020,6 +1024,28 @@ export class Surface {
     this.settle();
     this.apply();
   }
+
+  /* ---------- pages, and what is shown on a whiteboard ---------- */
+  protected docOf(v: PageView) { return v.doc ?? this.doc; }
+  /** The pen went down or up: slides are not drawn meanwhile. */
+  protected pen(down: boolean) { this.slides.pen(down); }
+  /** How big one unit of a page is on the screen. */
+  protected unit(v: PageView) { return this.S * (v.k ?? 1); }
+  protected viewOf(page: string): PageView | undefined { return this.views.find(v => v.page.id === page); }
+  protected thingsOn(v: PageView) { return this.docOf(v).things(v.page.id); }
+  /** What can be written on: the pages on the screen, and on a whiteboard the slides there too. */
+  protected fields() { return this.shown(); }
+  /** The page that something belongs to which begins at `start` on the screen and covers `box`: this one, or a slide on it. */
+  protected homeOf(v: PageView, _start: Point, _box?: Box) { return v; }
+  /** Where something goes that was dragged to this place on the screen. */
+  protected dropOn(v: PageView, box: Box) { return this.pageAt((box.y0 + box.y1) / 2) ?? v; }
+  protected change(removed: Ink[], added: Ink[]) { this.doc.change(removed, added); }
+  /** Saves what an eraser has changed on the pages already. */
+  protected commit(removed: Ink[], added: Ink[]) { this.doc.commit(removed, added); }
+  /** Draws something that is being dragged. */
+  protected drawHeld(t: Target, ink: Ink, paper: PaperColor) { drawInk(t, ink, paper); }
+  /** What a loop, or a tap, chooses. */
+  protected pick(v: PageView, points: Point[], tap: boolean) { return pickedBy(this.thingsOn(v), points.map(this.toPage(v)), tap, 9 / this.unit(v)); }
 
   /* ---------- pen and mouse ---------- */
   /** Where there is paper to write on, in page units. */
@@ -1056,7 +1082,7 @@ export class Surface {
     this.rejectPalm(e.timeStamp);
     this.lastPen = e.timeStamp;
     const action = this.actionFor(eraserEnd ? 'eraser' : tools().tool, e);
-    if (action) { this.live = { id: e.pointerId, action, pen: e.pointerType === 'pen' }; this.slides.pen(true); }
+    if (action) { this.live = { id: e.pointerId, action, pen: e.pointerType === 'pen' }; this.pen(true); }
   };
   private move = (e: PointerEvent) => {
     if (e.pointerType === 'touch' || e.pointerId === this.panPen) { this.taps.move(e); this.late(e); this.fingerMove(e); return; }
@@ -1074,7 +1100,7 @@ export class Surface {
     this.lastPen = e.timeStamp; this.taps.pen(e.timeStamp);
     const { action } = this.live;
     this.live = null;
-    this.slides.pen(false);
+    this.pen(false);
     this.wrote = e.timeStamp;
     action.end(cancelled);
     this.schedule();
@@ -1099,7 +1125,7 @@ export class Surface {
       this.select(null);
     }
     const v = this.pageAt(p.y);
-    if (v && tool !== 'eraser' && this.under(v, p, e.pointerType === 'mouse')) return this.tapOr(v, p, e, tool);
+    if (v && tool !== 'eraser' && this.under(v, p, e.pointerType === 'mouse', tool)) return this.tapOr(v, p, e, tool);
     return this.begin(v, p, e, tool);
   }
   protected begin(v: PageView | undefined, p: Point, e: PointerEvent, tool: Tool): Action | null {
@@ -1108,11 +1134,11 @@ export class Surface {
     if (tool === 'tape') return this.stick(v, e);
     return tool === 'eraser' ? this.erase(p, e.button !== 5) : tool === 'lasso' ? this.lasso(v, p) : tool === 'text' ? this.pickWords(v, p) : isPen(tool) ? e.pointerType === 'mouse' ? this.orTap(e, () => this.write(v, tool, e)) : this.write(v, tool, e) : null;
   }
-  /** Tape or a link at a place on the screen, if there is one. */
-  protected under(v: PageView, p: Point, links: boolean) {
-    const inks = this.doc.ink(v.page.id);
+  /** Tape or a link at a place on the screen, if there is one. `_tool` is what the pen or the mouse is there for, and missing for a tap that opens things. */
+  protected under(v: PageView, p: Point, links: boolean, _tool?: Tool): { tape: Ink; link?: undefined } | { link: string; tape?: undefined } | null {
+    const inks = this.docOf(v).ink(v.page.id);
     if (!inks) return null;
-    const { x, y } = this.toPage(v)(p), tape = tapeAt(inks, x, y), link = tape || !links ? undefined : linkAt(linksOf(inks, i => i), x, y);
+    const { x, y } = this.toPage(v)(p), tape = tapeAt(inks, x, y), link = tape || !links ? undefined : linkAt(this.linked(v), x, y);
     return tape ? { tape } : link ? { link } : null;
   }
   /** Does this tap belong to something? Then that is opened, and the answer is yes. Whatever else a tap can do has to ask here first. */
@@ -1124,7 +1150,7 @@ export class Surface {
   /** The pen landed on tape, or the mouse on a link. A tap opens it. Once it moves, or right after writing, it is a stroke like any other. */
   private tapOr(v: PageView, p: Point, e: PointerEvent, tool: Tool): Action {
     const held: PointerEvent[] = [], tape = this.under(v, p, false)?.tape;
-    const dot = e.pointerType === 'pen' && isPen(tool) && tool !== 'tape' && !!tape && isPeeled(tape.rec) && e.timeStamp - this.wrote < 900;
+    const dot = e.pointerType === 'pen' && isPen(tool) && tool !== 'tape' && (!tape || isPeeled(tape.rec)) && e.timeStamp - this.wrote < 900;
     let inner: Action | null = null, started = false;
     const start = () => { started = true; inner = this.begin(v, p, e, tool); if (held.length) inner?.move(held); };
     if (dot) start();
@@ -1140,13 +1166,16 @@ export class Surface {
   }
   /** Puts tape on the page. */
   private stick(v: PageView, e: PointerEvent): Action | null {
-    const usual = tools().pens.tape, look = { ...usual, size: this.penSize(usual.size) }, place = this.toPage(v), S = this.S;
+    const usual = tools().pens.tape, look = { ...usual, size: this.penSize(usual.size) }, { S } = this;
     return study()?.tape(e, look, S, v.page.paper.color, {
       at: m => this.at(m), draw: (box, f) => this.drawWet(box, f, v), clear: () => this.clearWet(),
       put: line => {
-        const ink = new Ink({ id: newId(), page: v.page.id, order: this.doc.nextOrder(), pen: 'tape', color: look.color, size: look.size, pts: pack(line.map(p => ({ ...place(p), w: p.w / S }))) });
+        const box = newBox();
+        for (const p of line) grow(box, p.x, p.y, 0);
+        const to = this.homeOf(v, line[0], box), place = this.toPage(to), unit = this.unit(to);
+        const ink = new Ink({ id: newId(), page: to.page.id, order: this.docOf(to).nextOrder(), pen: 'tape', color: look.color, size: look.size / (to.k ?? 1), pts: pack(line.map(p => ({ ...place(p), w: p.w / unit }))) });
         freshTape(ink.rec);
-        this.doc.change([], [ink]);
+        this.change([], [ink]);
         wrote('tape', look.color);
       },
     }) ?? null;
@@ -1163,7 +1192,7 @@ export class Surface {
   }
   /** Turns screen positions into page units, using the exact place the page is drawn at. */
   protected toPage(v: PageView) {
-    const ox = this.view.tx + v.x, oy = this.view.ty + v.y, S = this.S;
+    const ox = this.view.tx + v.x, oy = this.view.ty + v.y, S = this.unit(v);
     return (p: Point): Point => ({ x: (p.x - ox) / S, y: (p.y - oy) / S });
   }
 
@@ -1193,13 +1222,13 @@ export class Surface {
   }
 
   private write(v: PageView, pen: Pen, e: PointerEvent): Action {
-    const look = tools().pens[pen], own = this.penSize(look.size), size = own * this.S, dark = v.page.paper.color === 'dark', stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null;
-    const color = shownColor(look.color, v.page.paper.color), box = newBox(), pad = padOf(pen, size), marker = pen === 'marker';
-    const start = this.at(e), grain = { x: this.view.tx + v.x, y: this.view.ty + v.y, k: this.S }, { frames, slowFrames } = timings;
+    const start = this.at(e), { paper } = this.homeOf(v, start).page, look = tools().pens[pen], own = this.penSize(look.size), size = own * this.S, dark = paper.color === 'dark', stroke = new Stroke(size, pen, look), pencil = pen === 'pencil' ? new LivePencil(stroke) : null;
+    const color = shownColor(look.color, paper.color), box = newBox(), pad = padOf(pen, size), marker = pen === 'marker';
+    const grain = { x: this.view.tx + v.x, y: this.view.ty + v.y, k: this.S }, { frames, slowFrames } = timings;
     const shaping = new Shaping(stroke, pen, look, size);
     let now = start, still = start, hold = 0, down = true;
     if (marker) this.wet.style.mixBlendMode = dark ? 'normal' : 'multiply';
-    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, v.page.paper.color, grain), v) : this.drawWet(box, ctx => {
+    const draw = () => shaping.neat ? this.drawWet(shaping.neat.box, ctx => shaping.draw(ctx, this.dpr, paper.color, grain), v) : this.drawWet(box, ctx => {
       if (marker && dark) ctx.globalAlpha = 0.35;
       ctx.fillStyle = color;
       if (pencil) pencil.draw(ctx, color, this.S * this.dpr, grain);
@@ -1230,16 +1259,16 @@ export class Surface {
         clearTimeout(hold);
         if (pencil) felt(timings.frames - frames, timings.slowFrames - slowFrames);
         if (cancelled) timings.cancelled++; else shaping.lifted(now);
-        const place = this.toPage(v), { neat } = shaping, line = neat ? shaping.rough : shaping.straight(start, now) ?? stroke.finish(), S = this.S;
-        const inUnits = (l: { x: number; y: number; w: number }[]) => pack(l.map(p => ({ ...place(p), w: p.w / S }))), base = { page: v.page.id, pen, color: look.color, size: own };
-        const ink = new Ink({ ...base, id: newId(), order: this.doc.nextOrder(), pts: inUnits(line) });
+        const { neat } = shaping, line = neat ? shaping.rough : shaping.straight(start, now) ?? stroke.finish(), to = this.homeOf(v, start, neat?.box ?? { x0: box.x0 + pad, y0: box.y0 + pad, x1: box.x1 - pad, y1: box.y1 - pad }), place = this.toPage(to), S = this.unit(to);
+        const inUnits = (l: { x: number; y: number; w: number }[]) => pack(l.map(p => ({ ...place(p), w: p.w / S }))), base = { page: to.page.id, pen, color: look.color, size: own / (to.k ?? 1) };
+        const ink = new Ink({ ...base, id: newId(), order: this.docOf(to).nextOrder(), pts: inUnits(line) });
         if (own === look.size) this.penned();
-        const gone = neat || cancelled ? [] : scribbled(pen, line, this.doc.ink(v.page.id) ?? [], p => ({ x: this.view.tx + v.x + p.x * S, y: this.view.ty + v.y + p.y * S }));
-        if (gone.length) this.doc.change(gone, []);
-        else if (hits(ink.box, this.paperOf(v))) {
-          this.doc.change([], [ink]);
+        const gone = neat || cancelled ? [] : scribbled(pen, line, this.docOf(to).ink(to.page.id) ?? [], p => ({ x: this.view.tx + to.x + p.x * S, y: this.view.ty + to.y + p.y * S }));
+        if (gone.length) this.change(gone, []);
+        else if (hits(ink.box, this.paperOf(to))) {
+          this.change([], [ink]);
           // Two steps, so that undo brings back the line as it was drawn first.
-          if (neat) this.doc.change([ink], [variant(ink, { shape: neat.rec.shape, fill: neat.rec.fill, pts: inUnits(unpack(neat.rec.pts)) })]);
+          if (neat) this.change([ink], [variant(ink, { shape: neat.rec.shape, fill: neat.rec.fill, pts: inUnits(unpack(neat.rec.pts)) })]);
         }
         if (!gone.length) wrote(pen, look.color);
         this.clearWet();
@@ -1249,26 +1278,26 @@ export class Surface {
   }
 
   private erase(start: Point, back = false): Action {
-    const { whole, size } = tools().eraser, r = this.eraserSize(size);
+    const { whole, size } = tools().eraser, r = this.eraserSize(size), fields = this.fields(), inkOn = (v: PageView) => this.docOf(v).ink(v.page.id);
     const removed = new Set<Ink>(), pieces = new Set<Ink>(), covers = new Map<PageView, Ink[]>();
     // What one movement of the pen takes, by page, so that each page changes and is drawn again once, not for every sample the pen sends.
     const taking = new Map<PageView, { gone: Set<Ink>; left: Set<Ink> }>();
     // What lies around the eraser, so that not all ink is looked at for every sample. `list` is the ink it was taken from.
     const near = new Map<PageView, { list: Ink[] | undefined; area: Box; inks: Ink[] }>();
     const around = (points: Point[]) => {
-      for (const v of this.shown()) {
-        const list = this.doc.ink(v.page.id), now = near.get(v), all = points.map(this.toPage(v)), more = r / this.S;
+      for (const v of fields) {
+        const list = inkOn(v), now = near.get(v), all = points.map(this.toPage(v)), more = r / this.unit(v);
         const area = { x0: Math.min(...all.map(p => p.x)) - more, y0: Math.min(...all.map(p => p.y)) - more, x1: Math.max(...all.map(p => p.x)) + more, y1: Math.max(...all.map(p => p.y)) + more }, on = now?.area;
         if (on && now.list === list && on.x0 <= area.x0 && on.y0 <= area.y0 && on.x1 >= area.x1 && on.y1 >= area.y1) continue;
-        const wide = 160 / this.S, a = { x0: area.x0 - wide, y0: area.y0 - wide, x1: area.x1 + wide, y1: area.y1 + wide };
+        const wide = 160 / this.unit(v), a = { x0: area.x0 - wide, y0: area.y0 - wide, x1: area.x1 + wide, y1: area.y1 + wide };
         near.set(v, { list, area: a, inks: list?.filter(i => hits(i.box, a)) ?? [] });
       }
     };
     let last = start;
     const sweep = (p: Point) => {
-      for (const v of this.shown()) {
+      for (const v of fields) {
         const was = taking.get(v), some = near.get(v), inks = some?.list && some.inks, place = this.toPage(v), a = place(last), b = place(p);
-        const s: Swipe = { ax: a.x, ay: a.y, bx: b.x, by: b.y, r: r / this.S };
+        const s: Swipe = { ax: a.x, ay: a.y, bx: b.x, by: b.y, r: r / this.unit(v) };
         const area = swipeBox(s);
         if (!inks || !hits(area, this.paperOf(v))) continue;
         // What is hidden under tape is not erased together with the tape: that would delete things unseen.
@@ -1295,7 +1324,7 @@ export class Surface {
       }
       last = p;
     };
-    const show = () => { for (const [v, { gone, left }] of taking) { this.doc.swap([...gone], [...left]); near.get(v)!.list = this.doc.ink(v.page.id); } taking.clear(); };
+    const show = () => { for (const [v, { gone, left }] of taking) { this.docOf(v).swap([...gone], [...left]); near.get(v)!.list = inkOn(v); } taking.clear(); };
     const cursor = () => this.drawWet({ x0: last.x - r - 2, y0: last.y - r - 2, x1: last.x + r + 2, y1: last.y + r + 2 }, ctx => {
       ctx.beginPath(); ctx.arc(last.x, last.y, r, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(128,128,128,.18)'; ctx.fill();
@@ -1304,7 +1333,7 @@ export class Surface {
     around([start]); sweep(start); show(); cursor();
     return {
       move: events => { const all = events.map(e => this.at(e)); around([last, ...all]); all.forEach(sweep); show(); cursor(); },
-      end: () => { show(); this.clearWet(); this.doc.commit([...removed], [...pieces]); if (back) eraserLifted(); },
+      end: () => { show(); this.clearWet(); this.commit([...removed], [...pieces]); if (back) eraserLifted(); },
     };
   }
 
@@ -1320,19 +1349,19 @@ export class Surface {
         this.clearWet();
         if (cancelled) return;
         this.typed?.widths(v.page.id);
-        this.select(pickedBy(this.doc.things(v.page.id), loop.points.map(this.toPage(v)), loop.tap, 9 / this.S));
+        this.select(this.pick(v, loop.points, loop.tap));
       },
     };
   }
-  private select(inks: Ink[] | null) {
+  protected select(inks: Ink[] | null) {
     this.selected = inks?.length ? { page: inks[0].rec.page, inks, box: inks.map(i => i.box).reduce(join) } : null;
     this.placeFrame();
     this.report();
   }
   private selectionRect() {
-    const sel = this.selected, v = sel && this.views.find(p => p.page.id === sel.page);
+    const sel = this.selected, v = sel && this.viewOf(sel.page);
     if (!sel || !v) return null;
-    const { s, tx, ty } = this.view, k = s / this.S, pad = roomFor(sel.inks.map(i => i.rec));
+    const { tx, ty } = this.view, k = this.view.s / this.S, s = this.unit(v) * k, pad = roomFor(sel.inks.map(i => i.rec));
     return {
       x: tx + v.x * k + sel.box.x0 * s - pad, y: ty + v.y * k + sel.box.y0 * s - pad,
       w: (sel.box.x1 - sel.box.x0) * s + pad * 2, h: (sel.box.y1 - sel.box.y0) * s + pad * 2,
@@ -1340,9 +1369,9 @@ export class Surface {
   }
   /** The corners of a chosen shape that can be dragged, on the screen. */
   private corners(): Point[] {
-    const sel = this.selected, v = sel && this.views.find(p => p.page.id === sel.page), one = sel && handled(sel.inks.map(i => i.rec));
+    const sel = this.selected, v = sel && this.viewOf(sel.page), one = sel && handled(sel.inks.map(i => i.rec));
     if (!v || !one) return [];
-    const { s, tx, ty } = this.view, k = s / this.S;
+    const { tx, ty } = this.view, k = this.view.s / this.S, s = this.unit(v) * k;
     return unpack(one.pts).map(p => ({ x: tx + v.x * k + p.x * s, y: ty + v.y * k + p.y * s }));
   }
   protected placeFrame({ dx, dy, k, a }: Change = { dx: 0, dy: 0, k: 1, a: 0 }) {
@@ -1355,7 +1384,7 @@ export class Surface {
   protected selectionState(): Selection | null {
     const r = this.selectionRect();
     if (!r || !this.selected || this.lifted) return null;
-    const ink = this.selected.inks.map(i => i.rec).filter(i => !i.typed);
+    const ink = this.selected.inks.map(i => i.rec).filter(i => !i.typed && !i.show);
     return {
       ...lookOf(this.selected.inks.map(i => i.rec)),
       link: linkOf(ink), ...(!ink.length && { text: true }),
@@ -1368,15 +1397,15 @@ export class Surface {
   }
   private dragSelection(part: Part, start: Point): Action {
     if (typeof part === 'number') return this.dragCorner(part, start);
-    const sel = this.selected!, b = sel.box, v = this.views.find(p => p.page.id === sel.page)!, change = dragOf(part, start, this.selectionRect()!, sel.inks.map(i => i.rec));
-    const S = this.S, ox = this.view.tx + v.x, oy = this.view.ty + v.y, inks = layered(sel.inks), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, half = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 * S;
+    const sel = this.selected!, b = sel.box, v = this.viewOf(sel.page)!, change = dragOf(part, start, this.selectionRect()!, sel.inks.map(i => i.rec));
+    const S = this.unit(v), ox = this.view.tx + v.x, oy = this.view.ty + v.y, inks = layered(sel.inks), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, half = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 * S;
     let now: Change = { dx: 0, dy: 0, k: 1, a: 0 }, started = false, last: PointerEvent | null = null;
     const draw = () => {
       const { dx, dy, k, a } = now, x0 = ox + b.x0 * S + dx, y0 = oy + b.y0 * S + dy, res = S * this.dpr * k, mx = ox + cx * S, my = oy + cy * S;
       this.drawWet(a ? { x0: mx - half, y0: my - half, x1: mx + half, y1: my + half } : { x0, y0, x1: x0 + (b.x1 - b.x0) * S * k, y1: y0 + (b.y1 - b.y0) * S * k }, ctx => {
         ctx.setTransform(res, 0, 0, res, (x0 - b.x0 * S * k) * this.dpr, (y0 - b.y0 * S * k) * this.dpr);
         if (a) { ctx.translate(cx, cy); ctx.rotate(a); ctx.translate(-cx, -cy); }
-        for (const ink of inks) drawInk({ ctx, res, x: 0, y: 0 }, ink, v.page.paper.color);
+        for (const ink of inks) this.drawHeld({ ctx, res, x: 0, y: 0 }, ink, v.page.paper.color);
       });
       this.placeFrame(now);
     };
@@ -1403,12 +1432,13 @@ export class Surface {
         if (cancelled || (!dx && !dy && !a && k === 1)) { this.repaint(v, b); this.clearWet(); this.select(sel.inks); return; }
         if (part === 'move' && last && this.dropOut?.(last.clientX, last.clientY)) { this.repaint(v, b); this.clearWet(); this.select(null); return; }
         // Dropping over another page moves the ink to that page.
-        const middle = oy + (b.y0 + b.y1) / 2 * S + dy, to = part === 'move' ? this.pageAt(middle) ?? v : v;
+        const x0 = ox + b.x0 * S + dx, y0 = oy + b.y0 * S + dy, to = part === 'move' ? this.dropOn(v, { x0, y0, x1: x0 + (b.x1 - b.x0) * S, y1: y0 + (b.y1 - b.y0) * S }) : v;
+        const kk = to === v ? k : k * S / this.unit(to), corner = this.toPage(to)({ x: x0, y: y0 }), mx = to === v ? dx / S : corner.x - b.x0, my = to === v ? dy / S : corner.y - b.y0;
         const next = sel.inks.map(i => variant(i, a ? turned(i.rec, a, cx, cy) : {
-          page: to.page.id, order: to === v ? i.rec.order : this.doc.nextOrder(), size: i.rec.size * k,
-          pts: moved(i.rec.pts, (dx + v.x - to.x) / S, (dy + v.y - to.y) / S, k, b.x0, b.y0),
+          page: to.page.id, order: to === v ? i.rec.order : this.docOf(to).nextOrder(), size: i.rec.size * kk,
+          pts: moved(i.rec.pts, mx, my, kk, b.x0, b.y0),
         }));
-        this.doc.change(sel.inks, next);
+        this.change(sel.inks, next);
         this.clearWet();
         this.select(next);
       },
@@ -1416,11 +1446,11 @@ export class Surface {
   }
   /** A tap inside the frame chooses the shape or picture under it, so that something in or on a chosen shape can be reached. */
   private tapInside(v: PageView, p: Point) {
-    const next = pickedBy(this.doc.things(v.page.id), [this.toPage(v)(p)], true, 9 / this.S);
+    const next = this.pick(v, [p], true);
     if (next.length && !this.selected?.inks.includes(next[0])) this.select(next);
   }
   private dragCorner(corner: number, start: Point): Action {
-    const sel = this.selected!, [old] = sel.inks, v = this.views.find(p => p.page.id === sel.page)!, place = this.toPage(v), at = this.corners()[corner];
+    const sel = this.selected!, [old] = sel.inks, v = this.viewOf(sel.page)!, place = this.toPage(v), at = this.corners()[corner];
     let next: Ink | null = null;
     return {
       move: events => {
@@ -1433,7 +1463,7 @@ export class Surface {
         }
         next = variant(old, { pts: reshape(old.rec, corner, place({ x: at.x + p.x - start.x, y: at.y + p.y - start.y })) });
         this.selected = { page: sel.page, inks: [next], box: next.box };
-        const S = this.S, res = S * this.dpr, ox = this.view.tx + v.x, oy = this.view.ty + v.y, b = next.box, parts = layered([next]);
+        const S = this.unit(v), res = S * this.dpr, ox = this.view.tx + v.x, oy = this.view.ty + v.y, b = next.box, parts = layered([next]);
         this.drawWet({ x0: ox + b.x0 * S, y0: oy + b.y0 * S, x1: ox + b.x1 * S, y1: oy + b.y1 * S }, ctx => {
           ctx.setTransform(res, 0, 0, res, ox * this.dpr, oy * this.dpr);
           for (const i of parts) drawInk({ ctx, res, x: 0, y: 0 }, i, v.page.paper.color);
@@ -1444,7 +1474,7 @@ export class Surface {
         if (!next) return;
         this.lifted = null;
         if (cancelled) { this.repaint(v, old.box); this.clearWet(); this.select([old]); return; }
-        this.doc.change([old], [next]);
+        this.change([old], [next]);
         this.clearWet();
         this.select([next]);
       },
@@ -1454,7 +1484,7 @@ export class Surface {
   private restyle(change: (r: StrokeRec) => StrokeRec) {
     const all = this.selected?.inks ?? [], next = all.map(i => { const r = change(i.rec); return r === i.rec ? i : new Ink({ ...r, id: newId() }); }), old = all.filter((i, n) => next[n] !== i);
     if (!old.length) return;
-    this.doc.change(old, next.filter((i, n) => all[n] !== i));
+    this.change(old, next.filter((i, n) => all[n] !== i));
     this.select(next);
   }
   recolor(color: string) { this.restyle(r => recoloured(r, color)); }
@@ -1471,14 +1501,14 @@ export class Surface {
     if (!this.selected) return;
     const old = this.selected.inks;
     this.select(null);
-    this.doc.change(old, []);
+    this.change(old, []);
   }
   /** Makes what is chosen a link, or takes the link away. */
   setLink(link: string | undefined) {
     if (!this.selected) return;
-    const { inks } = this.selected, old = inks.filter(i => !i.rec.typed), next = old.map(i => variant(i, { link }));   // text has links of its own
-    if (old.length) this.doc.change(old, next);
-    this.select([...inks.filter(i => i.rec.typed), ...next]);
+    const { inks } = this.selected, own = (i: Ink) => !i.rec.typed && !i.rec.show, old = inks.filter(own), next = old.map(i => variant(i, { link }));   // text and slides have links of their own
+    if (old.length) this.change(old, next);
+    this.select([...inks.filter(i => !own(i)), ...next]);
   }
   copy() { if (this.selected) { setClip(this.selected.inks); this.report(); } }
   /** Pastes in the middle of the screen, ready to be dragged into place. */
@@ -1502,6 +1532,7 @@ export class Surface {
   paste(clipboard = clip()) {
     const v = this.pageAt(this.H / 2) ?? this.shown()[0];
     if (!clipboard.length || !v) return;
+    if (!this.endless) clipboard = clipboard.map(i => i.rec.show ? variant(i, { show: undefined }) : i);   // only whiteboards have slides and cards: elsewhere they are pictures with a link
     let box = clipboard.map(i => i.box).reduce(join);
     const k = this.shrinkFor(v, box.x1 - box.x0, box.y1 - box.y0);
     if (k < 1) { clipboard = clipboard.map(i => variant(i, { size: i.rec.size * k, pts: moved(i.rec.pts, 0, 0, k) })); box = clipboard.map(i => i.box).reduce(join); }
@@ -1518,9 +1549,9 @@ export class Surface {
     return { x: within(middle.x - w / 2, w, page.w), y: within(middle.y - h / 2, h, page.h) };
   }
   duplicate() { if (this.selected) this.place(this.selected.inks, this.selected.page, 14, 14); }
-  private place(inks: Ink[], page: string, dx: number, dy: number) {
-    const next = inks.map(i => variant(i, { page, order: this.doc.nextOrder(), pts: moved(i.rec.pts, dx, dy) }));
-    this.doc.change([], next);
+  protected place(inks: Ink[], page: string, dx: number, dy: number) {
+    const v = this.viewOf(page), doc = v ? this.docOf(v) : this.doc, next = inks.map(i => variant(i, { page, order: doc.nextOrder(), pts: moved(i.rec.pts, dx, dy) }));
+    this.change([], next);
     this.select(next);
   }
   clearSelection() { this.select(null); this.selectWords(null); }

@@ -1,5 +1,6 @@
-// A whiteboard on two devices at once: writing, erasing and names show on the other, also far from what it looks at, and "Open on iPad" goes to the same spot.
+// A whiteboard on two devices at once: writing, erasing and names show on the other, also far from what it looks at, slides and what is written on them too, and "Open on iPad" goes to the same spot.
 import { checks, open, serve, sleep } from './chrome.mjs';
+import { deck } from './deck.mjs';
 const server = await serve(8512, { signal: true }), t = checks('board-sync');
 const a = await open(server.url), b = await open(server.url, { width: 820, height: 1180 });
 const fail = async e => { console.log(e.stack ?? e); await a.shot('board-sync-a.png'); await b.shot('board-sync-b.png'); t.done([...a.errors, ...b.errors]); await Promise.all([a.close(), b.close()]); server.stop(); process.exit(1); };
@@ -36,4 +37,22 @@ t.ok('and a tap goes there', await b.js(`(() => { const p = surface.allPlaces().
 await a.click('Close places'); const same = async () => { const f = c => c.js(`JSON.stringify(surface.allPlaces().map(p => [p.id, p.name, p.count, Object.values(p.box).map(v => Math.round(v))]))`); return await f(a) === await f(b); };
 t.ok('both find the same places', await same());
 await a.click('Undo'); await a.click('Undo'); t.ok('undo shows there', await both(9)); await sleep(300); t.ok('and the places are the same again', await same());
+
+// Slides: the PDF, its pages on the board, and what either device writes on them
+await a.pick('Import', [await deck('Lecture 3.pdf', 3)]); await a.until(`document.querySelector('.name')?.value === 'Lecture 3' && surface.views[0]?.canvas`, 'the deck', 25000);
+await a.js('history.back()'); await a.until(`doc.id === '${book}' && window.surface?.isReady`, 'the board again', 9000);
+if (await a.js(`!!document.querySelector('[aria-label="Hide sidebar"]')`)) { await a.click('Hide sidebar'); await sleep(400); }
+await a.click('Add to the board'); await a.click('Pages of a notebook or PDF…'); await a.click('Lecture 3'); await a.until(`document.querySelectorAll('.page-pick li').length === 3`, 'its pages', 9000); await a.click('Page 1'); await a.click('Page 2'); await a.click('Add 2 pages');
+await a.until('surface.boxes.length === 2 && surface.boxes.every(x => surface.guests.on(x))', 'the slides', 15000);
+t.ok('slides on the board come to the other device, live', await b.until('surface.boxes.length === 2 && surface.boxes.every(x => surface.guests.on(x)) && surface.tagged.size === 2', 'the slides there', 15000).then(() => true, () => false), await b.js('JSON.stringify([surface.boxes.length, [...surface.tagged.values()].map(x => x.text)])'));
+await b.key('Home'); await sleep(1200); await b.until('[...surface.guests.sheets.values()].every(s => s.thumb)', 'the pictures of the slides there', 15000).catch(() => {});
+const onSlide = (c, i = 0) => c.js(`(() => { const o = surface.guests.on(surface.boxes[${i}]); return o?.doc.ink(o.page.id).length ?? -1; })()`), at = async (c, i, u, v) => c.js(`(() => { const p = surface.boxes[${i}].rec.pts, r = surface.host.getBoundingClientRect(); return [r.left + surface.view.tx + (p[0] + (p[3] - p[0]) * ${u}) * surface.S, r.top + surface.view.ty + (p[1] + (p[4] - p[1]) * ${v}) * surface.S]; })()`);
+await a.click('Ballpoint'); { const [x, y] = await at(a, 0, 0.2, 0.7); await a.draw(wave(x, y, 120), 160); }
+t.ok('writing on a slide is on its page', await onSlide(a) === 1 && await inks(a) === 11, `${await onSlide(a)} ${await inks(a)}`);
+t.ok('and shows on the slide there', await b.until(`(() => { const o = surface.guests.on(surface.boxes[0]); return o?.doc.ink(o.page.id).length === 1; })()`, 'the stroke on the slide there', 6000).then(() => true, () => false)); await sleep(600);
+await a.shot('board-sync-slides-a.png'); await b.shot('board-sync-slides-b.png');
+// There the notebook itself is open: what is written in it shows on the board
+await b.js(`location.hash = surface.guests.linkOf(surface.boxes[1])`); await b.until(`doc.pages.length === 3 && surface.views[1]?.canvas`, 'the notebook there', 15000); await sleep(700);
+{ const [x, y] = await b.js(`(() => { const v = surface.views[1], r = surface.host.getBoundingClientRect(), { s, tx, ty } = surface.view; return [r.left + tx + (v.x + 200) * s, r.top + ty + (v.y + 380) * s]; })()`); await b.draw(wave(x, y, 120), 160); }
+t.ok('what is written in the notebook there shows on the board here', await a.until(`(() => { const o = surface.guests.on(surface.boxes[1]); return o?.doc.ink(o.page.id).length === 1; })()`, 'the stroke from the notebook', 6000).then(() => true, () => false), await onSlide(a, 1)); await sleep(500); await a.shot('board-sync-slides-a2.png');
 t.done([...a.errors, ...b.errors]); await Promise.all([a.close(), b.close()]); server.stop(); process.exit(0);

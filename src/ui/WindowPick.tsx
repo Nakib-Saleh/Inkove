@@ -1,6 +1,6 @@
 // Choosing a page of a notebook to show on a typed page, and drawing a rectangle around the part to show. Loaded when it is used first.
 import './window-ui.css';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { getItem, inTrash, trail, useItems } from '../data/library';
 import { ownBook } from '../data/own-notebook';
@@ -9,16 +9,19 @@ import type { Item, PageRec } from '../data/types';
 import type { Win } from '../data/window-id';
 import { pictureOfPage } from '../ink/page-picture';
 import type { Box } from '../ink/stroke';
-import { Dialog, notify } from './bits';
+import { Dialog, notify, part } from './bits';
 import { ItemIcon, nameOf } from './items';
 import { PagePick } from './LinkDialog';
 
-/** First the notebook, then the page, then all of it or a part. `owner` is the typed page: its own notebook comes first. */
+const PlacePick = part(() => import('./PlacePick'));
+
+/** First the notebook, then the page, then all of it or a part. On a whiteboard one of its places. `owner` is the typed page: its own notebook comes first. */
 export default function WindowPick({ owner, onPick, onClose }: { owner: string; onPick: (win: Win) => void; onClose: () => void }) {
   const all = useItems(), [text, setText] = useState(''), [book, setBook] = useState<Item | null>(null), [page, setPage] = useState<PageRec | null>(null);
   const own = ownBook(owner)?.id, words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = all.filter(i => i.kind === 'notebook' && !i.board && !i.template && !inTrash(i) && words.every(w => nameOf(i).toLowerCase().includes(w))).sort((a, b) => +(b.id === own) - +(a.id === own) || b.updated - a.updated).slice(0, 60);
+  const found = all.filter(i => i.kind === 'notebook' && !i.template && !inTrash(i) && words.every(w => nameOf(i).toLowerCase().includes(w))).sort((a, b) => +(b.id === own) - +(a.id === own) || b.updated - a.updated).slice(0, 60);
   if (book && page) return <PartDialog title="Show all of it, or a part" page={page} onBack={() => setPage(null)} onClose={onClose} onPick={area => { onClose(); onPick({ book: book.id, page: page.id, ...(area && { area }) }); }} />;
+  if (book?.board) return <Suspense fallback={null}><PlacePick book={book} onBack={() => setBook(null)} onClose={onClose} onPick={win => { onClose(); onPick(win); }} /></Suspense>;
   if (book) return (
     <Dialog title={`Which page of "${nameOf(book)}"?`} onClose={onClose}>
       <PagePick book={book} onPick={id => { void Notebook.now(book.id)?.typedReady; setPage(Notebook.now(book.id)?.page(id) ?? null); }} />
@@ -26,8 +29,8 @@ export default function WindowPick({ owner, onPick, onClose }: { owner: string; 
     </Dialog>
   );
   return (
-    <Dialog title="Show a page of a notebook" onClose={onClose} className="small">
-      <input type="search" autoCapitalize="off" autoCorrect="off" placeholder="Search your notebooks" aria-label="Search your notebooks" value={text} onChange={e => setText(e.target.value)} />
+    <Dialog title="Show a page of a notebook, or a place on a whiteboard" onClose={onClose} className="small">
+      <input type="search" autoCapitalize="off" autoCorrect="off" placeholder="Search your notebooks and whiteboards" aria-label="Search your notebooks and whiteboards" value={text} onChange={e => setText(e.target.value)} />
       <div className="picker">
         {found.map(i => <button key={i.id} onClick={() => setBook(getItem(i.id) ?? null)}><ItemIcon item={i} /><span>{nameOf(i)}</span><em>{i.id === own ? 'in this page' : trail(i).map(nameOf).join(' / ')}</em></button>)}
         {!found.length && <p className="quiet">{text ? 'No notebook has that name.' : 'There are no notebooks yet. Choose "Handwriting page" to start one here.'}</p>}

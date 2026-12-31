@@ -13,6 +13,8 @@ export interface Place {
   /** The oldest stroke in it, so that a place stays the same one while you write on. */
   id: string;
   box: Box; count: number;
+  /** The order of its oldest stroke, which stays the same when it is moved. */
+  first: number;
   /** When something was written in it last, and where. */
   last: number; at: Box;
   /** The highest typed heading in it, and how big its letters are. */
@@ -128,9 +130,9 @@ export class Places {
     }
     const made: (Place & { first: number; level: number; top: number } | undefined)[] = [];
     const put = (ink: Ink, n: number, more = true) => {
-      const { id, order } = ink.rec, p = made[n], box = seenBox(ink);
-      if (!p) { made[n] = { id, first: order, box: { ...box }, count: 1, last: order, at: ink.box, stray: false, level: 9, top: 0 }; return; }
-      p.count++;
+      const { id, order } = ink.rec, p = made[n], box = seenBox(ink), much = ink.rec.src && !ink.rec.typed ? FEW + 1 : 1;   // a picture is never a stray mark
+      if (!p) { made[n] = { id, first: order, box: { ...box }, count: much, last: order, at: ink.box, stray: false, level: 9, top: 0 }; return; }
+      p.count += much;
       if (more) p.box = join(p.box, box);
       if (order < p.first) { p.first = order; p.id = id; }
       if (order >= p.last) { p.last = order; p.at = ink.box; }
@@ -148,7 +150,7 @@ export class Places {
       const a = near(all[0]), b = near(all[all.length - 1]), n = a ?? b;
       if (n === undefined) put(ink, next++); else put(ink, n, a === b || a === undefined || b === undefined);
     }
-    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), stray: p.count <= FEW && !p.name && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
+    const out = made.flatMap((p, n): Place[] => p ? [{ id: p.id, box: p.box, count: p.count, first: p.first, last: p.last, at: p.at, ...(p.name && { name: p.name, size: p.size }), stray: p.count <= FEW && !p.name && !patches[n]?.divided && !typed.some(i => i.square !== undefined && label.get(i.square) === n) }] : []);
     return this.known = out.sort((a, b) => +a.stray - +b.stray || b.last - a.last);
   }
 }
@@ -174,6 +176,22 @@ function divide(squares: number[]): [number[], number[]] | null {
   const left: number[] = [], right: number[] = [];
   for (const k of squares) (of(k) - from < best ? left : right).push(k);
   return left.length && right.length ? [left, right] : null;
+}
+
+/** A place with room around it, as a window on a typed page shows it: above it for the name of the board, and below it to write on. */
+export const roomAround = (b: Box): Box => ({ x0: b.x0 - 24, y0: b.y0 - 44, x1: b.x1 + 24, y1: b.y1 + 60 });
+/** How much of a place lies in an area. */
+const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+/** The place that most of this area belongs to. */
+export function placeIn(places: Place[], area: Box): Place | null {
+  let best: Place | null = null, most = 0;
+  for (const p of places) { const n = shared(p.box, area); if (n > most) { most = n; best = p; } }
+  return best;
+}
+/** The place that a window means: the one with the stroke it was made for, also when it was moved or became a part of another place. Or else what lies where it was. */
+export function placeFor(places: Place[], inks: readonly Ink[], { place, area }: { place?: number; area?: Box }): Place | null {
+  const same = place ? places.find(p => p.first === place) : undefined, ink = place && !same ? inks.find(i => i.rec.order === place) : undefined;
+  return same ?? (ink && placeIn(places, ink.box)) ?? (area ? placeIn(places, area) : null);
 }
 
 /** The places in ink that isn't open on the screen. */

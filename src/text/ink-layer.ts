@@ -58,7 +58,7 @@ interface Area { key: string; kind: 'jot' | 'side' | 'block' | 'small' | 'pad' |
 interface Action { move(events: PointerEvent[]): void; end(cancelled: boolean): void }
 interface InkAttrs { id: string; strokes: StrokeRec[]; h: number; small: boolean; w: number }
 export interface PadAt { x: number; y: number; w: number; h: number }
-export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; selected?: (s: Selection | null) => void; tapped?: (fingers: number) => void; follow?: (link: string) => void; /** A window's name was tapped, or its menu. */ openWindow?: (book: string, page: string) => void; windowMenu?: (view: WindowView, button: HTMLElement) => void }
+export interface InkOutside { pen: (on: boolean) => void; pad: (at: PadAt | null) => void; selected?: (s: Selection | null) => void; tapped?: (fingers: number) => void; follow?: (link: string) => void; /** A window's name was tapped, or its menu. */ openWindow?: (book: string, page: string, box?: Box) => void; windowMenu?: (view: WindowView, button: HTMLElement) => void }
 
 /** How a small picture of handwriting is scaled to fit in the text. */
 function smallShape(strokes: StrokeRec[]) {
@@ -159,7 +159,7 @@ export class InkLayer {
   /** `root` holds everything, `scroller` scrolls, `body` is the page inside it, and `paperBeside` is the paper next to the text, which may be hidden. */
   constructor(public mode: InkStyle, private root: HTMLElement, private scroller: HTMLElement, private body: HTMLElement, private paperBeside: HTMLElement, private outside: InkOutside) {
     this.windows = new Windows({
-      scroller, open: (book, page) => outside.openWindow?.(book, page), menu: (view, button) => outside.windowMenu?.(view, button),
+      scroller, open: (book, page, box) => outside.openWindow?.(book, page, box), menu: (view, button) => outside.windowMenu?.(view, button),
       ready: () => { if (!this.live) this.render(); }, changed: v => { if (!this.live && this.areas.some(a => a.win === v && this.chosen.has(a.key))) this.select(this.chosen); },
     });
     this.ink.className = 'ink-layer'; this.under.className = 'ink-layer under'; this.wet.className = 'wet over';
@@ -557,7 +557,7 @@ export class InkLayer {
       if (a.kind === 'small' || (a.win && !over(a, p)) || !(a.strokes.some(isTape) || (links && a.strokes.some(s => s.link)))) continue;
       const o = this.origin(a), x = (p.x - o.x) / a.k, y = (p.y - o.y) / a.k, tape = a.strokes.findLast(s => isTape(s) && overTape(s, x, y));
       if (tape) return { tape };
-      if (links) link ??= linkAt(linksOf(a.strokes, inkOf), x, y);
+      if (links) link ??= linkAt(linksOf(a.win?.onBoard ? a.strokes.filter(s => !s.show || s.show === 'card') : a.strokes, inkOf), x, y);   // a slide is written on, and is no link
     }
     return link ? { link } : null;
   }

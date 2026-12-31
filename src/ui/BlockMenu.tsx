@@ -37,7 +37,7 @@ const ABOUT: Record<string, string> = {
   Text: 'Just start writing', 'Heading 1': 'Big section heading', 'Heading 2': 'Medium section heading', 'Heading 3': 'Small section heading',
   'Bulleted list': 'A simple list', 'Numbered list': 'A list with numbers', Checkbox: 'Things to do, to tick off',
   Formula: 'A formula on a line of its own', 'Formula in the text': 'A formula inside a sentence', Table: 'Rows and columns', Picture: 'From the iPad or the laptop',
-  Handwriting: 'Write with the pen, in the page', Sketch: 'Draw on a pad that pops up', 'Handwriting page': 'A notebook page in the text', 'From a notebook…': 'Show a page or slide of a notebook',
+  Handwriting: 'Write with the pen, in the page', Sketch: 'Draw on a pad that pops up', 'Handwriting page': 'A notebook page in the text', 'From a notebook…': 'Show a page, or a part of a whiteboard',
   Page: 'A page inside this one', Database: 'A table, board or calendar', 'Link to a page': 'Mention another page', 'Page from a template': 'A new page from a template',
   Toggle: 'Hide what is under it', 'Toggle heading 1': 'A big heading that folds', 'Toggle heading 2': 'A heading that folds', 'Toggle heading 3': 'A small heading that folds',
   Code: 'For a piece of code', Diagram: 'A Mermaid flowchart or graph', Quote: 'A quotation', Divider: 'A line between parts',

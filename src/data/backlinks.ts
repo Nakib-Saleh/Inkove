@@ -3,10 +3,10 @@
 import { penIsDown } from '../ink/pen';
 import { onRemote } from '../sync/events';
 import { plainMath } from '../text/plain';
-import { boxesOn, database, onLocalChange, pagesOf, save } from './db';
+import { boxesOn, database, onLocalChange, pagesOf, reading, save } from './db';
 import { onOtherTab } from './docs';
 import { getItem } from './library';
-import { changeLinks, linksOf, runsIn } from './links';
+import { changeLinks, linksOf, runsIn, targetOf } from './links';
 import type { BoxRec, DocJson, TextRec } from './types';
 import { shownMark, windowOf } from './window-id';
 
@@ -78,13 +78,22 @@ async function fill(ids: string[]) {
   }
 }
 
-/** The pages and notebooks that link to an item or to a page of a notebook. Some of them may be in the trash. */
+/** The slides and cards on whiteboards: which page of a notebook, or which item. Read when they are asked for, as there are few. */
+async function onBoards() {
+  const all = (await reading(db => db.getAllFromIndex('strokes', 'src'))).filter(s => s.show), db = await database(), home = new Map<string, string | undefined>();
+  for (const { page } of all) if (!home.has(page)) home.set(page, (await db.get('pages', page))?.notebook);
+  return all.flatMap(s => { const to = targetOf(s.link), board = home.get(s.page); return to && board ? [{ board, page: s.show === 'card' ? undefined : to.page, card: s.show === 'card' ? to.id : undefined }] : []; });
+}
+
+/** The pages and notebooks that link to an item or to a page of a notebook, and the whiteboards that show it. Some of them may be in the trash. */
 export async function linkedFrom(id: string): Promise<string[]> {
   await (ready ??= start().catch((error: unknown) => { ready = undefined; throw error; }));
   if (waiting.size || waitingBoxes.size) await look();
   const db = await database(), pages = new Set([...boxes.values()].filter(b => b.to.includes(id)).map(b => b.page)), from = new Set([...links].filter(([, to]) => to.includes(id)).map(([p]) => p));
   // A window shows its page also after that moved to another notebook.
-  if (getItem(id)?.kind === 'notebook') for (const { id: p } of await pagesOf(id)) for (const [x, to] of links) if (to.includes(shownMark(p))) from.add(x);
+  const own = getItem(id)?.kind === 'notebook' ? (await pagesOf(id)).map(p => p.id) : [];
+  for (const p of own) for (const [x, to] of links) if (to.includes(shownMark(p))) from.add(x);
+  for (const { board, page, card } of await onBoards()) if (card === id || (page && (page === id || shownMark(page) === id || own.includes(page)))) from.add(board);
   for (const p of pages) { const page = await db.get('pages', p); if (page) from.add(page.notebook); }
   from.delete(id);
   return [...from];
@@ -100,7 +109,7 @@ export async function linesTo(from: string, id: string): Promise<Line[]> {
   let page: string | undefined;
   const read = (n: DocJson) => {
     const win = n.type === 'page' && windowOf(n.attrs?.id), at = win ? order.indexOf(win.page) : -1;
-    if (win) { if (at >= 0 || shownMark(win.page) === id) out.push({ before: at < 0 ? '' : `Shows page ${at + 1}`, name: '', after: '' }); return; }
+    if (win) { if (at >= 0 || shownMark(win.page) === id) out.push({ before: at < 0 ? '' : getItem(id)?.board ? 'Shows a place' : `Shows page ${at + 1}`, name: '', after: '' }); return; }
     if (n.type === 'page') { if (n.attrs?.id === id && getItem(id)?.parent !== from) out.push({ before: '', name: '', after: '' }); return; }
     const line = n.content ?? [];
     if (!line.some(c => c.marks)) { line.forEach(read); return; }
@@ -111,6 +120,14 @@ export async function linesTo(from: string, id: string): Promise<Line[]> {
   if (getItem(from)?.kind === 'notebook') {
     const written = (await pagesOf(from)).map(p => p.id).filter(p => [...boxes.values()].some(b => b.page === p && b.to.includes(id)));
     for (const b of (await boxesOn(written)).sort((a, b) => written.indexOf(a.page) - written.indexOf(b.page) || a.y - b.y)) if (boxes.get(b.id)?.to.includes(id)) { page = b.page; all(b.doc); }
+    const slides = new Set<number>();
+    for (const b of getItem(from)!.board ? await onBoards() : []) if (b.board === from) {
+      const at = b.page ? order.indexOf(b.page) : -1;
+      if (b.card === id) { if (!out.some(l => l.before === 'As a card')) out.push({ before: 'As a card', name: '', after: '' }); }
+      else if (at >= 0) slides.add(at + 1);
+      else if (b.page && (b.page === id || shownMark(b.page) === id) && !out.length) out.push({ before: '', name: '', after: '' });
+    }
+    if (slides.size) out.push({ before: `Shows page${slides.size > 1 ? 's' : ''} ${[...slides].sort((a, b) => a - b).join(', ')}`, name: '', after: '' });
     return out;
   }
   const doc = (await db.get('docs', from))?.doc;

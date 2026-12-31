@@ -29,7 +29,7 @@ export interface InkChange { page: string; box: Box; added?: Ink[]; /** What is 
 /** A place on a page, so the screen can go there. */
 export interface Place { page: string; box?: Box }
 /** `key` names a step that was made somewhere else, such as in a window on a typed page, which has a list of its own of what to undo. */
-interface Step { undo(): void; redo(): void; at?: Place; key?: string; longer?: ((on: boolean) => void) | null }
+export interface Step { /** False when there was nothing left to do. */ undo(): unknown; redo(): unknown; at?: Place; key?: string; longer?: ((on: boolean) => void) | null }
 
 /**
  * The notebooks that are open, each only once, however many places show it: so all of them show a change at once, and no
@@ -276,15 +276,30 @@ export class Notebook {
     this.swap(removed, added); this.commit(removed, added);
   }
 
-  private remember(step: Step) {
+  /** Puts a step on the list of what can be undone. For what was changed in another notebook that is shown in this one. */
+  remember(step: Step) {
+    if (this.batch) { this.batch.push(step); return; }
     this.past.push(step);
     if (this.past.length > 300) this.past.shift();
     this.future = [];
     this.changed();
   }
-  /** Both return where the change happened. */
-  undo() { const s = this.past.pop(); if (s) { s.undo(); this.future.push(s); this.changed(); } return s?.at; }
-  redo() { const s = this.future.pop(); if (s) { s.redo(); this.past.push(s); this.changed(); } return s?.at; }
+  private batch: Step[] | null = null;
+  /** All that `f` does here is one step to undo. */
+  together(f: () => void) {
+    const all: Step[] = this.batch = [];
+    try { f(); } finally { this.batch = null; }
+    if (all.length < 2) { if (all[0]) this.remember(all[0]); return; }
+    const each = (list: Step[], how: 'undo' | 'redo') => list.map(s => s[how]()).some(done => done !== false);
+    this.remember({ at: all.find(s => s.at)?.at, undo: () => each([...all].reverse(), 'undo'), redo: () => each(all, 'redo') });
+  }
+  /** Both return where the change happened. A step that was undone elsewhere already is passed over. */
+  undo() { return this.go(this.past, this.future, 'undo'); }
+  redo() { return this.go(this.future, this.past, 'redo'); }
+  private go(from: Step[], to: Step[], how: 'undo' | 'redo') {
+    for (let s = from.pop(); s; s = from.pop()) { const done = s[how](); to.push(s); this.changed(); if (done !== false) return s.at; }
+    return undefined;
+  }
   private changed() { this.version++; this.onChange.forEach(f => f()); }
   // Marks the notebook as edited, at most every ten seconds while writing.
   private touch() {

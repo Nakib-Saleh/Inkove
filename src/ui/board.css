@@ -19,7 +19,7 @@
 .place-name.small::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid rgba(35, 131, 226, .55); background: rgba(35, 131, 226, .07); box-sizing: border-box; }
 .endless[data-paper=dark] .place-name b { color: #ecebe8; background: rgba(46, 47, 51, .92); box-shadow: 0 0 0 1px rgba(255, 255, 255, .16); }
 
-.board-bar button { display: flex; align-items: center; gap: 7px; padding: 0 13px; white-space: nowrap; }
+.board-bar button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 13px; white-space: nowrap; }
 .board-bar button + button { padding-left: 13px; }
 .board-bar button[aria-pressed=true] { background: rgba(255, 255, 255, .2); }
 .way-back { position: absolute; inset: 0; pointer-events: none; animation: way-in .18s ease-out; }
@@ -39,3 +39,18 @@
 .stray-head .link { display: flex; align-items: center; gap: 6px; }
 .places .trial { padding: 18px; text-align: center; }
 .places .trial button { white-space: normal; height: auto; padding-block: 8px; }
+
+/* Names of slides, above their corner. */
+.box-names { position: absolute; inset: 0; pointer-events: none; }
+.box-names[hidden] { display: none; }
+.box-names span { position: absolute; left: calc(var(--x) * var(--s) * 1px); top: calc(var(--y) * var(--s) * 1px); transform: translateY(-100%); box-sizing: border-box; max-width: calc(var(--w) * var(--s) * 1px); padding: 0 1.2em .28em .1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: max(11px, calc(var(--s) * 10.5px)); line-height: 1.35; font-weight: 500; color: #65625c; }
+.box-names span::after { content: ''; position: absolute; right: .2em; top: 50%; width: .62em; height: .62em; margin-top: -.42em; background: currentColor; opacity: .75; clip-path: polygon(22% 0, 100% 0, 100% 78%, 78% 78%, 78% 38%, 16% 100%, 0 84%, 62% 22%, 22% 22%); }
+.box-names .gone { color: #b3402e; }
+.box-names .gone::after { display: none; }
+.endless[data-paper=dark] .box-names span { color: #b9b6b0; }
+
+/* Choosing several pages for a board. */
+.page-pick.many button { position: relative; overflow: visible; }
+.page-pick.many canvas { border-radius: 5px; }
+.page-pick.many button[aria-pressed=true] { box-shadow: 0 0 0 2.5px var(--blue); }
+.page-pick.many i { position: absolute; right: 5px; top: 5px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--blue); }

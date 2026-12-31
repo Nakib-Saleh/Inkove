@@ -33,6 +33,8 @@ describe('the id of a window', () => {
     expect(windowOf(windowId(all))).toEqual(all); expect(windowOf(windowId({ book: 'b', page: 'p' }))).toEqual({ book: 'b', page: 'p' });
     expect(windowId({ book: 'b', page: 'p', wide: 100 })).toBe('window:b:p::');
     expect(windowOf('window:b:p:0,0,9,9:50:from-a-newer-version')).toEqual({ book: 'b', page: 'p', area: { x0: 0, y0: 0, x1: 9, y1: 9 }, wide: 50 });
+    const place = { book: 'b', page: 'p', area: { x0: -20.5, y0: -900, x1: 300, y1: 401 }, place: 1798700000123 };   // on a whiteboard
+    expect(windowOf(windowId(place))).toEqual(place); expect(windowOf(windowId({ ...place, wide: 40 }))).toEqual({ ...place, wide: 40 });
     for (const bad of ['b', 'window:b', '3f6c0b3e-0000', '', null, 5]) expect(windowOf(bad)).toBeNull();
     expect(windowOf('window:b:p:9,9,1,1:x')).toEqual({ book: 'b', page: 'p' });
   });

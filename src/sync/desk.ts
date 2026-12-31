@@ -20,7 +20,7 @@ export const DESK = 2;
 /** `text` is true for a typed page that has something on it, so that the other device waits until that is there too. */
 export interface ToOpen { do: 'open'; kind: 'page' | 'notebook' | 'base'; id: string; text?: true; at?: Spot }
 /** Exactly one of these: a notebook page or a part of it, shown live; blocks of a typed page; or handwriting, from (0, 0). */
-export interface ToPut { do: 'put'; window?: { notebook: string; page: string; area?: { x: number; y: number; w: number; h: number } }; blocks?: DocJson[]; ink?: { w: number; h: number; strokes: StrokeRec[] } }
+export interface ToPut { do: 'put'; window?: { notebook: string; page: string; area?: { x: number; y: number; w: number; h: number }; /** On a whiteboard: see `Win`. */ place?: number }; blocks?: DocJson[]; ink?: { w: number; h: number; strokes: StrokeRec[] } }
 export type Wish = ToOpen | ToPut;
 /**
  * What came of it. 'asked': the other device is in use, and asks there first. 'behind': done, but Inkove is not on its screen.
@@ -67,9 +67,9 @@ export function read(m: unknown): Wish | null {
   if (m.do !== 'put') return null;
   const { window: w, blocks, ink } = m;
   if (isObject(w)) {
-    const { notebook, page, area: a } = w, area = isObject(a) && [a.x, a.y, a.w, a.h].every(isNumber) && (a.w as number) > 0 && (a.h as number) > 0 ? { x: a.x as number, y: a.y as number, w: a.w as number, h: a.h as number } : undefined;
+    const { notebook, page, area: a, place } = w, area = isObject(a) && [a.x, a.y, a.w, a.h].every(isNumber) && (a.w as number) > 0 && (a.h as number) > 0 ? { x: a.x as number, y: a.y as number, w: a.w as number, h: a.h as number } : undefined;
     // A part that can't be read must not become the whole page.
-    return isId(notebook) && isId(page) && (a === undefined || area) ? { do: 'put', window: { notebook, page, ...(area && { area }) } } : null;
+    return isId(notebook) && isId(page) && (a === undefined || area) ? { do: 'put', window: { notebook, page, ...(area && { area }), ...(isNumber(place) && place > 0 && { place }) } } : null;
   }
   // The editor checks blocks against what a page can hold when it puts them in.
   if (Array.isArray(blocks)) return blocks.length && blocks.every(b => isObject(b) && typeof b.type === 'string') ? { do: 'put', blocks: blocks as DocJson[] } : null;

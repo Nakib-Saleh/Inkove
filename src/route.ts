@@ -11,11 +11,11 @@ const parse = (hash: string): Route => {
 };
 export const link = (r: Route) => r.at === 'trash' ? '#/trash' : r.id ? `#/${r.at}/${r.id}${r.at === 'notebook' && r.page ? `/${r.page}` : r.at === 'page' && r.book ? `/with/${r.book}` : ''}` : '#/';
 export const go = (r: Route) => { location.hash = link(r); };
-/** Opens something from a link on `from`, which is remembered for the way back. `at` is the place in a notebook that Back returns to. */
-export function follow(r: Route, from: string, at?: unknown) {
+/** Opens something from a link on `from`, which is remembered for the way back. `at` is the place in a notebook that Back returns to, and `to` the one to go to. */
+export function follow(r: Route, from: string, at?: unknown, to?: unknown) {
   if (link(r) === location.hash && !at) return;   // with a place, it can have been scrolled away since
   if (at) history.replaceState({ ...history.state as object, at }, '');
-  history.pushState({ from }, '', link(r)); moved();
+  history.pushState({ from, ...(to ? { at: to } : null) }, '', link(r)); moved();
 }
 /** The screens that something can be opened from and that are not an item themselves. */
 export const SCREENS: Record<string, string> = { all: 'All notes', trash: 'Trash' };

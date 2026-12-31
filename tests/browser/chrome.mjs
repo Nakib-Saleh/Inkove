@@ -160,10 +160,12 @@ export const kept = x => x.js(`(async () => {
 
 /** Collects checks and reports them all, instead of stopping at the first problem. */
 export function checks(name) {
-  const bad = []; let good = 0;
+  const bad = []; let good = 0, over = false;
+  process.on('exit', () => { if (!over) console.log(`${name}: stopped after ${good} passed${bad.length ? `, ${bad.length} FAILED\n  - ${bad.join('\n  - ')}` : ''}`); });
   return {
     ok(what, pass, detail = '') { if (pass) good++; else bad.push(`${what}${detail === '' ? '' : `: ${detail}`}`); },
     done(errors = []) {
+      over = true;
       for (const e of errors) bad.push(`error in the page: ${e}`);
       console.log(`${name}: ${good} passed${bad.length ? `, ${bad.length} FAILED\n  - ${bad.join('\n  - ')}` : ''}`);
       return bad.length;

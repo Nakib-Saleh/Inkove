@@ -22,6 +22,8 @@ describe('what may be in a message', () => {
     const area = { x: 1, y: 2, w: 30, h: 40 }, w = { notebook: 'n', page: 'p' };
     expect(read({ do: 'put', window: { ...w, area, more: 1 } })).toEqual({ do: 'put', window: { ...w, area } });
     expect(read({ do: 'put', window: w })).toEqual({ do: 'put', window: w });
+    expect(read({ do: 'put', window: { ...w, area, place: 1798700000123 } })).toEqual({ do: 'put', window: { ...w, area, place: 1798700000123 } });   // a place on a whiteboard
+    expect(read({ do: 'put', window: { ...w, place: 'x' } })).toEqual({ do: 'put', window: w });
     expect(read({ do: 'put', window: { ...w, area: { ...area, w: 0 } } })).toBeNull();   // not the whole page instead
     expect(read({ do: 'put', window: { page: 'p' } })).toBeNull();
   });

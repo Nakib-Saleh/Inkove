@@ -18,10 +18,10 @@ export function windowsIn(doc: Node) {
 }
 /** Before a page with windows is shown: loads what draws them, and the list of pages of their notebooks. So each has its right size at once, and nothing jumps. Gives what lets go of them again. */
 export async function readyWindows(doc: DocJson | undefined): Promise<() => void> {
-  const books = new Set<string>(), walk = (n: DocJson) => { const w = n.type === 'page' && windowOf(n.attrs?.id); if (w && getItem(w.book)) books.add(w.book); n.content?.forEach(walk); };
+  const books = new Set<string>(), prepare = async () => { const code = await load(); if ([...books].some(b => getItem(b)?.board)) await code.forBoards(); }, walk = (n: DocJson) => { const w = n.type === 'page' && windowOf(n.attrs?.id); if (w && getItem(w.book)) books.add(w.book); n.content?.forEach(walk); };
   if (doc) walk(doc);
   if (!books.size) return () => {};
-  const [open] = await Promise.all([Promise.all([...books].map(b => Notebook.open(b).catch(() => null))), load().catch(() => null)]);
+  const [open] = await Promise.all([Promise.all([...books].map(b => Notebook.open(b).catch(() => null))), prepare().catch(() => null)]);
   return () => open.forEach(d => d?.close());
 }
 

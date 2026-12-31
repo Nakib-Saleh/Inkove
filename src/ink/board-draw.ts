@@ -1,9 +1,11 @@
 // Draws a whiteboard: its paper, whose dots adapt to the zoom, and very much ink from far away.
 import type { Paper, PaperColor } from '../data/types';
 import { drawInk, gapOf, layered, PAPER, shownColor, type Target } from './draw';
-import { linesOf, type Ink } from './ink';
+import { isFill, linesOf, type Ink } from './ink';
+import { pictureBox } from './pictures';
 import { isShape } from './shapes';
 import { hits, type Box } from './stroke';
+import { isTape } from './tape';
 
 const TIGHT = 9, LOOSE = 14;        // dots closer than this many points on the screen are gone, and this far apart they are there as a whole
 const THIN = 1.4, LEAST = 0.75;     // canvas pixels: a line thinner than this is drawn without its shape, but never thinner than that
@@ -91,11 +93,32 @@ function drawThin({ ctx, res }: Target, inks: Ink[], paper: PaperColor) {
   ctx.restore();
 }
 
+/** The steps that draw what a slide or a card on the board shows, inside `area` of the board, and the colour of the paper of a slide. Null for one that isn't known here: then its picture is drawn. */
+export type Shows = (t: Target, ink: Ink, area?: Box) => { steps: (() => void)[]; paper?: PaperColor } | null;
+/** Whether ink has other colours on this paper, as it would be hard to see otherwise. */
+export const isOther = (a: PaperColor, b: PaperColor) => (a === 'dark') !== (b === 'dark');
 /** Drawing these strokes, in small steps. The canvas has to be set to page units for each of them. */
-export function inkSteps(t: Target, inks: Ink[], paper: PaperColor): (() => void)[] {
-  const out: (() => void)[] = [], whole = (list: Ink[]) => { for (let i = 0; i < list.length; i += AT_ONCE) out.push(() => { for (const ink of list.slice(i, i + AT_ONCE)) drawInk(t, ink, paper); }); };
-  const all = layered(inks);
-  if (!all.some(i => isThin(i, t.res))) { whole(all); return out; }
+export function inkSteps(t: Target, inks: Ink[], paper: PaperColor, shows?: Shows, area?: Box): (() => void)[] {
+  const out: (() => void)[] = [], others: [Box, PaperColor][] = [], whole = (list: Ink[]) => {
+    let some: Ink[] = [];
+    const add = () => { const mine = some; some = []; if (mine.length) out.push(() => { for (const ink of mine) drawInk(t, ink, paper); }); };
+    for (const ink of list) {
+      const own = ink.rec.show && shows?.(t, ink, area);
+      if (own) { add(); out.push(...own.steps); if (own.paper && isOther(own.paper, paper)) others.push([pictureBox(ink.rec), own.paper]); } else if (some.push(ink) === AT_ONCE) add();
+    }
+    add();
+  };
+  const all = layered(inks), tape = all.filter(i => isTape(i.rec));
+  /** What lies over a slide has the colours for its paper there: a dark board has light ink, which can't be seen on a white slide. */
+  const again = () => {
+    for (const [box, color] of others) {
+      const some = all.filter(i => !i.rec.src && i.rec.pen !== 'marker' && !isTape(i.rec) && !isFill(i.rec) && hits(i.box, box)), pale = some.filter(i => isThin(i, t.res)), rest = some.filter(i => !isThin(i, t.res));
+      const within = (draw: () => void) => out.push(() => { t.ctx.save(); t.ctx.beginPath(); t.ctx.rect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0); t.ctx.clip(); draw(); t.ctx.restore(); });
+      if (pale.length) within(() => drawThin(t, pale, color));
+      for (let i = 0; i < rest.length; i += AT_ONCE) within(() => { for (const ink of rest.slice(i, i + AT_ONCE)) drawInk(t, ink, color); });
+    }
+  };
+  if (!all.some(i => isThin(i, t.res))) { whole(tape.length ? all.filter(i => !isTape(i.rec)) : all); again(); whole(tape); return out; }
   const thin = (list: Ink[]) => {
     for (let i = 0; i < list.length;) {
       const from = i;
@@ -106,8 +129,8 @@ export function inkSteps(t: Target, inks: Ink[], paper: PaperColor): (() => void
   };
   // The same order as close by: what lies under the ink, thin lines, thicker ones, and tape over it all.
   const under: Ink[] = [], pale: Ink[] = [], lines: Ink[] = [], over: Ink[] = [];
-  for (const i of all) (isThin(i, t.res) ? i.rec.pen === 'marker' ? pale : lines : i.rec.src || i.rec.pen === 'marker' || !i.rec.size ? under : over).push(i);
-  whole(under); thin(pale); thin(lines); whole(over);
+  for (const i of all) if (!isTape(i.rec)) (isThin(i, t.res) ? i.rec.pen === 'marker' ? pale : lines : i.rec.src || i.rec.pen === 'marker' || !i.rec.size ? under : over).push(i);
+  whole(under); thin(pale); thin(lines); whole(over); again(); whole(tape);
   return out;
 }
 
@@ -121,13 +144,13 @@ export function clipBoard({ ctx, res, x, y }: Target, b: Box): Box | null {
   return { x0: (x0 - x) / res, y0: (y0 - y) / res, x1: (x1 - x) / res, y1: (y1 - y) / res };
 }
 /** Draws a part of a board again at once, from what lies there. Without `ground` the paper stays see-through. */
-export function paintBoard(t: Target, box: Box, near: Ink[], paper: Paper, ground: number | null) {
+export function paintBoard(t: Target, box: Box, near: Ink[], paper: Paper, ground: number | null, shows?: Shows) {
   const { ctx } = t;
   ctx.save();
   const area = clipBoard(t, box);
   if (area) {
     if (ground === null) ctx.clearRect(area.x0, area.y0, area.x1 - area.x0, area.y1 - area.y0); else drawGround(t, paper, area, ground);
-    for (const step of inkSteps(t, near.filter(i => hits(i.box, area)), paper.color)) step();
+    for (const step of inkSteps(t, near.filter(i => hits(i.box, area)), paper.color, shows, area)) step();
   }
   ctx.restore();
 }

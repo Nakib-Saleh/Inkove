@@ -1,11 +1,11 @@
-// Which typed pages show a page of a notebook in a window, to say so before it is deleted.
+// Which typed pages show a page of a notebook in a window, and which whiteboards show it, to say so before it is deleted.
 import { linkedFrom } from './backlinks';
 import { pagesOf } from './db';
 import { getItem, inTemplate, inTrash } from './library';
 import type { Item } from './types';
 import { shownMark } from './window-id';
 
-/** The typed pages with a window onto one of these pages of notebooks. */
+/** The typed pages with a window onto one of these pages of notebooks, and the whiteboards with one of them. */
 export async function shownIn(pages: string[]): Promise<Item[]> {
   const ids = new Set<string>();
   for (const p of pages) for (const id of await linkedFrom(shownMark(p))) ids.add(id);

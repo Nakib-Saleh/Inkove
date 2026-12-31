@@ -60,7 +60,7 @@ export function toTrash(item: Item, openId?: string | null) {
   // Typed pages elsewhere can show pages of these notebooks.
   void import('../data/shown').then(async m => {
     const where = (await m.shownFrom(books)).filter(i => !inside.some(x => x.id === i.id));
-    if (!where.length || await confirm('Move to trash?', `Pages of "${nameOf(item)}" are shown in ${m.namesOf(where)}. They show again when you restore it.`, 'Move to trash')) away(item, openId);
+    if (!where.length || await confirm('Move to trash?', `${item.board ? 'A part' : 'Pages'} of "${nameOf(item)}" ${item.board ? 'is' : 'are'} shown in ${m.namesOf(where)}. ${item.board ? 'It shows' : 'They show'} again when you restore it.`, 'Move to trash')) away(item, openId);
   }).catch((e: unknown) => { console.error(e); away(item, openId); });
 }
 function away(item: Item, openId?: string | null) {

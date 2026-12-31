@@ -77,7 +77,7 @@ async function keeping() {
 export async function survey(drive: Drive | null = null): Promise<Entry[]> {
   const [shows, keeps] = await Promise.all([whoShows(), keeping()]);
   // A page that always keeps its pictures also keeps what its windows onto notebooks show.
-  const windows = await inWindows(allItems().flatMap(i => i.kind === 'page' && keeps(i.id) ? i.id : []), shows), { recs, here } = await knownFiles(), known = new Map(recs.map(r => [r.id, r])), now = Date.now();
+  const windows = await inWindows(allItems().flatMap(i => (i.kind === 'page' || i.board) && keeps(i.id) ? i.id : []), shows), { recs, here } = await knownFiles(), known = new Map(recs.map(r => [r.id, r])), now = Date.now();
   return [...shows.by].map(([id, set]) => {
     const r = known.get(id), notes = [...set], live = notes.flatMap(n => { const i = getItem(n); return i && !inTrash(i) ? [i] : []; }), size = r?.size || drive?.sizeOf(id) || 0;
     const shown = r?.off || !live.length ? 0 : Math.max(r?.shown ?? 0, lately.get(id) ?? 0), kept = shows.stickers.has(id) || windows.has(id) || notes.some(keeps), is = here.has(id), came = is && !r?.off ? r?.came ?? 0 : 0;

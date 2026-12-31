@@ -2,7 +2,7 @@
 
 An endless board to write on, where you can't lose your writing.
 
-**Status (31 December 2026):** steps 0 to 2 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
+**Status (31 December 2026):** steps 0 to 3 and the first half of step 4 are built on the branch `whiteboard` and work in the tests on the laptop. They still have to be tried on the iPad. Nothing is online yet. The numbers in brackets are from the list you chose from: 1 to 9, 11, 12, 13 and 17. The other four are under [Later](#later).
 
 ## The problem
 
@@ -106,8 +106,8 @@ All 20 places and 3 stray marks were found right. The iPad has to confirm the sp
 ### What is saved
 
 - A whiteboard is a notebook with one page that has no edges. So sync, undo, search, backups, links and the trash work stroke by stroke as they do now.
-- Slides, parts of pages and cards are one new kind of thing: a box with a link to what it shows.
-- A device that still has an older Inkove shows the middle of a board as a normal page, and such a box as a plain rectangle that opens the note. Nothing is lost, and everything is there once it is updated.
+- Slides, parts of pages and cards are one new kind of thing: a picture with a link to what it shows. Inkove draws the live page over that picture.
+- A device that still has an older Inkove shows the middle of a board as a normal page, and such a box as the picture, which opens the note. Nothing is lost, and everything is there once it is updated.
 - PDFs still come and go on the iPad ([Plan-Storage.md](Plan-Storage.md)). A slide that is on a board keeps a small picture on every device, so there is something to see until its PDF is back.
 
 ### Staying light
@@ -154,14 +154,14 @@ Every step is tried on your iPad first, and goes online when you say so.
 
 ### Step 3: slides and cards on the board (11, 13)
 
-- [ ] Pages of a PDF or a notebook on the board, whole or a part, which you can write on
-- [ ] Cards for pages, notebooks, databases and whiteboards
+- [x] Pages of a PDF or a notebook on the board, whole or a part, which you can write on
+- [x] Cards for pages, notebooks, databases and whiteboards
 
 **Done when:** you put three slides of a lecture on a board, write on them, draw arrows between them, open one in its notebook, and Back returns you to the same spot.
 
 ### Step 4: the board everywhere (12, 17)
 
-- [ ] A place from a board in a typed page, which grows with it
+- [x] A place from a board in a typed page, which grows with it
 - [ ] Whiteboards in linked folders, and the guide that tells AI tools how to use them
 
 **Done when:** a typed page shows a place, and writing in either shows in both. An AI tool adds a diagram next to your writing, and your writing is unchanged.
@@ -200,6 +200,9 @@ Not chosen for now, and easy to add afterwards:
 - There is no fixed limit for how much fits on it. Step 0 shows from where on the iPad gets slower, and that number goes here.
 - Moving thousands of strokes at once with the lasso takes a moment to save.
 - A page in a PDF can be about 5 metres long at most. A bigger board gets smaller on its one big page.
+- To show another part of a slide, add the slide again. Of a slide that shows only in part, the words of the hidden rest can still be found in an exported PDF.
+- Typed text on top of a slide belongs to the board, not to the slide. So does what you write on a slide in a typed page's window.
+- A place in a typed page gets bigger by itself while the page is open, but smaller only when you open the page again, so that nothing moves while you erase.
 
 ## Notes for building
 
@@ -207,8 +210,8 @@ Not chosen for now, and easy to add afterwards:
 - `src/ink/surface.ts`: strips become squares (`divide`, `placeStrip`, `strips`), and `apply`, `bounds`, `fitScale` and `minScale` get a version for boards. The eraser and the lasso look up strokes by square, not one by one. From far away a tap goes into a place and never types.
 - 100% is the size of an A4 page that fits the screen, the same as in notebooks. The view is kept for each device under `place:<id>`, as now, with the zoom.
 - Places are worked out in a file of their own without any screen code, so unit tests can check them: gaps, strays, dividing, places that grow together, and erasing.
-- A box on the board is a rectangle (`shape: 'polygon'`) with a `link` and what it shows. The live page in it is drawn the way `src/text/window.ts` does it, and undo goes across both, as in `bookstep.ts`.
-- A window in a typed page already names a page and an area. For a board it finds the place that lies in that area, and shows all of it.
+- A box on the board is a picture with a `link`, and `show` says what of it is shown: a page, a part or a card. `src/ink/shown.ts` keeps the notebooks of all boxes open and draws them. Undo goes across both, with `src/data/book-change.ts`.
+- A window in a typed page has the order of the oldest stroke of the place it shows, which stays the same when the place is moved or grows. When that stroke is gone, it shows the place that lies where it was. `src/text/window-board.ts` finds the place and decides when the window gets bigger.
 - In linked folders: `Name.whiteboard.md`, with a part for each place, and `Name.whiteboard/` with the pictures. Places in the file are given in the pixels of those pictures, as for notebook pages now.
 - Tests: `tests/browser/board*.mjs` for each step, and a timed one on the full board next to `crowded` and `long`.
 

@@ -39,8 +39,8 @@ const MOST = 400_000;
 const short = (v: number) => Math.round(v * 10) / 10;
 function wishOf(what: Sending): ToPut | null {
   if (!Array.isArray(what)) {
-    const { book, page, area: a } = what;
-    return { do: 'put', window: { notebook: book, page, ...(a && { area: { x: a.x0, y: a.y0, w: a.x1 - a.x0, h: a.y1 - a.y0 } }) } };
+    const { book, page, area: a, place } = what;
+    return { do: 'put', window: { notebook: book, page, ...(a && { area: { x: a.x0, y: a.y0, w: a.x1 - a.x0, h: a.y1 - a.y0 } }), ...(place && { place }) } };
   }
   const b = boxOf(what);
   if (!b) return null;

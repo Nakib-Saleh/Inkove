@@ -4,11 +4,13 @@ import { PDFDocument, PDFHexString, PDFName, type PDFImage, type PDFPage, type P
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { database, pagesOf, strokesOf } from '../data/db';
 import { storedFile } from '../data/files';
-import { getItem } from '../data/library';
+import { getItem, inTrash } from '../data/library';
 import { sheetOf, type PageRec, type Paper, type StrokeRec } from '../data/types';
 import { EDGE, fillPath, gapOf, layered, ownBox, PAPER, rulesOf, shownColor, tintOf } from '../ink/draw';
 import { Ink, isFill, linesOf } from '../ink/ink';
 import { pictureBox } from '../ink/pictures';
+import { isOther } from '../ink/board-draw';
+import { cardOf, pageOf, placeOn } from '../ink/shown';
 import { isTape, traceTape } from '../ink/tape';
 import { hits, simplify, trace, type Box, type Path } from '../ink/stroke';
 import type { BoardPart, How } from './board';
@@ -117,6 +119,7 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   const board = getItem(notebook)?.board ? await (await import('./board')).boardParts(notebook, how) : null, pages = board ? [board.parts[0].page] : await pagesOf(notebook), { Util } = await engine();
   const out = await PDFDocument.create(), { context } = out;
   out.setTitle(getItem(notebook)?.title || 'Untitled'); out.setCreator('Inkove'); out.setProducer('Inkove');
+  let pictures = 0, tape = 0;
   const looks: [string, PDFRef][] = [
     ['InkoveMarker', context.register(context.obj({ Type: 'ExtGState', BM: 'Multiply' }))],
     ['InkoveSoft', context.register(context.obj({ Type: 'ExtGState', ca: 0.35 }))],
@@ -130,11 +133,8 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     const mine = pages.filter(p => p.slide?.file === file);
     const once = mine.filter(p => { const k = `${file}:${p.slide!.page}`, fresh = !seen.has(k); seen.add(k); return fresh; }), again = mine.filter(p => !once.includes(p));
     try {
-      const stored = await storedFile(file);
-      if (!stored) continue;
-      // The empty password opens files that anyone may read but that forbid changes.
-      const source = await PDFDocument.load(await stored.bytes(), { password: stored.password ?? '', updateMetadata: false });
-      if (await withPdf(file, doc => doc.getPermissions())) await sameSteps(source, file, once.map(p => p.slide!.page));
+      const source = await sourceOf(file, once.map(p => p.slide!.page));
+      if (!source) continue;
       for (const group of [once, ...again.map(p => [p])]) (await out.copyPages(source, group.map(p => p.slide!.page - 1))).forEach((copy, i) => copies.set(group[i].id, copy));
     } catch (error) { console.warn('Adding slides as pictures instead:', error); }
   }
@@ -153,13 +153,84 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
     return embedded.get(id)!;
   };
 
+  // What the slides and cards on a whiteboard show. The slides of one file are added together too, each as a drawing that is put where it belongs.
+  const shown = new Map<string, OnBoard>();
+  if (board) {
+    const boxes = (await strokesOf(pages[0].id)).filter(s => s.show), db = await database(), known = new Map<string, OnBoard | null>();
+    for (const s of boxes) {
+      const card = cardOf(s), id = card ?? pageOf(s)?.page;
+      if (!id) continue;
+      if (!known.has(id)) {
+        const page = card ? undefined : await db.get('pages', id), book = page && getItem(page.notebook);
+        if (card) { const jpeg = await cardPicture(card); known.set(id, jpeg && { picture: await out.embedJpg(jpeg) }); }
+        else known.set(id, page && book && !inTrash(book) ? { page, strokes: await strokesOf(id), typed: await typedOn(page) } : null);
+      }
+      const on = known.get(id);
+      if (on) shown.set(s.id, on);
+    }
+    const slides = [...known.values()].flatMap(o => o?.page?.slide ? [{ on: o, slide: o.page.slide }] : []);
+    for (const file of new Set(slides.map(s => s.slide.file))) {
+      const mine = slides.filter(s => s.slide.file === file);
+      try {
+        const source = await sourceOf(file, mine.map(s => s.slide.page));
+        if (!source) continue;
+        const how = await withPdf(file, async doc => { const list: { box: number[]; turn: Matrix }[] = []; for (const { slide } of mine) { const p = await doc.getPage(slide.page); list.push({ box: p.view, turn: p.getViewport({ scale: scaleOf(p, slide, 1) }).transform as Matrix }); } return list; });
+        const drawn = await out.embedPages(mine.map(s => source.getPage(s.slide.page - 1)), how.map(({ box: [left, bottom, right, top] }) => ({ left, bottom, right, top })), how.map(() => [1, 0, 0, 1, 0, 0]));
+        for (const [i, d] of drawn.entries()) { await d.embed(); mine[i].on.drawn = { ref: d.ref, turn: how[i].turn }; }
+      } catch (error) { console.warn('Adding slides as pictures instead:', error); }
+    }
+    for (const { on } of slides) if (!on.drawn) { pictures++; const jpeg = await picture(on.page!); if (jpeg) on.picture = await out.embedJpg(jpeg); }
+  }
+
   // A long page becomes several pages of the usual size.
   const parts: (BoardPart | { page: PageRec; from: number; to: number; area?: undefined })[] = board?.parts ?? [];
   const typed = new Map<string, Placed[]>(), text = new TypedPages(out);
   for (const page of pages) typed.set(page.id, await typedOn(page));
   if (!board) for (const page of pages) for (const cut of page.sheet && !page.slide ? cutsOf(page, [...(await strokesOf(page.id)).map(r => new Ink(r).box), ...textLines(typed.get(page.id)!)]) : [{ from: 0, to: page.h }]) parts.push({ page, ...cut });
 
-  let pictures = 0, tape = 0, read = { page: '', strokes: [] as StrokeRec[] };
+  /** The paper of a sheet, also what is beside or below a slide. */
+  const paperOn = async (sheet: PDFPage, { paper, slide, w, h }: PageRec, from: number, tall: number) => {
+    if (slide) return w > slide.w ? `${paperShapes(paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n` : h > slide.h ? `${paperShapes(paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n` : '';
+    const own = paper.file ? await imageFor(paper.file) : null, b = own && ownBox(own, w, tall);
+    return `${paperShapes(paper, { x0: 0, y0: from, x1: w, y1: from + tall }, w, tall)}${own && b ? `q ${n(b.w)} 0 0 ${n(-b.h)} ${n(b.x)} ${n(from + b.y + b.h)} cm ${sheet.node.newXObject('InkovePaper', own.ref).toString()} Do Q\n` : ''}`;
+  };
+  /** Everything that is on this part of a page: pictures, ink, and typed text. */
+  const thingsOn = async (sheet: PDFPage, page: PageRec, inks: Ink[], words: Placed[], area: Box, grain: Set<number>): Promise<string> => {
+    let shapes = '';
+    for (const { rec, box } of inks) if (rec.src && hits(box, area)) {
+      const live = shown.get(rec.id);
+      if (live) { shapes += `q ${rect(area)} W n\n${await boxShapes(sheet, rec, live, grain)}Q\n`; continue; }
+      const image = await imageFor(rec.src), b = pictureBox(rec);
+      const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, c = Math.cos(rec.turn ?? 0), s = Math.sin(rec.turn ?? 0);
+      const turn = rec.turn ? `${[c, s, -s, c, mx - mx * c + my * s, my - mx * s - my * c].map(v => v.toFixed(5)).join(' ')} cm ` : '';
+      if (image) shapes += `q ${rect(area)} W n ${turn}${imageAt(sheet, image, b)}Q\n`;
+    }
+    // What lies over a slide has the colours for its paper there, as on the screen.
+    let other = '';
+    for (const { rec } of inks) {
+      const color = shown.get(rec.id)?.page?.paper.color, b = pictureBox(rec), part = { x0: Math.max(b.x0, area.x0), y0: Math.max(b.y0, area.y0), x1: Math.min(b.x1, area.x1), y1: Math.min(b.y1, area.y1) };
+      if (color && isOther(color, page.paper.color) && hits(b, area)) other += inkShapes(inks.filter(i => i.rec.pen !== 'marker' && !i.rec.fill && !isTape(i.rec)), { ...page, paper: { ...page.paper, color } }, part, grain);
+    }
+    const typed = await text.shapes(sheet, words, area), over = typed || other ? inks.filter(i => isTape(i.rec)) : [];   // tape hides typed text too
+    if (inks.length) shapes += inkShapes(inks, page, area, grain);
+    shapes += other + typed;
+    return over.length ? shapes + inkShapes(over, page, area, grain) : shapes;
+  };
+  /** A slide or a card on a whiteboard, with a thin line around it. */
+  const boxShapes = async (sheet: PDFPage, rec: StrokeRec, { page, picture, drawn, strokes = [], typed = [] }: OnBoard, grain: Set<number>): Promise<string> => {
+    const b = pictureBox(rec);
+    if (!page) return `q ${imageAt(sheet, picture!, b)}Q\n`;
+    const { k, x, y, area } = placeOn(rec, page), { slide } = page, strips = strokes.filter(isTape).length;
+    tape += strips;
+    let on = '';
+    if (slide && drawn) on = `q ${drawn.turn.map(v => v.toFixed(6)).join(' ')} cm ${sheet.node.newXObject('InkoveSlide', drawn.ref).toString()} Do Q\n`;
+    else if (slide && picture) on = `q ${imageAt(sheet, picture, { x0: 0, y0: 0, x1: slide.w, y1: slide.h })}Q\n`;
+    for (let from = 0, tall = slide ? page.h : sheetOf(page); from < area.y1 - 1; from += tall) if (from + tall > area.y0) on += await paperOn(sheet, page, from, tall);
+    on += await thingsOn(sheet, page, strokes.filter(r => withTape || !isTape(r)).map(r => new Ink(r)), typed, area, grain);
+    return `q ${rect(b)} W n ${[k, 0, 0, k, x, y].map(v => v.toFixed(5)).join(' ')} cm\n${on}Q\nq 0.8 w 0.8 G ${rect(b)} S Q\n`;
+  };
+
+  let read = { page: '', strokes: [] as StrokeRec[] };
   const contents: Parameters<typeof addContents>[1] = [];
   for (const [i, part] of parts.entries()) {
     const { page, from, to } = part, on = part.area ? part : null;
@@ -194,26 +265,9 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
         if (jpeg) sheet.drawImage(await out.embedJpg(jpeg), { x: 0, y: (h - slide.h) * POINT, width: slide.w * POINT, height: slide.h * POINT });
       }
     }
-    const own = !slide && page.paper.file ? await imageFor(page.paper.file) : null, area: Box = on?.area ?? { x0: 0, y0: from, x1: w, y1: to };
-    if (on) shapes += paperShapes(page.paper, area, undefined, undefined, true);
-    else if (!slide) shapes += paperShapes(page.paper, { x0: 0, y0: from, x1: w, y1: from + tall }, w, tall);
-    else if (w > slide.w) shapes += `${paperShapes(page.paper, { x0: slide.w, y0: 0, x1: w, y1: h })}${rgb(EDGE)}${n(slide.w)} 0 1 ${n(h)} re f\n`;
-    else if (h > slide.h) shapes += `${paperShapes(page.paper, { x0: 0, y0: slide.h, x1: w, y1: h })}${rgb(EDGE)}0 ${n(slide.h)} ${n(w)} 1 re f\n`;
-    if (own) {
-      const b = ownBox(own, w, tall);
-      shapes += `q ${n(b.w)} 0 0 ${n(-b.h)} ${n(b.x)} ${n(from + b.y + b.h)} cm ${sheet.node.newXObject('InkovePaper', own.ref).toString()} Do Q\n`;
-    }
-    for (const { rec, box } of inks) if (rec.src && hits(box, area)) {
-      const image = await imageFor(rec.src), b = pictureBox(rec);
-      const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, c = Math.cos(rec.turn ?? 0), s = Math.sin(rec.turn ?? 0);
-      const turn = rec.turn ? `${[c, s, -s, c, mx - mx * c + my * s, my - mx * s - my * c].map(v => v.toFixed(5)).join(' ')} cm ` : '';
-      if (image) shapes += `q ${n(area.x0)} ${n(area.y0)} ${n(area.x1 - area.x0)} ${n(area.y1 - area.y0)} re W n ${turn}${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do Q\n`;
-    }
-    const grain = new Set<number>();
-    const words = await text.shapes(sheet, typed.get(page.id)!.filter(p => lies({ x0: p.x, y0: p.y, x1: p.x + p.d.w, y1: p.y + p.d.h })), area), over = words ? inks.filter(i => isTape(i.rec)) : [];   // tape hides typed text too
-    if (inks.length) shapes += inkShapes(inks, page, area, grain);
-    shapes += words;
-    if (over.length) shapes += inkShapes(over, page, area, grain);
+    const area: Box = on?.area ?? { x0: 0, y0: from, x1: w, y1: to }, grain = new Set<number>();
+    shapes += on ? paperShapes(page.paper, area, undefined, undefined, true) : await paperOn(sheet, page, from, tall);
+    shapes += await thingsOn(sheet, page, inks, typed.get(page.id)!.filter(p => lies({ x0: p.x, y0: p.y, x1: p.x + p.d.w, y1: p.y + p.d.h })), area, grain);
     if (shapes) {
       const { ExtGState } = sheet.node.normalizedEntries();
       for (const [name, look] of looks) ExtGState.set(PDFName.of(name), look);
@@ -226,6 +280,32 @@ export async function exportPdf(notebook: string, progress: (done: number, all: 
   text.finish(); addContents(out, contents);
   const bytes = await out.save({ objectsPerTick: 200 });
   return { file: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), pictures, tape, sheets: parts.length, stray: board?.stray ?? 0 };
+}
+
+/** What a slide or a card on a whiteboard shows. `drawn` is a slide as a drawing: `turn` puts it on its page. */
+interface OnBoard { page?: PageRec; strokes?: StrokeRec[]; typed?: Placed[]; drawn?: { ref: PDFRef; turn: Matrix }; picture?: PDFImage }
+const rect = (b: Box) => `${n(b.x0)} ${n(b.y0)} ${n(b.x1 - b.x0)} ${n(b.y1 - b.y0)} re`;
+const imageAt = (sheet: PDFPage, image: PDFImage, b: Box) => `${n(b.x1 - b.x0)} 0 0 ${n(b.y0 - b.y1)} ${n(b.x0)} ${n(b.y1)} cm ${sheet.node.newXObject('InkovePicture', image.ref).toString()} Do `;
+/** A stored PDF to copy slides from, after a look at whether these can be copied. */
+async function sourceOf(file: string, slides: number[]) {
+  const stored = await storedFile(file);
+  if (!stored) return null;
+  // The empty password opens files that anyone may read but that forbid changes.
+  const source = await PDFDocument.load(await stored.bytes(), { password: stored.password ?? '', updateMetadata: false });
+  if (await withPdf(file, doc => doc.getPermissions())) await sameSteps(source, file, slides);
+  return source;
+}
+async function cardPicture(id: string) {
+  const { Card, CARD } = await import('../ink/card'), card = new Card(id), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
+  await card.read();
+  if (!card.item) return null;
+  canvas.width = CARD.w * 4; canvas.height = CARD.h * 4;
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(4, 4); card.draw(ctx, { x0: 0, y0: 0, x1: CARD.w, y1: CARD.h }, false);
+  card.free();
+  const jpeg = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.9));
+  canvas.width = canvas.height = 0;
+  return jpeg?.arrayBuffer() ?? null;
 }
 
 /** A slide as a picture, for files that can be shown but not copied from. */

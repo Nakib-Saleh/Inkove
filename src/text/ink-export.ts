@@ -2,6 +2,7 @@
 import type { Node } from 'prosemirror-model';
 import { Transform } from 'prosemirror-transform';
 import { database } from '../data/db';
+import { getItem } from '../data/library';
 import type { Jot, StrokeRec } from '../data/types';
 import { windowOf, type Win } from '../data/window-id';
 import { pngOfPage } from '../ink/page-picture';
@@ -37,6 +38,7 @@ export async function withWindows(doc: Node, picture: (win: Win) => Promise<stri
 /** What a window shows, sharp and without tape. Null when its page is gone. */
 export async function windowPng(win: Win): Promise<Uint8Array | null> {
   const page = await (await database()).get('pages', win.page), { area = undefined } = win;
+  if (page && getItem(page.notebook)?.board) { const { pngOfPlace } = await import('../ink/board-picture'); return new Uint8Array(await (await pngOfPlace(page, win)).arrayBuffer()); }
   return page ? new Uint8Array(await (await pngOfPage(page, area && { ...area, x1: Math.min(area.x1, page.w), y1: Math.min(area.y1, page.h) }, false)).arrayBuffer()) : null;
 }
 /** Without tape, so that nothing is missing. */

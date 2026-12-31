@@ -7,10 +7,11 @@ import { shownColor } from './draw';
 import { Ink } from './ink';
 import { pictureScale } from './picture-scale';
 import { ready } from './pictures';
-import { placesIn, wholeOf, type Place } from './places';
+import { placeFor, placesIn, wholeOf, type Place } from './places';
 import { hits, join, type Box } from './stroke';
 import { drawTape, isTape } from './tape';
 import { typedInk } from './typed';
+import { shownOn } from './shown';
 import { free } from './surface';
 
 export const pictureId = (page: string) => `board:${page}`;
@@ -63,32 +64,57 @@ export async function makePicture(book: string, page: PageRec, inks: Ink[], type
   const seen = worthSeeing(inks.concat(typed), placesIn(inks, typed));
   if (!seen) return null;
   const p = farPicture(seen, 0.7e6, LONG, 0.04), t = farTarget(p);
+  const shown = await shownOn(inks, page.paper.color === 'dark');
   t.ctx.setTransform(t.res, 0, 0, t.res, t.x, t.y);
-  for (const step of inkSteps(t, inks, page.paper.color)) step();
+  for (const step of inkSteps(t, inks, page.paper.color, shown?.steps, p.area)) step();
+  shown?.destroy();
   t.ctx.setTransform(1, 0, 0, 1, 0, 0);
   await put(book, page, p, typed, false);
   return p;
 }
-/** A picture of the whole board on its paper, as a file. `stray` is how many stray marks were too far away to be in it. */
-export async function pngOfBoard(page: PageRec, tape: boolean): Promise<{ file: Blob; w: number; h: number; stray: number; tape: number }> {
+/** What is on a board now, and what draws its typed text. */
+async function contentOf(page: PageRec) {
   await queued();
-  const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), typed = (await boxesOf(page.id)).map(typedInk), found = placesIn(inks, typed), PAD = 48;
+  const recs = await strokesOf(page.id), inks = recs.map(r => new Ink(r)), typed = (await boxesOf(page.id)).map(typedInk);
   const [text] = await Promise.all([typed.length ? import('../text/box-paint').then(m => m.pagePainter(page, typed, true)) : null, ready(recs)]);
-  const b = worthSeeing(inks.concat(typed), found) ?? { x0: PAD, y0: PAD, x1: page.w - PAD, y1: page.h - PAD }, area = { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD };
+  return { inks, typed, text };
+}
+/** Draws a part of a board on its paper, sharply, as a file. `strips` is how much tape is on its slides. */
+async function pngOf(page: PageRec, { inks, text }: Awaited<ReturnType<typeof contentOf>>, area: Box, tape: boolean): Promise<{ file: Blob; w: number; h: number; strips: number }> {
   const w = area.x1 - area.x0, h = area.y1 - area.y0, res = pictureScale(w, h, 2), canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(w * res)); canvas.height = Math.max(1, Math.round(h * res));
   const ctx = canvas.getContext('2d')!, t = { ctx, res, x: -area.x0 * res, y: -area.y0 * res }, { color } = page.paper;
   ctx.setTransform(res, 0, 0, res, t.x, t.y);
   drawGround(t, page.paper, area, res / 2);
+  const near = inks.filter(i => hits(i.box, area)), some = near.filter(i => !isTape(i.rec)), shown = await shownOn(some, color === 'dark', tape ? 'all' : 'none');
   let until = performance.now() + 30;
-  for (const step of inkSteps(t, inks.filter(i => hits(i.box, area) && !isTape(i.rec)), color)) {
-    step();
-    if (performance.now() > until) { await new Promise(r => setTimeout(r)); until = performance.now() + 30; }   // the screen goes on meanwhile
-  }
+  const run = async (list: Ink[], shows = shown?.steps) => {
+    for (const step of inkSteps(t, list, color, shows, area)) {
+      step();
+      if (performance.now() > until) { await new Promise(r => setTimeout(r)); until = performance.now() + 30; }   // the screen goes on meanwhile
+    }
+  };
+  // Pictures lie under everything else. Each slide is drawn sharply, and let go before the next.
+  if (shown) for (const i of some) if (i.rec.src) { await shown.sharpen(i, res); await run([i]); shown.blunt(i); }
+  if (shown) await run(some.filter(i => !i.rec.src || i.rec.show), (_, i) => ({ steps: [], paper: shown.on(i)?.page.paper.color })); else await run(some);
+  const strips = shown?.tapes ?? 0;
+  shown?.destroy();
   text?.(ctx);
-  if (tape) for (const i of inks) if (isTape(i.rec)) drawTape(ctx, i.rec, shownColor(i.rec.color, color), false);
+  if (tape) for (const i of near) if (isTape(i.rec)) drawTape(ctx, i.rec, shownColor(i.rec.color, color), false);
   const file = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/png')), size = { w: canvas.width, h: canvas.height };
   free(canvas);
   if (!file) throw new Error('A picture of the whiteboard could not be made');
-  return { file, ...size, tape: recs.filter(isTape).length, stray: found.filter(p => !hits(p.box, area)).length };
+  return { file, ...size, strips };
+}
+/** A picture of the whole board on its paper. `stray` is how many stray marks were too far away to be in it. */
+export async function pngOfBoard(page: PageRec, tape: boolean): Promise<{ file: Blob; w: number; h: number; stray: number; tape: number }> {
+  const all = await contentOf(page), { inks, typed } = all, found = placesIn(inks, typed), PAD = 48;
+  const b = worthSeeing(inks.concat(typed), found) ?? { x0: PAD, y0: PAD, x1: page.w - PAD, y1: page.h - PAD };
+  const { strips, ...made } = await pngOf(page, all, { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD }, tape);
+  return { ...made, tape: inks.filter(i => isTape(i.rec)).length + strips, stray: found.filter(p => !hits(p.box, { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD })).length };
+}
+/** A picture of what a window on a typed page shows of a board: one place, as it is now. Without tape, so that nothing is missing. */
+export async function pngOfPlace(page: PageRec, win: { place?: number; area?: Box }): Promise<Blob> {
+  const all = await contentOf(page), { inks, typed } = all, p = placeFor(placesIn(inks, typed), inks.concat(typed), win), b = p?.box, PAD = 16;
+  return (await pngOf(page, all, b ? { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD } : win.area ?? { x0: 0, y0: 0, x1: page.w, y1: 300 }, false)).file;
 }

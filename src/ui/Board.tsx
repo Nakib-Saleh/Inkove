@@ -1,18 +1,21 @@
 // What a whiteboard has on the screen besides the board itself: the zoom and the way back at the bottom, arrows to your places when
 // the screen is empty, and the list of places with a small map. Loaded when a whiteboard is opened.
-import { useEffect, useReducer, useRef, useState } from 'react';
-import { ArrowUp, CornerUpLeft, Ellipsis, FileDown, Lock, LockOpen, Maximize2, Minimize2, PenLine, Pencil, Trash2, X } from 'lucide-react';
+import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
+import { ArrowUp, CornerUpLeft, Ellipsis, FileDown, GalleryVerticalEnd, ImagePlus, Lock, LockOpen, Maximize2, Minimize2, PanelLeft, PenLine, Pencil, Presentation, Trash2, X } from 'lucide-react';
 import type { Notebook } from '../data/notebook';
 import { newId, type DocJson } from '../data/types';
 import type { Board } from '../ink/board';
-import { drawGround, farTarget, inkSteps } from '../ink/board-draw';
+import type { Choice } from '../ink/box-make';
+import { farTarget } from '../ink/board-draw';
 import { PAPER } from '../ink/draw';
 import { headingOf, squeeze, type Place } from '../ink/places';
 import { hits } from '../ink/stroke';
 import type { SurfaceState } from '../ink/surface';
+import { setTools } from '../ink/tools';
 import { boxOf, typedInk } from '../ink/typed';
-import { ago, anchorOf, count, IconButton, Menu, notify, prompt, type Anchor } from './bits';
-import { whenSeen } from './Thumb';
+import { ago, anchorOf, count, IconButton, Menu, notify, part, prompt, type Anchor } from './bits';
+import { PlacePicture } from './PlacePicture';
+import { pair } from './side';
 import './board.css';
 
 export { Board } from '../ink/board';
@@ -30,6 +33,32 @@ export function BoardBar({ state, s, resting, children }: { state: SurfaceState;
   );
 }
 
+const BoardPick = part(() => import('./BoardPick'));
+/** What can be put on a board besides ink and typed text. */
+export function AddButton({ id, s, onPictures }: { id: string; s: () => Board; onPictures: () => void }) {
+  const [menu, setMenu] = useState<Anchor | null>(null), [pick, setPick] = useState<'pages' | 'cards' | null>(null);
+  const add = async (list: Choice[]) => {
+    let told = false;
+    const { makeBoxes } = await import('../ink/box-make'), slow = setTimeout(() => { told = true; notify('Adding them to the board…', undefined, 'busy'); }, 900);
+    try {
+      const made = await makeBoxes(list);
+      if (made.length < list.length) notify(made.length ? 'Some of them could not be added.' : 'They could not be added.'); else if (told) notify(null);
+      if (!made.length) return;
+      setTools({ tool: 'lasso' });   // chosen, so that they can be moved right away
+      s().addBoxes(made);
+    } catch (e) { console.error(e); notify('They could not be added.'); } finally { clearTimeout(slow); }
+  };
+  return <>
+    <IconButton icon={ImagePlus} label="Add to the board" pressed={!!menu} onClick={e => setMenu(menu ? null : anchorOf(e.currentTarget))} />
+    {menu && <Menu anchor={menu} onClose={() => setMenu(null)} items={[
+      { label: 'Picture…', icon: ImagePlus, run: onPictures },
+      { label: 'Pages of a notebook or PDF…', icon: Presentation, run: () => setPick('pages') },
+      { label: 'Cards for notes…', icon: GalleryVerticalEnd, run: () => setPick('cards') },
+    ]} />}
+    {pick && <Suspense fallback={null}><BoardPick what={pick} board={id} onPick={list => void add(list)} onClose={() => setPick(null)} /></Suspense>}
+  </>;
+}
+
 /** Nothing is on the screen: where your writing is. */
 export function WayBack({ state, s }: { state: SurfaceState; s: () => Board }) {
   const lost = state.board?.lost;
@@ -39,24 +68,6 @@ export function WayBack({ state, s }: { state: SurfaceState; s: () => Board }) {
     {lost.map(p => <button key={p.id} className="way" style={{ left: p.x, top: p.y }} aria-label={p.name ? `Go to ${p.name}` : 'Go to a place'} onClick={tap(() => s().toPlace(p.id))}><ArrowUp size={17} strokeWidth={2.2} style={{ transform: `rotate(${p.turn + Math.PI / 2}rad)` }} />{p.name && <span>{p.name}</span>}</button>)}
     <button className="solid to-writing" onClick={tap(() => s().toWriting())}>Back to my writing</button>
   </div>;
-}
-
-/** Draws a place as large as fits on the canvas, with its paper around it. */
-async function drawPlace(canvas: HTMLCanvasElement, doc: Notebook, { box: b }: Place, w: number, h: number) {
-  const dpr = Math.min(2, devicePixelRatio || 1), page = doc.pages[0], pad = 8, res = Math.min(1.1, (w - 2 * pad) / (b.x1 - b.x0), (h - 2 * pad) / (b.y1 - b.y0)) * dpr;
-  const typed = doc.typed(page.id).filter(i => hits(i.box, b)), text = typed.length ? await (await import('../text/box-paint')).pagePainter(page, typed, true) : null;
-  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext('2d')!, t = { ctx, res, x: Math.round(canvas.width / 2 - (b.x0 + b.x1) / 2 * res), y: Math.round(canvas.height / 2 - (b.y0 + b.y1) / 2 * res) };
-  const area = { x0: -t.x / res, y0: -t.y / res, x1: (canvas.width - t.x) / res, y1: (canvas.height - t.y) / res };
-  ctx.setTransform(res, 0, 0, res, t.x, t.y);
-  drawGround(t, { ...page.paper, pattern: 'blank' }, area, 1);
-  for (const step of inkSteps(t, (doc.ink(page.id) ?? []).filter(i => hits(i.box, area)), page.paper.color)) step();
-  text?.(ctx);
-}
-function PlacePicture({ doc, place, look }: { doc: Notebook; place: Place; look: string }) {
-  const ref = useRef<HTMLCanvasElement>(null), { box: b } = place, W = 142, H = Math.round(Math.max(72, Math.min(170, W * (b.y1 - b.y0) / (b.x1 - b.x0))));
-  useEffect(() => whenSeen(ref.current!, () => { if (ref.current) void drawPlace(ref.current, doc, place, W, H).catch(console.error); }), [doc, `${look} ${place.count} ${place.last} ${Object.values(b).map(Math.round).join()}`]);
-  return <canvas ref={ref} aria-hidden="true" style={{ aspectRatio: `${W} / ${H}` }} />;
 }
 
 /** The whole board, small. Long empty stretches are drawn shorter, so that every place can be seen. */
@@ -126,7 +137,7 @@ export function PlaceList({ doc, s, reading, onExport, onClose }: { doc: Noteboo
     notify(stray.length === 1 ? 'Stray mark deleted' : `${stray.length} stray marks deleted`, { label: 'Undo', run: () => doc.undo() });
   };
   const card = (p: Place) => <li key={p.id}>
-    <button className="sheet-button" aria-label={`Go to ${p.name ?? (p.stray && some ? 'a stray mark' : 'this place')}`} onClick={() => go(p)}><PlacePicture doc={doc} place={p} look={color} /></button>
+    <button className="sheet-button" aria-label={`Go to ${p.name ?? (p.stray && some ? 'a stray mark' : 'this place')}`} onClick={() => go(p)}><PlacePicture shows={() => s.contents} doc={doc} place={p} look={color} /></button>
     <div><span className={p.name ? '' : 'unnamed'}>{p.name ?? `Written ${ago(p.last)}`}</span>{!reading && (!p.stray || !some) && <IconButton icon={Ellipsis} size={17} label={`Actions for ${p.name ?? 'this place'}`} onClick={e => { const anchor = anchorOf(e.currentTarget); setMenu(m => m?.place.id === p.id ? null : { place: p, anchor }); }} />}</div>
   </li>;
   return (
@@ -144,6 +155,7 @@ export function PlaceList({ doc, s, reading, onExport, onClose }: { doc: Noteboo
       </div>
       {menu && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} items={[
         { label: menu.place.name ? 'Rename…' : 'Name…', icon: Pencil, run: () => void askName(doc, menu.place) },
+        ...(pair.put ? [{ label: 'Show in the page beside', icon: PanelLeft, run: () => { const win = s.windowOn(menu.place.box); if (win) { pair.put?.(win); notify('Put in the page, live: what changes here shows there too.'); } } }] : []),
       ]} />}
     </aside>
   );

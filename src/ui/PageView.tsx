@@ -17,6 +17,7 @@ import { keep } from '../data/keep';
 import { baseOf, childrenOf, create, getItem, inTrash, rename, useItem, useShelf } from '../data/library';
 import { Notebook } from '../data/notebook';
 import type { Item, StrokeRec } from '../data/types';
+import type { Box } from '../ink/stroke';
 import { windowOf, type Win } from '../data/window-id';
 import { beside as openBeside, cameFrom, closeBeside, follow, go, leaveRow, link, SCREENS, takeTitle, takeWords, useRoute } from '../route';
 import { makePage, ownBook } from '../data/own-notebook';
@@ -106,13 +107,13 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
   const [pen, setPen] = useState(false), [mouse, setMouse] = useState(false), [pad, setPad] = useState<PadAt | null>(null);
   const [sel, setSel] = useState<Selection | null>(null), [shelf, setShelf] = useState(false), { tool } = useTools(), held = useClip().length > 0;
   const reading = useReading(item.id), [frame, setFrame] = useState<WindowAt | null>(null), [picking, setPicking] = useState(false);
-  const openBook = (book: string, page: string) => follow({ at: 'notebook', id: book, page }, id);
+  const openBook = (book: string, page: string, box?: Box) => follow({ at: 'notebook', id: book, page }, id, undefined, box && { page, box });
   // Opening large: a window opens its notebook at that page, and handwriting in the page opens in the pad on the whole screen.
   const [large, setLarge] = useState(false), larger = useRef((_el: Element) => {});
   larger.current = el => {
     const layer = ink.current;
     if (!layer) return;
-    if (el.matches('.window')) { const v = windowAt(el); if (v?.page && v.doc) openBook(v.doc.id, v.page.id); return; }
+    if (el.matches('.window')) { const v = windowAt(el); if (v?.page && v.doc) openBook(v.doc.id, v.page.id, v.onBoard); return; }
     const sketch = (el as HTMLElement).dataset.id;
     if (sketch && !reading) { setLarge(true); layer.open(sketch); }
   };
@@ -177,9 +178,9 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
       closed = opened({ id, where: () => placeIn(e.view, scroll), show: at => goToPlace(e.view, scroll, at), put: wish => {
         if (layer.reading) return false;
         if (wish.ink) return layer.putInk(wish.ink.strokes, wish.ink.w, wish.ink.h);
-        const { notebook: book, page, area: a } = wish.window ?? {};
+        const { notebook: book, page, area: a, place } = wish.window ?? {};
         if (!book || !page) return false;
-        showSheet({ book, page, ...(a && { area: { x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h } }) });
+        showSheet({ book, page, ...(a && { area: { x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h } }), ...(place && { place }) });
         return true;
       } });
       const { doc } = e.view.state;
@@ -216,7 +217,7 @@ function Open({ item, lead, onStale }: { item: Item; lead: ReactNode; onStale: (
     { label: 'Handwriting', hint: '', words: 'draw pen ink write', icon: Signature, run: () => ink.current?.addBlock() },
     { label: 'Sketch', hint: '', words: 'draw pen ink write pop-up pad', icon: PenLine, run: () => ink.current?.openEmpty() },
     { label: 'Handwriting page', hint: '', words: 'notebook paper sheet draw pen window', icon: NotebookPen, run: newSheet },
-    { label: 'From a notebook…', hint: '', words: 'show page slide pdf window handwriting embed', icon: AppWindow, run: () => setPicking(true) },
+    { label: 'From a notebook…', hint: '', words: 'show page slide pdf window handwriting whiteboard place embed', icon: AppWindow, run: () => setPicking(true) },
   ];
   const linked: Choice[] = [
     { label: 'Link to a page', hint: '[[', words: 'mention notebook database reference @', icon: Link2, run: e => e.askLink() },

@@ -129,6 +129,9 @@ export interface StrokeRec {
   fill?: string;
   /** Where a tap on it goes: `#/notebook/<id>/<page>`, `#/page/<id>` or a web address. */
   link?: string;
+  /** On a whiteboard: this picture stands for what its link leads to, and that is drawn in its place, live: a page of a notebook, or the
+   *  part [x0, y0, x1, y1] of one, or anything as a card. The picture shows where that can't be: in older versions, and once it was deleted. */
+  show?: 'page' | 'card' | number[];
   /** Only in memory, never stored with the ink: typed text chosen together with it. See `ink/typed.ts`. */
   typed?: BoxRec;
 }
