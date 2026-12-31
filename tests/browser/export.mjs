@@ -51,6 +51,8 @@ t.ok('and is small', out.size < 90_000, out.size);
 
 await c.pick('Import', [out.path]); await c.until(`document.querySelector('.name')?.value === 'Odd marked'`, 'the exported file', 15000);
 t.ok('it has every page', await c.js('doc.pages.length') === 7);
+// Without the sidebar, so that the pages are drawn at the size they had before: fine lines look different at another one.
+await c.js(`document.querySelector('[aria-label="Hide sidebar"]')?.click()`); await sleep(400);
 const names = ['slide', 'slide used twice', 'turned page with room beside it', 'cropped page with room beside it', 'upright page with room below', 'blank page', 'dark page'];
 for (let i = 0; i < 7; i++) {
   const d = differ(before[i], await compared(i, before[i].length / 360));

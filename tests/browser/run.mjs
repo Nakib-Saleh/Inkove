@@ -6,7 +6,7 @@ const run = name => new Promise(done => {
   const began = Date.now(), p = spawn(process.execPath, [`tests/browser/${name}.mjs`, server.url], { timeout: pairs.includes(name) || busy.includes(name) ? 180_000 : 90_000 });
   let out = '';
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
-  p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)`); done(code !== 0); });
+  p.on('close', code => { console.log(`${out.trim() || `${name}: no output`}\n  (${((Date.now() - began) / 1000).toFixed(1)} s)${code !== 0 && !/FAILED/.test(out) ? `\n${name}: FAILED, it stopped before the end` : ''}`); done(code !== 0); });
 });
 /** Runs these, at most `limit` at a time, starting the next as soon as one ends. With all at once, the Chromes start so slowly that waits run out. */
 const pool = async (list, limit) => {

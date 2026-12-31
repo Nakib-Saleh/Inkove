@@ -92,6 +92,9 @@ export async function open(url, { width = 1180, height = 820, scale = 2, touch =
     let shown = false;
     if (SIDE.includes(label) && !await js(`!!${byLabel(label)} || !!${byLabel('New')}`) && await js(`!!document.querySelector('[aria-label^="Show sidebar"]')`)) { await js(`document.querySelector('[aria-label^="Show sidebar"]').click()`); await sleep(100); shown = true; }
     if (NEW.includes(label) && !await js(`!!${byLabel(label)}`) && await js(`!!${byLabel('New')}`)) { await click('New'); await until(byLabel(label), `"${label}" in the New menu`); }
+    // With a finger, only the open row of the sidebar has its buttons. The menu of any other opens when it is held.
+    const held = label.startsWith('Actions for ') && !await js(`!!${byLabel(label)}`) && await js(`(() => { const b = [...document.querySelectorAll('.tree-row .more')].find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)}), a = b?.closest('.tree-row').querySelector('a'); if (!a) return null; a.scrollIntoView({ block: 'nearest' }); const r = a.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    if (held) { await touchAt('touchStart', held); await sleep(560); await touchAt('touchEnd'); await until(`document.querySelector('.popover.menu')`, `the menu of "${label}"`); return; }
     await until(byLabel(label), `"${label}" on screen`);
     await js(`${byLabel(label)}.scrollIntoView({ block: 'nearest' })`);   // a person would scroll to it
     // Once it stands still: a click while the sidebar slides in would miss.

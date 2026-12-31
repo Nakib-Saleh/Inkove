@@ -560,7 +560,8 @@ dialog[open]::backdrop { animation: fade var(--fast) ease-out; }
 .search .picker button { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
 .search .picker b { font-weight: 600; color: var(--text); }
 .picker em { margin-left: auto; font-style: normal; font-size: 13px; color: var(--faint); white-space: nowrap; }
-.toast { position: fixed; z-index: 30; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; background: #2f2e2b; color: #fff; box-shadow: var(--shadow); }
+/* Under menus: one can open right where a message is. */
+.toast { position: fixed; z-index: 19; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px; border-radius: 10px; background: #2f2e2b; color: #fff; box-shadow: var(--shadow); }
 /* Not over the pens or the tape buttons, which are at the bottom too. */
 body:has(.pen-bar:not(.above), .desk > .tape-buttons, .with-ink > .tape-buttons) .toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
 .toast.busy::before { content: ''; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: turn .8s linear infinite; }
