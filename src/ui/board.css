@@ -4,15 +4,15 @@
 .surface.endless[data-paper=dark] { background: #202124; }
 .surface.hand { cursor: grab; }
 .surface.holds { cursor: grabbing; }
-.endless .ground, .endless .board-squares, .endless .board-square, .endless .far { position: absolute; left: 0; top: 0; pointer-events: none; }
-.endless .board-square, .endless .far { max-width: none; }
+.endless .board-stage, .endless .board-squares, .endless .board-square { position: absolute; left: 0; top: 0; pointer-events: none; }
+.endless .board-square { max-width: none; }
 .endless .sheet { box-shadow: none; pointer-events: none; }
 .endless .sheet[data-mark]::after { display: none; }
 .endless .marks { overflow: visible; }
 .endless .typing { overflow: visible; }
 
 .place-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.place-name { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.place-name { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }   /* so that they only move while you zoom, and are not drawn again */
 .place-name b { position: absolute; left: 0; bottom: 5px; transform: translateX(-50%); padding: 2px 9px 3px; border-radius: 9px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; line-height: 1.3; color: #32302c; background: rgba(255, 255, 255, .88); box-shadow: 0 0 0 1px rgba(50, 48, 44, .13), 0 1px 5px rgba(20, 20, 20, .07); }
 .place-name.small b { bottom: 25px; }
 .place-name.mute b { visibility: hidden; }

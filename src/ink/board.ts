@@ -1,9 +1,13 @@
 // A whiteboard: the writing surface of a notebook, without edges. Loaded when one is opened.
 //
 // The pen, the eraser, the lasso and the fingers are those of `Surface`. What is different is how it is drawn and how you find
-// your way. It is drawn in squares, only those on the screen and just around it, centre first and a little in every frame. Under
-// them lies a coarse picture of the whole board that is always there, so moving and zooming never show an empty screen where
-// something is written. And under that lies the paper, with dots that adapt to the zoom.
+// your way. It is drawn in squares, only those on the screen and just around it, centre first and a little in every frame.
+//
+// Behind the squares lies the stage: one canvas as big as the screen. While you zoom, the squares are hidden, and in every frame
+// all of it is drawn on the stage in one go: the paper with dots that adapt to the zoom, a coarse picture of the whole board, and
+// the squares that are there already. So moving and zooming never show an empty screen where something is written, and nothing on
+// the screen is ever stretched by the browser: Safari keeps everything that it stretches at full sharpness, and zooming out fast
+// would need a hundred screens full of it.
 //
 // Positions on a board can be millions of points away from its zero point. So on the screen everything is placed from an
 // `origin` that stays nearby, which keeps the numbers small and the lines sharp.
@@ -12,8 +16,8 @@ import type { InkChange, Notebook } from '../data/notebook';
 import { BOARD_END, newId, type PaperColor, type StrokeRec } from '../data/types';
 import type { Win } from '../data/window-id';
 import { keepPicture, savedPicture, worthSeeing } from './board-picture';
-import { drawGround, dotsAt, farPicture, farTarget, inkSteps, paintBoard, type FarPicture } from './board-draw';
-import { gapOf, goesOnTop, type Target } from './draw';
+import { drawGround, farPicture, farTarget, inkSteps, paintBoard, type FarPicture } from './board-draw';
+import { goesOnTop, type Target } from './draw';
 import { Ink } from './ink';
 import { linksOf, signLinks } from './links';
 import { pictureBox } from './pictures';
@@ -44,7 +48,6 @@ interface Work { key: string; area: Box | null; t: Target; steps: (() => void)[]
 interface Middle { x: number; y: number; s: number }
 interface Name { place: Place; el: HTMLElement; w: number; h: number; box?: Box }
 
-const mod = (a: number, b: number) => ((a % b) + b) % b;
 const NO_LINK = { rec: {} } as Ink;
 const near = (a: Middle, b: Middle) => Math.abs(a.s / b.s - 1) < 0.002 && Math.hypot(a.x - b.x, a.y - b.y) * a.s < 2;
 
@@ -56,10 +59,15 @@ export class Board extends Surface {
   private tiles = new Map<string, Tile>();
   private spare: HTMLCanvasElement[] = [];
   private layer = document.createElement('div');
-  private ground = document.createElement('canvas'); private groundKey = '';
+  private stage = document.createElement('canvas');
   private labels = document.createElement('div'); private names: Name[] = []; private named: Place[] | null = null;   // the places that have their names there
   private origin: Point = { x: 0, y: 0 };
-  private seenThrough = true;                     // the squares don't cover the whole screen
+  /** How big typed text and names are laid out. It follows a zoom in big steps, and is the same as `S` when nothing moves. */
+  private T = 1;
+  private staged = true;                    // the squares don't cover the whole screen, or have another size: then the stage is seen
+  private due = false;                      // the view moved, or the stage has to be drawn again: once in every frame
+  private slice = 9;                        // ms of drawing in a frame. Less when the frames come late: some browsers draw later than they say
+  private pumped = 0;
   private side = 0;                         // of a square, in canvas pixels
   private rim = 1;                          // how far a square goes on under the next one, in canvas pixels. A whole point, because Safari puts a canvas that begins at half a point one pixel off
   private far: FarPicture | null = null; private farDue = true;
@@ -92,7 +100,7 @@ export class Board extends Surface {
   protected override begins(start: Spot | null) {
     const { host, world, doc } = this;
     host.classList.add('endless');
-    this.ground.className = 'ground'; host.prepend(this.ground);
+    this.stage.className = 'board-stage'; host.prepend(this.stage);
     this.layer.className = 'board-squares'; world.prepend(this.layer);
     this.end.remove();
     this.labels.className = 'place-names'; world.after(this.labels);
@@ -105,6 +113,7 @@ export class Board extends Surface {
     this.shows = start?.x !== undefined || !!start?.box;
     this.goBack(start);
     this.apply();
+    if (import.meta.env.MODE === 'lan') void import('./zoom-frames').then(m => m.watchZoom(this));
     const typed = (pages: Set<string>) => { if (pages.has(id) && this.ready) { this.places.changed(); this.changed = true; this.later(); } };
     doc.onTyped.add(typed);
     const hidden = () => { if (document.hidden) this.save(); };
@@ -149,7 +158,7 @@ export class Board extends Surface {
     this.host.classList.remove('endless', 'hand');
     this.dropWork();
     for (const t of this.tiles.values()) free(t.canvas);
-    for (const c of [...this.spare, this.ground]) free(c);
+    for (const c of [...this.spare, this.stage]) free(c);
     if (this.far) free(this.far.canvas);
     this.tiles.clear(); this.spare = []; this.far = null;
   }
@@ -159,11 +168,10 @@ export class Board extends Surface {
   protected override measure() {
     const was = this.dpr;
     super.measure();
-    const { ground, dpr } = this;
+    const { stage, dpr } = this;
     if (dpr !== was || !this.side) { this.side = Math.round(SIDE * dpr); this.rim = Number.isInteger(dpr) ? dpr : 1; this.dropWork(); for (const t of [...this.tiles.values()]) this.dropTile(t, false); this.spare.forEach(free); this.spare = []; }
-    ground.width = Math.round((this.W + 210) * dpr); ground.height = Math.round((this.H + 210) * dpr);
-    ground.style.width = `${ground.width / dpr}px`; ground.style.height = `${ground.height / dpr}px`;
-    this.groundKey = '';
+    stage.width = Math.round(this.W * dpr); stage.height = Math.round(this.H * dpr);
+    stage.style.width = `${stage.width / dpr}px`; stage.style.height = `${stage.height / dpr}px`;
   }
   /** The scale that is called 100%: an A4 page then fits the longer side of the screen. It stays the same when the iPad is turned, and beside a typed page. */
   protected override fitScale() { return Math.max(0.2, Math.min(1.6, (Math.max(innerWidth, innerHeight) - 32) / 794)); }
@@ -192,7 +200,6 @@ export class Board extends Surface {
     v.page = page;
     this.host.dataset.paper = page.paper.color;
     if (this.guests) this.guests.dark = this.dark;
-    this.groundKey = '';
   }
   protected override rebuild(gathered = false) {
     const [first] = this.doc.pages, old = this.v.page, page = gathered ? first : this.doc.page(old.id) ?? first;
@@ -202,54 +209,72 @@ export class Board extends Surface {
     this.layout(); this.apply();
   }
   protected override layout() {
-    const { S, v } = this, { style } = v.el;
-    this.world.style.setProperty('--s', `${S}`);
-    style.width = `${v.page.w * S}px`; style.height = `${v.page.h * S}px`;
+    for (const t of this.tiles.values()) if (t.s !== this.S) t.canvas.remove();   // from before the zoom: only on the stage
+    this.lay(this.S);
+  }
+  /** Lays typed text and names out at this size. */
+  private lay(T: number) {
+    const { v } = this, { style } = v.el;
+    this.T = T;
+    this.world.style.setProperty('--s', `${T}`);
+    style.width = `${v.page.w * T}px`; style.height = `${v.page.h * T}px`;
     this.anchor();
   }
   /** Puts everything near the zero point of the world again. */
   private anchor() {
     this.origin = { x: -Math.round(this.view.tx), y: -Math.round(this.view.ty) };   // whole points: see `rim`
     this.v.el.style.left = `${-this.origin.x}px`; this.v.el.style.top = `${-this.origin.y}px`;
-    for (const t of this.tiles.values()) this.placeTile(t);
-    this.placeFar();
+    for (const t of this.tiles.values()) if (t.canvas.isConnected) this.placeTile(t);
   }
-  private placeTile({ canvas: { style }, s, i, j }: Tile) {
-    const k = this.S / s / this.dpr, { side, rim, origin } = this;
-    style.left = `${(i * side - rim) * k - origin.x}px`; style.top = `${(j * side - rim) * k - origin.y}px`;
-    style.width = style.height = `${(side + 2 * rim) * k}px`;
+  /** Where a square goes. It is always shown as big as it was drawn. */
+  private placeTile({ canvas: { style }, i, j }: Tile) {
+    const { side, rim, origin, dpr } = this;
+    style.left = `${(i * side - rim) / dpr - origin.x}px`; style.top = `${(j * side - rim) / dpr - origin.y}px`;
+    style.width = style.height = `${(side + 2 * rim) / dpr}px`;
   }
-  private placeFar() {
-    const { far, S, origin } = this;
-    if (!far) return;
-    const { style } = far.canvas;
-    style.left = `${far.area.x0 * S - origin.x}px`; style.top = `${far.area.y0 * S - origin.y}px`;
-    style.width = `${far.canvas.width / far.res * S}px`; style.height = `${far.canvas.height / far.res * S}px`;
+  /** Shows the squares that are ready and not on the screen yet, a few in every frame. True when there are more. */
+  private mount() {
+    const { S } = this;
+    if (this.view.s !== S || this.T !== S) return false;
+    let n = 0;
+    for (const t of this.tiles.values()) if (t.s === S && !t.canvas.isConnected) { if (++n > 4) return true; this.placeTile(t); this.layer.append(t.canvas); }
+    if (n) this.uncover(false);
+    return false;
   }
   private showFar(p: FarPicture) {
-    if (this.far) { this.far.canvas.remove(); free(this.far.canvas); }
-    this.far = p; p.canvas.className = 'far'; p.canvas.style.visibility = this.seenThrough ? '' : 'hidden';
-    this.placeFar(); this.world.prepend(p.canvas);
+    if (this.far) free(this.far.canvas);
+    this.far = p;
+    this.again();
   }
 
-  protected override apply() {
+  protected override apply(soon = false) {
     const v = this.view;
     if (!this.flying) this.keepIn(v);
-    const k = v.s / this.S;
-    if (k === 1) {
-      v.tx = this.snap(v.tx); v.ty = this.snap(v.ty);
-      if (Math.abs(v.tx + this.origin.x) > 8000 || Math.abs(v.ty + this.origin.y) > 8000) this.anchor();
-    }
-    this.world.style.transform = `translate3d(${v.tx + this.origin.x * k}px, ${v.ty + this.origin.y * k}px, 0)${k === 1 ? '' : ` scale(${k})`}`;
+    if (v.s === this.S) { v.tx = this.snap(v.tx); v.ty = this.snap(v.ty); }
     this.fitting = false;
     this.quietSince = performance.now();
     this.lost = null;
-    this.uncover(); this.placeGround(); this.placeNames(); this.placeFrame();
+    this.due = true;
+    if (!soon) this.refresh();
+    this.schedule();
+  }
+  protected override follow() { this.apply(true); }
+  /** Puts the view on the screen. */
+  protected override refresh() {
+    if (!this.due) return;
+    this.due = false;
+    const v = this.view, { S } = this, stretched = v.s / this.T;   // zooming out needs it soon, or the browser keeps many screens full of text. Zooming in, it is only less sharp
+    if (v.s === S ? this.T !== S : stretched < 0.55 || stretched > 3) this.lay(v.s);
+    else if (v.s === S && (Math.abs(v.tx + this.origin.x) > 8000 || Math.abs(v.ty + this.origin.y) > 8000)) this.anchor();
+    const k = v.s / this.T;
+    this.world.style.transform = `translate3d(${v.tx + this.origin.x * k}px, ${v.ty + this.origin.y * k}px, 0)${k === 1 ? '' : ` scale(${k})`}`;
+    this.uncover(); this.placeNames(); this.placeFrame();
     this.typed?.moved();
     this.report();
     this.later();
-    this.schedule();
   }
+  /** Something on the stage changed. */
+  private again() { if (this.staged) { this.due = true; this.schedule(); } }
   /** The board goes on without an end. Only where numbers get too big to be exact, hundreds of screens away, it stops. */
   private keepIn(v: View) {
     const far = BOARD_END * v.s;
@@ -261,32 +286,37 @@ export class Board extends Surface {
   protected override pageAt(): PageView | undefined { return this.v; }
 
   /* ---------- drawing ---------- */
-  /** The paper is only drawn again when the zoom changes. Otherwise it moves along, by less than its dots are apart. */
-  private placeGround() {
-    const { paper } = this.v.page, { s, tx, ty } = this.view, gap = gapOf(paper), key = `${s} ${paper.color} ${paper.pattern} ${gap}`;
-    if (key !== this.groundKey && this.groundKey && this.covered()) return;
-    const { ground, dpr } = this;
-    if (key !== this.groundKey) {
-      this.groundKey = key;
-      const res = s * dpr, ctx = ground.getContext('2d', { alpha: false })!;
-      ctx.setTransform(res, 0, 0, res, 0, 0);
-      drawGround({ ctx, res, x: 0, y: 0 }, paper, { x0: 0, y0: 0, x1: ground.width / res, y1: ground.height / res }, s);
+  /** The stage is only shown while the squares leave something open: every layer costs time in every frame. */
+  private uncover(moved = true) {
+    const zooming = this.view.s !== this.S, open = zooming || !this.covered(), { style } = this.layer, how = zooming ? 'hidden' : '';
+    if (style.visibility !== how) style.visibility = how;
+    if (open !== this.staged) { this.staged = open; this.stage.style.visibility = open ? '' : 'hidden'; moved = true; }
+    if (open && moved) this.compose(zooming);
+  }
+  /** Draws all that is on the screen on the stage: the paper, the coarse picture, and the squares, unless they are shown themselves. */
+  private compose(zooming: boolean) {
+    const { stage, dpr, far, view: { s, tx, ty } } = this, res = s * dpr, x = Math.round(tx * dpr), y = Math.round(ty * dpr), ctx = stage.getContext('2d', { alpha: false })!;
+    const seen = { x0: -x / res, y0: -y / res, x1: (stage.width - x) / res, y1: (stage.height - y) / res };
+    const full = zooming && this.covered(false);   // zooming in, the squares from before cover it all: nothing under them is seen
+    if (!full) { ctx.setTransform(res, 0, 0, res, x, y); drawGround({ ctx, res, x, y }, this.v.page.paper, seen, s); }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (far && !full && hits(far.area, seen)) {   // only the part that is seen: it can be a tiny piece of it
+      const { area: a, canvas: c } = far, x0 = Math.max(a.x0, seen.x0), y0 = Math.max(a.y0, seen.y0), x1 = Math.min(a.x0 + c.width / far.res, seen.x1), y1 = Math.min(a.y0 + c.height / far.res, seen.y1);
+      ctx.imageSmoothingQuality = 'medium';
+      if (x1 > x0 && y1 > y0) ctx.drawImage(c, (x0 - a.x0) * far.res, (y0 - a.y0) * far.res, (x1 - x0) * far.res, (y1 - y0) * far.res, x0 * res + x, y0 * res + y, (x1 - x0) * res, (y1 - y0) * res);
+      ctx.imageSmoothingQuality = 'low';
     }
-    const d = dotsAt(gap || 1, s), wide = (d.some === 1 ? d.gap : d.gap * 4) * s;
-    ground.style.transform = `translate3d(${mod(tx, wide) - wide}px, ${mod(ty, wide) - wide}px, 0)`;
+    const fine = !full && !!far && !this.farDue && far.res > res * 0.7, { side, rim } = this, wide = side + 2 * rim;   // from far away the coarse picture is sharp enough, and calmer to look at
+    for (const t of this.tiles.values()) {
+      if ((!zooming && t.canvas.isConnected) || !hits(t.area, seen) || (fine && s < t.s * 0.45)) continue;
+      const k = s / t.s;
+      ctx.drawImage(t.canvas, (t.i * side - rim) * k + x, (t.j * side - rim) * k + y, wide * k, wide * k);
+    }
   }
-  /** The paper and the coarse picture are only shown while the squares leave something open: every layer costs time in every frame. */
-  private uncover() {
-    const open = !this.covered();
-    if (open === this.seenThrough) return;
-    this.seenThrough = open;
-    const how = open ? '' : 'hidden';
-    this.ground.style.visibility = how; if (this.far) this.far.canvas.style.visibility = how;
-  }
-  /** Whether squares cover the whole screen, sharp or not. */
-  private covered() {
-    const k = this.S / this.view.s, w = this.side / this.dpr, x = -this.view.tx * k, y = -this.view.ty * k;
-    for (let i = Math.floor(x / w); i * w < x + this.W * k; i++) for (let j = Math.floor(y / w); j * w < y + this.H * k; j++) if (!this.tiles.has(`${this.S}:${i}:${j}`)) return false;
+  /** Whether squares cover the whole screen: those that are shown, or also those that are only there. */
+  private covered(shown = true) {
+    const { S } = this, w = this.side / this.dpr, k = S / this.view.s, x = -this.view.tx * k, y = -this.view.ty * k;
+    for (let i = Math.floor(x / w); i * w < x + this.W * k; i++) for (let j = Math.floor(y / w); j * w < y + this.H * k; j++) { const t = this.tiles.get(`${S}:${i}:${j}`); if (!t || (shown && !t.canvas.isConnected)) return false; }
     return true;
   }
   /** The squares on the screen, or within so many points of it, the middle one first. */
@@ -306,7 +336,10 @@ export class Board extends Surface {
       if (performance.now() - this.quietSince > 120) { this.settle(); return; }
       this.wakeIn(130);
     }
-    const until = performance.now() + (moving ? 4 : 9);
+    if (this.mount()) this.schedule();
+    const began = performance.now(), gap = began - this.pumped, until = began + Math.min(moving ? 4 : 9, this.slice);
+    this.pumped = began;
+    if (gap > 26 && gap < 200) this.slice = Math.max(1.5, this.slice * 0.6); else if (gap < 19) this.slice = Math.min(9, this.slice + 0.5);
     for (;;) {
       const work = this.work ??= this.next(inks, moving);
       if (!work) break;
@@ -351,9 +384,10 @@ export class Board extends Surface {
       done: () => {
         const old = this.tiles.get(key), tile: Tile = { key, canvas, s, i, j, area, stale: false, soft: !!work.soft };
         this.tiles.delete(key); this.tiles.set(key, tile);
-        this.placeTile(tile); this.layer.append(canvas);
+        const now = s === this.S && s === this.view.s && s === this.T;
+        if (now) { this.placeTile(tile); this.layer.append(canvas); }
         if (old) this.dropTile(old);
-        this.uncover();
+        if (now) this.uncover(false); else this.again();
       },
     };
     return work;
@@ -364,10 +398,11 @@ export class Board extends Surface {
     return { key: 'far', area: null, t, at: 0, steps: inkSteps(t, inks.filter(i => hits(i.box, p.area) && !this.lifted?.has(i)), this.v.page.paper.color, this.contents, p.area), drop: () => free(p.canvas), done: () => { this.farDue = false; this.showFar(p); this.watch?.(); } };
   }
   private dropWork() { this.work?.drop(); this.work = null; }
-  private dropTile(t: Tile, spare = true) { if (this.tiles.get(t.key) === t) this.tiles.delete(t.key); this.uncover(); t.canvas.remove(); if (spare) this.keepSpare(t.canvas); else free(t.canvas); }
+  private dropTile(t: Tile, spare = true) { if (this.tiles.get(t.key) === t) this.tiles.delete(t.key); t.canvas.remove(); if (spare) this.keepSpare(t.canvas); else free(t.canvas); }
   private keepSpare(c: HTMLCanvasElement) { if (this.spare.length < 6) this.spare.push(c); else free(c); }
   /** Lets go of squares that are far away, and of those from before the zoom once the sharp ones are all there. */
   private tidy(moving: boolean) {
+    if (this.view.s !== this.S && !this.aim) return;   // the fingers may come back
     const { S, aim } = this, at = this.view.s === S ? this.view : null, seen = this.seen(this.view, STAY), stay = moving ? STAY * 2 : STAY;
     const wanted = new Set([...at ? this.around(at, stay).map(([i, j]) => `${S}:${i}:${j}`) : [], ...aim ? this.around(aim, AHEAD * 1.6).map(([i, j]) => `${aim.s}:${i}:${j}`) : []]);
     const sharp = !aim && !!at && this.around(at, 0).every(([i, j]) => this.tiles.has(`${S}:${i}:${j}`));
@@ -397,7 +432,7 @@ export class Board extends Surface {
     const inks = this.doc.ink(this.v.page.id);
     if (!inks || !this.ready) return false;
     if (v.doc) { this.guestDrawn(v.page.id, box ?? undefined, added); return true; }
-    if (!box) { for (const t of this.tiles.values()) t.stale = true; this.dropWork(); this.farDue = true; this.schedule(); return true; }
+    if (!box) { for (const t of this.tiles.values()) t.stale = true; this.dropWork(); this.farDue = true; this.again(); this.schedule(); return true; }
     // New ink goes on top of the picture. Highlighter and fills belong under the ink, and tape over it, so those need a repaint.
     const quick = added?.every(i => goesOnTop(i.rec) && (i.rec.pen === 'tape' || !tapesOf(inks).some(t => hits(t.box, i.box)))) && !this.guests?.differs(box, v.page.paper.color);
     this.renew(box, inks, quick ? (t, area) => inkSteps(t, area ? added!.filter(i => hits(i.box, area)) : added!, v.page.paper.color) : undefined);
@@ -434,6 +469,7 @@ export class Board extends Surface {
       if (box.x0 < area.x0 || box.y0 < area.y0 || box.x1 > area.x1 || box.y1 > area.y1) this.farDue = true;
       if (hits(area, box)) { if (top) onTop(t, area); else if (by(t.res).length > 1500 && !this.live) this.farDue = true; else paintBoard(t, box, by(t.res), paper, null, shows); }
     }
+    this.again();
   }
   /** Shows which handwriting is a link. */
   protected override sign(v: PageView) {
@@ -709,7 +745,7 @@ export class Board extends Surface {
   }
   /** Drags the board with the mouse. */
   private pull(e: PointerEvent) {
-    const from = { ...this.view }, go = (m: PointerEvent) => { if (m.pointerId !== e.pointerId) return; this.view = { s: from.s, tx: from.tx + m.clientX - e.clientX, ty: from.ty + m.clientY - e.clientY }; this.apply(); };
+    const from = { ...this.view }, go = (m: PointerEvent) => { if (m.pointerId !== e.pointerId) return; this.view = { s: from.s, tx: from.tx + m.clientX - e.clientX, ty: from.ty + m.clientY - e.clientY }; this.follow(); };
     const end = (m: PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); this.host.classList.remove('holds'); this.rest(); };
     this.stopMotion(); from.tx = this.view.tx; from.ty = this.view.ty;
     this.host.classList.add('holds');

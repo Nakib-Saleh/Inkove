@@ -152,6 +152,7 @@ export class Surface {
   private job: Job | null = null;
   protected quietSince = 0;
   private wheelTimer = 0;
+  private wheelTo: View | null = null;   // where the wheel of a mouse zooms to
   protected selected: { page: string; inks: Ink[]; box: Box } | null = null;
   protected lifted: Set<Ink> | null = null;          // selected ink while it is being dragged
   private slides = new Slides(() => { this.quietSince = 0; this.schedule(); }, ({ slide }) => {   // its PDF was not here before
@@ -183,6 +184,7 @@ export class Surface {
   protected hidden = 0;             // pixels at the bottom that the on-screen keyboard covers
   protected stops: (() => void)[] = [];
   protected state = '';
+  private told = { at: -1e9, scale: 0, timer: 0 };   // when the bars heard how big everything is
   protected fitting = true;
   /** Pages side by side, one at a time, instead of below each other. */
   private sideways = false;
@@ -250,7 +252,7 @@ export class Surface {
 
   destroy() {
     this.live?.action.end(true); this.live = null;
-    this.stopMotion(); cancelAnimationFrame(this.raf); clearTimeout(this.wheelTimer); this.taps.stop();
+    this.stopMotion(); cancelAnimationFrame(this.raf); clearTimeout(this.wheelTimer); clearTimeout(this.told.timer); this.taps.stop();
     this.raf = -1;   // nothing may start drawing again
     this.stops.forEach(f => f());
     this.dropJob(); this.dropDetail();
@@ -402,6 +404,8 @@ export class Surface {
     this.report();
     this.schedule();
   }
+  /** The same, for every movement of a finger or a wheel. They come more often than the screen is drawn. */
+  protected follow() { this.apply(); }
   /** Lays pages out at the new scale after zooming, which makes them redraw sharply. */
   protected settle() {
     if (this.view.s === this.S) return;
@@ -436,8 +440,14 @@ export class Surface {
       selection: this.selectionState(), words: this.wordsState(), clipboard: clip().length > 0,
       tape: this.shown().some(v => tapesOf(this.doc.ink(v.page.id) ?? []).length > 0),
     };
-    const key = JSON.stringify(next);
-    if (key !== this.state) { this.state = key; this.tell(next); }
+    const { scale } = next, key = JSON.stringify({ ...next, scale: 0 }), { told } = this, now = performance.now();
+    if (key === this.state) {
+      if (scale === told.scale) return;
+      // The number changes in every frame while you zoom, and each time all bars are drawn again. A few times in a second is enough.
+      if (now - told.at < 110) { told.timer ||= window.setTimeout(() => { told.timer = 0; this.report(); }, 110); return; }
+    }
+    this.state = key; told.scale = scale; told.at = now;
+    this.tell(next);
   }
 
   /* ---------- drawing pages ---------- */
@@ -453,7 +463,9 @@ export class Surface {
     if (d) { d.canvas.remove(); free(d.canvas); if (d.base) free(d.base); this.detail = null; }
   }
   protected schedule() { this.raf ||= requestAnimationFrame(this.tick); }
-  private tick = () => { this.raf = 0; if (!this.live) this.pump(); };   // the pen comes first; this continues when it lifts
+  private tick = () => { this.raf = 0; this.refresh(); if (!this.live) this.pump(); };   // the pen comes first; this continues when it lifts
+  /** What has to be on the screen in this frame, also while the pen is down. */
+  protected refresh() {}
 
   /** Draws whatever is missing, a little per frame so moving and writing never wait for it. */
   protected pump() {
@@ -723,7 +735,7 @@ export class Surface {
     this.detailDue = true;
     this.schedule();
   }
-  protected stopMotion() { if (this.motion) { cancelAnimationFrame(this.motion); this.motion = 0; } }
+  protected stopMotion() { this.wheelTo = null; if (this.motion) { cancelAnimationFrame(this.motion); this.motion = 0; } }
   /** Keeps moving after a flick, slowing down the way iPad scrolling does. */
   private coast(vx: number, vy: number) {
     let prev = performance.now(), { tx, ty } = this.view;   // exact values, since the view is rounded
@@ -742,12 +754,18 @@ export class Surface {
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
     if (this.live || (this.loose && e.ctrlKey)) return;
+    const unit = e.deltaMode === 1 ? 20 : 1, zooms = e.ctrlKey || e.metaKey, by = e.deltaY * unit, x = e.clientX - this.left, y = e.clientY - this.topEdge;
+    // The wheel of a mouse comes in big steps, which are made smooth. A touchpad sends many small ones, which are smooth already.
+    if (zooms && Math.abs(by) >= 40 && !this.sideways) {
+      const from = this.motion && this.wheelTo || this.view, to = this.zoomed(from, from.s * Math.exp(-Math.sign(by) * Math.max(1, Math.min(3, Math.abs(by) / 100)) * 0.42), x, y);
+      this.glide(to); this.wheelTo = to;
+      return;
+    }
     if (!this.loose) this.stopMotion();
-    const unit = e.deltaMode === 1 ? 20 : 1;
-    if (this.sideways && !e.ctrlKey && !e.metaKey && this.wheelTurns(e, (e.shiftKey ? e.deltaY : e.deltaX) * unit, (e.shiftKey ? 0 : e.deltaY) * unit)) return;
-    if (e.ctrlKey || e.metaKey) this.view = this.zoomed(this.view, this.view.s * Math.exp(-e.deltaY * unit * 0.008), e.clientX - this.left, e.clientY - this.topEdge);
+    if (this.sideways && !zooms && this.wheelTurns(e, (e.shiftKey ? e.deltaY : e.deltaX) * unit, (e.shiftKey ? 0 : e.deltaY) * unit)) return;
+    if (zooms) this.view = this.zoomed(this.view, this.view.s * Math.exp(-by * 0.008), x, y);
     else { this.view.tx -= (e.shiftKey ? e.deltaY : e.deltaX) * unit; this.view.ty -= (e.shiftKey ? 0 : e.deltaY) * unit; }
-    this.apply();
+    this.follow();
     clearTimeout(this.wheelTimer);
     this.wheelTimer = window.setTimeout(() => this.rest(), 140);
   };
@@ -968,7 +986,7 @@ export class Surface {
     const z = g.pinch ? this.zoomed(g.base, g.base.s * now.pinch / g.pinch, g.mx, g.my) : g.base;
     this.view = { s: z.s, tx: z.tx + dx, ty: z.ty + dy };
     keep(g.trail, { t: e.timeStamp, x: now.mx, y: now.my }, 12);
-    this.apply();
+    this.follow();
   }
   private fingerUp(e: PointerEvent, cancelled: boolean) {
     const g = this.gesture;

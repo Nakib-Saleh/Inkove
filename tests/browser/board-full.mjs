@@ -43,7 +43,7 @@ await still();
 // Opening it again
 await c.js(`window.frameTimes = null; location.hash = '#/'`); await sleep(1500);
 const id = await c.js(`document.querySelector('.stage').getAttribute('href')`), t0 = Date.now();
-await c.js(`location.hash = ${JSON.stringify(id)}; new Promise(r => { const f = () => window.surface?.far?.canvas.isConnected ? r() : setTimeout(f, 10); setTimeout(f, 30); })`); const first = Date.now() - t0;
+await c.js(`location.hash = ${JSON.stringify(id)}; new Promise(r => { const f = () => window.surface?.far ? r() : setTimeout(f, 10); setTimeout(f, 30); })`); const first = Date.now() - t0;
 await c.until('surface.isReady && surface.covered()', 'the board to be sharp', 15000); const sharp = Date.now() - t0;
 console.log(`  opening: something is there after ${first} ms, sharp after ${sharp} ms`);
 t.ok('the board shows within a second, on a slow processor', first < 1000, first);
